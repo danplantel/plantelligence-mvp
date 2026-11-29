@@ -8,14 +8,15 @@ vi.mock("@/hooks/useBrandingImageUrl", () => ({
 
 import {
   FLYER_TEMPLATE_BENEFITS_CATEGORY,
+  FLYER_TEMPLATE_CHAR_LIMITS,
   FlyerPreview,
   MeetingTemplate1,
   MeetingTemplate2,
   TemplateThumbnail,
-  TopicalTemplate1,
   TopicalTemplate2,
   TopicalTemplate3,
   TopicalTemplate4,
+  TopicalTemplate1,
   adjustColor,
   hasUserBullets,
   parseBodySegments,
@@ -34,7 +35,7 @@ const baseProps: FlyerPreviewProps = {
   bgColor: "#111111",
   startDate: "2026-07-29",
   planName: "Acme",
-  flyerTemplate: "TopicalTemplate1",
+  flyerTemplate: "TopicalTemplate2",
 };
 
 function renderFormatted(line: string) {
@@ -65,12 +66,18 @@ describe("flyer template shared helpers", () => {
     expect(adjustColor("#23919c", 0)).toBe("#23919c");
   });
 
+  it("declares per-template copy limits", () => {
+    expect(FLYER_TEMPLATE_CHAR_LIMITS).toEqual({
+      TopicalTemplate1: { headline: 30, subtitle: 30, body: 125, disclaimer: 425 },
+    });
+  });
+
   it("declares the benefits category for every template", () => {
     expect(FLYER_TEMPLATE_BENEFITS_CATEGORY).toEqual({
-      TopicalTemplate1: "Retirement",
       TopicalTemplate2: "Retirement",
       TopicalTemplate3: "Retirement",
       TopicalTemplate4: "Retirement",
+      TopicalTemplate1: "Retirement",
       MeetingTemplate1: "Retirement",
       MeetingTemplate2: "Retirement",
     });
@@ -231,15 +238,15 @@ describe("FlyerPreview router", () => {
   });
 });
 
-describe("TopicalTemplate1", () => {
+describe("TopicalTemplate2", () => {
   it("uppercases and truncates the headline", () => {
-    render(<TopicalTemplate1 {...baseProps} headline="Retirement Planning" />);
+    render(<TopicalTemplate2 {...baseProps} headline="Retirement Planning" />);
 
     expect(screen.getByText("RETIREM...")).toBeInTheDocument();
   });
 
   it("renders the default body copy when no body is provided", () => {
-    const { container } = render(<TopicalTemplate1 {...baseProps} body="" />);
+    const { container } = render(<TopicalTemplate2 {...baseProps} body="" />);
 
     expect(container.textContent).toContain("Retirement Savings");
     expect(container.textContent).toContain("From Your Former Employer");
@@ -247,7 +254,7 @@ describe("TopicalTemplate1", () => {
 
   it("renders a custom flyer image instead of the default piggy bank", () => {
     const { container } = render(
-      <TopicalTemplate1 {...baseProps} flyerImage="https://cdn.example/photo.png" />,
+      <TopicalTemplate2 {...baseProps} flyerImage="https://cdn.example/photo.png" />,
     );
 
     expect(
@@ -257,7 +264,7 @@ describe("TopicalTemplate1", () => {
 
   it("renders bullet polygons and bullet text for user bullets", () => {
     const { container } = render(
-      <TopicalTemplate1 {...baseProps} body={"Intro\n- First benefit\n- Second benefit"} />,
+      <TopicalTemplate2 {...baseProps} body={"Intro\n- First benefit\n- Second benefit"} />,
     );
 
     expect(container.querySelectorAll("polygon")).toHaveLength(2);
@@ -267,7 +274,7 @@ describe("TopicalTemplate1", () => {
 
   it("renders an inline QR data URL when provided", () => {
     const { container } = render(
-      <TopicalTemplate1 {...baseProps} flyerQrDataUrl="data:image/png;base64,AAA" />,
+      <TopicalTemplate2 {...baseProps} flyerQrDataUrl="data:image/png;base64,AAA" />,
     );
 
     expect(
@@ -277,7 +284,7 @@ describe("TopicalTemplate1", () => {
 
   it("falls back to the QR service when only a destination URL exists", () => {
     const { container } = render(
-      <TopicalTemplate1 {...baseProps} flyerQrUrl="https://hub.example/x?a=1" />,
+      <TopicalTemplate2 {...baseProps} flyerQrUrl="https://hub.example/x?a=1" />,
     );
 
     const qr = container.querySelector('image[href*="api.qrserver.com"]');
@@ -288,7 +295,7 @@ describe("TopicalTemplate1", () => {
   });
 
   it("renders a dashed placeholder when no QR data exists", () => {
-    const { container } = render(<TopicalTemplate1 {...baseProps} />);
+    const { container } = render(<TopicalTemplate2 {...baseProps} />);
 
     const placeholder = container.querySelector('rect[stroke-dasharray="4,4"]');
     expect(placeholder).toBeInTheDocument();
@@ -296,7 +303,7 @@ describe("TopicalTemplate1", () => {
 
   it("prefers the organization logo in the footer but keeps the plan logo in the hero", () => {
     const { container } = render(
-      <TopicalTemplate1
+      <TopicalTemplate2
         {...baseProps}
         planLogo="https://cdn.example/plan.png"
         organizationLogo="https://cdn.example/org.png"
@@ -314,7 +321,7 @@ describe("TopicalTemplate1", () => {
 
   it("uses the Spanish footer labels when the flyer language is es", () => {
     const { container } = render(
-      <TopicalTemplate1 {...baseProps} flyerLanguage="es" />,
+      <TopicalTemplate2 {...baseProps} flyerLanguage="es" />,
     );
 
     expect(container.textContent).toContain("Escanea este código QR");
@@ -323,17 +330,17 @@ describe("TopicalTemplate1", () => {
 
   it("renders the provided disclaimer text", () => {
     const { container } = render(
-      <TopicalTemplate1 {...baseProps} disclaimerText="Custom disclosure line" />,
+      <TopicalTemplate2 {...baseProps} disclaimerText="Custom disclosure line" />,
     );
 
     expect(container.textContent).toContain("Custom disclosure line");
   });
 });
 
-describe("TopicalTemplate4", () => {
+describe("TopicalTemplate1", () => {
   it("renders the default editorial hero photo when no custom image is set", () => {
     const { container } = render(
-      <TopicalTemplate4 {...baseProps} flyerTemplate="TopicalTemplate4" />,
+      <TopicalTemplate1 {...baseProps} flyerTemplate="TopicalTemplate1" />,
     );
 
     expect(
@@ -345,15 +352,15 @@ describe("TopicalTemplate4", () => {
 
   it("only shows the header divider once additional logos are supplied", () => {
     const { container, unmount } = render(
-      <TopicalTemplate4 {...baseProps} flyerTemplate="TopicalTemplate4" />,
+      <TopicalTemplate1 {...baseProps} flyerTemplate="TopicalTemplate1" />,
     );
     expect(container.querySelector('line[x1="186"]')).not.toBeInTheDocument();
     unmount();
 
     const { container: withLogos } = render(
-      <TopicalTemplate4
+      <TopicalTemplate1
         {...baseProps}
-        flyerTemplate="TopicalTemplate4"
+        flyerTemplate="TopicalTemplate1"
         additionalLogos={["https://cdn.example/a.png", "https://cdn.example/b.png"]}
       />,
     );
@@ -365,9 +372,9 @@ describe("TopicalTemplate4", () => {
 
   it("renders the dark footer scan copy and QR placeholder", () => {
     const { container } = render(
-      <TopicalTemplate4
+      <TopicalTemplate1
         {...baseProps}
-        flyerTemplate="TopicalTemplate4"
+        flyerTemplate="TopicalTemplate1"
         flyerQrUrl="https://hub.example/benefits"
       />,
     );

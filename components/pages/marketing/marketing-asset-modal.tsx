@@ -43,6 +43,7 @@ import { cn } from "@/lib/utils";
 import {
   FlyerPreview,
   FLYER_TEMPLATE_BENEFITS_CATEGORY,
+  FLYER_TEMPLATE_CHAR_LIMITS,
   TopicalTemplate1,
   TopicalTemplate2,
   TopicalTemplate3,
@@ -232,56 +233,56 @@ const MEETING_TEMPLATE_DEFAULTS_ES: Record<string, FlyerTemplateDefaults> = {
 };
 
 const TOPICAL_TEMPLATE_DEFAULTS: Record<string, FlyerTemplateDefaults> = {
-  "TopicalTemplate1": { 
-    headline: "MISSING", 
-    subtitle: "Retirement Savings From Former Employer", 
-    body: "Whether you've moved to a new job or are between opportunities, how you manage your savings now will shape your future retirement. /n **PLEASE CONTACT US TO BE RE-UNITED WITH YOUR MONEY**", 
-    topic: "Retirement Savings From Former Employer",
-    category: "Retirement" },
-  "TopicalTemplate2": { 
-    headline: "Don't Leave This Unfinished.", 
-    subtitle: "Do you have a beneficiary listed for your retirement account?",
-    body: "People often forget to:/n- Add a beneficiary/n- Update an existing one/n- Review after major life events", 
-    topic: "Beneficiary Designation",
-    category: "Retirement" },
-  "TopicalTemplate3": {
-    headline: "Invest in Yourself: /n Start Your Retirement Journey Today!",
-    subtitle: "Whether you're just starting your journey or looking to enhance your existing retirement strategy, every contribution counts.",
-    body: "- **It's Easy & Convenient**. Your contribution is automatically deducted from your pay and deposited into your account./n- **Employer Matching Contributions.** Take advantage of potential employer matching contributions\u2014it's like getting free money to boost your retirement savings even further.*/n- **Tax-Deferred Savings.** Money is put into your retirement account before federal (and most state) taxes. That means you don't pay taxes on it until you take the money out./n- **You're in Control.** Decide your contribution amount and investment strategy. Not sure how to invest? Our team at Waypoint Financial Advisors is here for you./n/n If you have any questions regarding your retirement future or how to get started in the plan, visit us by scanning the QR code below or call us at 877-757-3263. Para ayuda en español acerca del plan 401k, por favor llame al 877-757-3263",
-    topic: "Start Your Retirement Journey",
-    category: "Retirement" },
-  "TopicalTemplate4": {
+  "TopicalTemplate1": {
     headline: "All Your Benefits./nOne Place.",
     subtitle: "Retirement \u00b7 Health \u00b7 Life",
     body: "Explore your benefits, discover helpful resources, and access plan documents and important contacts whenever you need them.",
     topic: "All Your Benefits, One Place",
     category: "Retirement" },
+  "TopicalTemplate2": { 
+    headline: "MISSING", 
+    subtitle: "Retirement Savings From Former Employer", 
+    body: "Whether you've moved to a new job or are between opportunities, how you manage your savings now will shape your future retirement. /n **PLEASE CONTACT US TO BE RE-UNITED WITH YOUR MONEY**", 
+    topic: "Retirement Savings From Former Employer",
+    category: "Retirement" },
+  "TopicalTemplate3": { 
+    headline: "Don't Leave This Unfinished.", 
+    subtitle: "Do you have a beneficiary listed for your retirement account?",
+    body: "People often forget to:/n- Add a beneficiary/n- Update an existing one/n- Review after major life events", 
+    topic: "Beneficiary Designation",
+    category: "Retirement" },
+  "TopicalTemplate4": {
+    headline: "Invest in Yourself: /n Start Your Retirement Journey Today!",
+    subtitle: "Whether you're just starting your journey or looking to enhance your existing retirement strategy, every contribution counts.",
+    body: "- **It's Easy & Convenient**. Your contribution is automatically deducted from your pay and deposited into your account./n- **Employer Matching Contributions.** Take advantage of potential employer matching contributions\u2014it's like getting free money to boost your retirement savings even further.*/n- **Tax-Deferred Savings.** Money is put into your retirement account before federal (and most state) taxes. That means you don't pay taxes on it until you take the money out./n- **You're in Control.** Decide your contribution amount and investment strategy. Not sure how to invest? Our team at Waypoint Financial Advisors is here for you./n/n If you have any questions regarding your retirement future or how to get started in the plan, visit us by scanning the QR code below or call us at 877-757-3263. Para ayuda en español acerca del plan 401k, por favor llame al 877-757-3263",
+    topic: "Start Your Retirement Journey",
+    category: "Retirement" },
 };
 
 const TOPICAL_TEMPLATE_DEFAULTS_ES: Record<string, FlyerTemplateDefaults> = {
-  "TopicalTemplate1": { 
+  "TopicalTemplate1": {
+    headline: "Todos Sus Beneficios./nUn Solo Lugar.",
+    subtitle: "Jubilación \u00b7 Salud \u00b7 Vida",
+    body: "Explore sus beneficios, descubra recursos útiles y acceda a documentos del plan y contactos importantes cuando los necesite.",
+    topic: "Todos Sus Beneficios en Un Solo Lugar",
+    category: "Retirement" },
+  "TopicalTemplate2": { 
     headline: "FALTANTE", 
     subtitle: "Ahorros para la Jubilación de Su ex Empleador", 
     body: "Ya sea que haya cambiado de trabajo o se encuentre entre oportunidades, la manera en que administre sus ahorros hoy definira su jubilación futura. /n **POR FAVOR, CONTÁCTENOS PARA RECUPERAR SU DINERO**", 
     topic: "Ahorros para la Jubilación de Su Ex Empleador",
     category: "Retirement" },
-  "TopicalTemplate2": { 
+  "TopicalTemplate3": { 
     headline: "No Dejes Esto Sin Terminar.", 
     subtitle: "¿Tiene un beneficiario designado para su cuenta de jubilación?", 
     body: "Las personas a menudo olvidan:/n- Agregar un beneficiario/n- Actualizar uno existente/n- Revisar después de eventos importantes de la vida", 
     topic: "Designación de Beneficiario",
     category: "Retirement" },
-  "TopicalTemplate3": { 
+  "TopicalTemplate4": { 
     headline: "Invierta en Usted Mismo: /n ¡Comience Hoy Su Viaje de Jubilación!", 
     subtitle: "Ya sea que recién esté comenzando su viaje o buscando mejorar su estrategia de jubilación existente, cada contribución cuenta.",     
     body: "- Es Fácil y Conveniente. Su contribución se deduce automáticamente de su pago y se deposita en su cuenta./n- Contribuciones de Igualación del Empleador. Aproveche las posibles contribuciones de igualación del empleador\u2014es como obtener dinero gratis para impulsar aún más sus ahorros de jubilación.*/n- Ahorros con Impuestos Diferidos. El dinero se coloca en su cuenta de jubilación antes de los impuestos federales (y la mayoría estatales). Eso significa que no paga impuestos hasta que retire el dinero./n- Usted Tiene el Control. Decida su monto de contribución y estrategia de inversión. ¿No sabe cómo invertir? Nuestro equipo en Waypoint Financial Advisors está aquí para usted./nSi tiene alguna pregunta sobre su futuro de jubilación o cómo comenzar en el plan, visítenos escaneando el código QR a continuación o llámenos al 877-757-3263.",
     topic: "Comience Su Viaje de Jubilación",
-    category: "Retirement" },
-  "TopicalTemplate4": {
-    headline: "Todos Sus Beneficios./nUn Solo Lugar.",
-    subtitle: "Jubilación \u00b7 Salud \u00b7 Vida",
-    body: "Explore sus beneficios, descubra recursos útiles y acceda a documentos del plan y contactos importantes cuando los necesite.",
-    topic: "Todos Sus Beneficios en Un Solo Lugar",
     category: "Retirement" },
 };
 
@@ -290,10 +291,10 @@ const CUSTOM_FLYER_IMAGE_TEMPLATES = ["TopicalTemplate1", "TopicalTemplate2", "T
 
 /** Destination image region (width × height) for each template's custom flyer image. */
 const FLYER_IMAGE_REGIONS: Record<string, { width: number; height: number }> = {
-  TopicalTemplate1: { width: 247.5, height: 270 },
-  TopicalTemplate2: { width: 612, height: 400 },
-  TopicalTemplate3: { width: 612, height: 240 },
-  TopicalTemplate4: { width: 262, height: 382 },
+  TopicalTemplate1: { width: 262, height: 382 },
+  TopicalTemplate2: { width: 247.5, height: 270 },
+  TopicalTemplate3: { width: 612, height: 400 },
+  TopicalTemplate4: { width: 612, height: 240 },
   MeetingTemplate1: { width: 612, height: 260 },
   MeetingTemplate2: { width: 612, height: 253 },
 };
@@ -374,7 +375,7 @@ export default function MarketingAssetModal({
   const [selectedMeetingIds, setSelectedMeetingIds] = useState<string[]>([]);
   const [flyerImage, setFlyerImage] = useState<string>("");
   const [flyerImageLoading, setFlyerImageLoading] = useState(false);
-  // Extra header logos for templates with a logo band (TopicalTemplate4), max 3.
+  // Extra header logos for templates with a logo band (TopicalTemplate1), max 3.
   const [additionalLogos, setAdditionalLogos] = useState<string[]>([]);
   const [flyerImagePosition, setFlyerImagePosition] = useState<FlyerImagePosition>({ x: 50, y: 50 });
   const [flyerImageWidth, setFlyerImageWidth] = useState<number | null>(null);
@@ -560,6 +561,35 @@ export default function MarketingAssetModal({
   const atMeetingTemplateStep = isMeetingFlyer && flyerStep === 2;
   const atEditorStep = resolvedType === "flyer" && flyerStep === 3;
 
+  // Per-template copy limits (TopicalTemplate1 starts with 30/30/125).
+  const flyerCharLimits =
+    resolvedType === "flyer"
+      ? FLYER_TEMPLATE_CHAR_LIMITS[flyerTemplate as FlyerTemplateId]
+      : undefined;
+  const flyerHeadlineMax = flyerCharLimits?.headline;
+  const flyerSubtitleMax = flyerCharLimits?.subtitle;
+  const flyerBodyMax = flyerCharLimits?.body ?? 1200;
+  const flyerDisclaimerMax = flyerCharLimits?.disclaimer ?? 250;
+  const headlineLimit =
+    resolvedType === "flyer" ? flyerHeadlineMax ?? headlineMax : headlineMax;
+
+  // Re-clamp existing content when switching to a template with tighter limits
+  // (programmatic `setState` bypasses the input's `maxLength`).
+  useEffect(() => {
+    if (resolvedType !== "flyer" || !atEditorStep) return;
+    if (flyerHeadlineMax != null) {
+      setHeadline((v) => (v.length > flyerHeadlineMax ? v.slice(0, flyerHeadlineMax) : v));
+    }
+    if (flyerSubtitleMax != null) {
+      setFlyerSubtitle((v) => (v.length > flyerSubtitleMax ? v.slice(0, flyerSubtitleMax) : v));
+    }
+    if (flyerCharLimits?.body != null) {
+      const max = flyerCharLimits.body;
+      setBody((v) => (v.length > max ? v.slice(0, max) : v));
+    }
+    setDisclaimerText((v) => (v.length > flyerDisclaimerMax ? v.slice(0, flyerDisclaimerMax) : v));
+  }, [resolvedType, atEditorStep, flyerTemplate, flyerHeadlineMax, flyerSubtitleMax, flyerDisclaimerMax, flyerCharLimits]);
+
   const selectedMeetingId = selectedMeetingIds[0] ?? "";
   const isFlyerLocked =
     isMeetingFlyer && selectedMeetingIds.length === 0 && !editingAsset;
@@ -645,7 +675,7 @@ export default function MarketingAssetModal({
     setFlyerSubtitle(processText(defaults.subtitle));
     setBody(processText(defaults.body));
     // The editorial template opens on its signature navy footer.
-    if (flyerTemplate === "TopicalTemplate4") setBgColor("#05091f");
+    if (flyerTemplate === "TopicalTemplate1") setBgColor("#05091f");
   }, [flyerTemplate, atEditorStep, flyerMode, flyerLanguage, editingAsset]);
 
   useEffect(() => {
@@ -906,7 +936,7 @@ export default function MarketingAssetModal({
     reader.readAsDataURL(file);
   };
 
-  /** Append one of the (up to three) extra header logos for TopicalTemplate4. */
+  /** Append one of the (up to three) extra header logos for TopicalTemplate1. */
   const handleAddLogoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     // Reset so picking the same file again still fires onChange.
@@ -1165,7 +1195,9 @@ export default function MarketingAssetModal({
 
     const data: Record<string, unknown> = {};
     if (resolvedType === "flyer") {
-      data.flyerSubtitle = flyerSubtitle;
+      data.flyerSubtitle = flyerSubtitleMax != null
+        ? flyerSubtitle.slice(0, flyerSubtitleMax)
+        : flyerSubtitle;
       data.meetingTime = meetingTime;
       data.meetingLocation = meetingLocation;
       data.meetingType = meetingType || null;
@@ -1182,7 +1214,9 @@ export default function MarketingAssetModal({
       data.flyerQrIoId = resolvedQrResult?.qrIoId || null;
       data.flyerCategory = flyerCategory || null;
       data.flyerTemplate = flyerTemplate;
-      data.disclaimerText = disclaimerText || null;
+      data.disclaimerText = disclaimerText
+        ? disclaimerText.slice(0, flyerDisclaimerMax)
+        : null;
     }
     if (resolvedType === "portal-notice") {
       data.noticeType = noticeType;
@@ -1203,6 +1237,7 @@ export default function MarketingAssetModal({
     }
 
     const isEditing = !!editingAsset;
+    const savedBody = resolvedType === "flyer" ? body.slice(0, flyerBodyMax) : body;
     const url = isEditing
       ? `/api/marketing/assets/${editingAsset.id}`
       : "/api/marketing/assets";
@@ -1216,8 +1251,8 @@ export default function MarketingAssetModal({
           isEditing
             ? {
                 status: assetStatus,
-                headline: clampAssetText(headline || meta.label, headlineMax),
-                body,
+                headline: clampAssetText(headline || meta.label, headlineLimit),
+                body: savedBody,
                 ctaText: ctaText || "",
                 startDate: startDate || null,
                 endDate: endDate || null,
@@ -1228,8 +1263,8 @@ export default function MarketingAssetModal({
                 clientId: planId,
                 type: resolvedType,
                 status: assetStatus,
-                headline: clampAssetText(headline || meta.label, headlineMax),
-                body,
+                headline: clampAssetText(headline || meta.label, headlineLimit),
+                body: savedBody,
                 ctaText: ctaText || "",
                 startDate: startDate || null,
                 endDate: endDate || null,
@@ -1657,6 +1692,7 @@ export default function MarketingAssetModal({
                               case "TopicalTemplate2": return <TopicalTemplate2 {...shared} />;
                               case "TopicalTemplate3": return <TopicalTemplate3 {...shared} />;
                               case "TopicalTemplate4": return <TopicalTemplate4 {...shared} />;
+                              case "TopicalTemplate1": return <TopicalTemplate1 {...shared} />;
                               default: return <TopicalTemplate1 {...shared} />;
                             }
                           })()}
@@ -1794,7 +1830,7 @@ export default function MarketingAssetModal({
         </div>
       )}
 
-      {/* Flyer: Custom header image (optional) — TopicalTemplate2 / TopicalTemplate3 */}
+      {/* Flyer: Custom header image (optional) — TopicalTemplate3 / TopicalTemplate4 */}
       {showCustomImage && (
         <div className="space-y-1.5">
           <Label htmlFor="flyer-image">
@@ -1861,8 +1897,8 @@ export default function MarketingAssetModal({
         </div>
       )}
 
-      {/* Flyer: Additional header logos (TopicalTemplate4) — up to 3, divider auto-appears */}
-      {atEditorStep && !noFlyerTemplates && flyerTemplate === "TopicalTemplate4" && (
+      {/* Flyer: Additional header logos (TopicalTemplate1) — up to 3, divider auto-appears */}
+      {atEditorStep && !noFlyerTemplates && flyerTemplate === "TopicalTemplate1" && (
         <div className="space-y-2">
           <Label>
             Additional header logos
@@ -1957,7 +1993,18 @@ export default function MarketingAssetModal({
               Headline
               <span className="text-red-500 ml-0.5">*</span>
             </Label>
-            <Input id="headline" placeholder="Enter a headline…" value={headline} onChange={(e) => setHeadline(e.target.value)} />
+            <Input
+              id="headline"
+              placeholder="Enter a headline…"
+              value={headline}
+              onChange={(e) => setHeadline(e.target.value)}
+              maxLength={flyerHeadlineMax}
+            />
+            {flyerHeadlineMax != null && (
+              <p className="text-[11px] text-muted-foreground text-right tabular-nums">
+                {headline.length}/{flyerHeadlineMax}
+              </p>
+            )}
           </div>
         )
       )}
@@ -1969,7 +2016,18 @@ export default function MarketingAssetModal({
             Subtitle
             <span className="text-red-500 ml-0.5">*</span>
           </Label>
-          <Input id="subtitle" placeholder="A short promotional tagline…" value={flyerSubtitle} onChange={(e) => setFlyerSubtitle(e.target.value)} />
+          <Input
+            id="subtitle"
+            placeholder="A short promotional tagline…"
+            value={flyerSubtitle}
+            onChange={(e) => setFlyerSubtitle(e.target.value)}
+            maxLength={flyerSubtitleMax}
+          />
+          {flyerSubtitleMax != null && (
+            <p className="text-[11px] text-muted-foreground text-right tabular-nums">
+              {flyerSubtitle.length}/{flyerSubtitleMax}
+            </p>
+          )}
         </div>
       )}
 
@@ -1981,7 +2039,7 @@ export default function MarketingAssetModal({
               Body text
               <span className="text-red-500 ml-0.5">*</span>
             </Label>
-            <span className="text-[11px] text-muted-foreground tabular-nums">{body.length}/1200</span>
+            <span className="text-[11px] text-muted-foreground tabular-nums">{body.length}/{flyerBodyMax}</span>
           </div>
           <Textarea
             id="body"
@@ -1989,7 +2047,7 @@ export default function MarketingAssetModal({
             placeholder="Write your message…"
             value={body}
             onChange={(e) => setBody(e.target.value)}
-            maxLength={1200}
+            maxLength={flyerBodyMax}
             className="dark:bg-gray-800"
           />
           <p className="text-[11px] text-muted-foreground">
@@ -2070,14 +2128,14 @@ export default function MarketingAssetModal({
               Disclosure text
               <span className="text-red-500 ml-0.5">*</span>
             </Label>
-            <span className="text-[11px] text-muted-foreground tabular-nums">{disclaimerText.length}/250</span>
+            <span className="text-[11px] text-muted-foreground tabular-nums">{disclaimerText.length}/{flyerDisclaimerMax}</span>
           </div>
           <Textarea
             id="disclaimer"
-            rows={2}
+            rows={5}
             value={disclaimerText}
             onChange={(e) => setDisclaimerText(e.target.value)}
-            maxLength={250}
+            maxLength={flyerDisclaimerMax}
             className="dark:bg-gray-800"
           />
           <p className="text-[11px] text-muted-foreground">Leave empty for the default disclosure</p>

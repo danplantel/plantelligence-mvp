@@ -89,10 +89,10 @@ const jsonFetcher = (url: string) => fetch(url).then((r) => r.json());
 
 /** Human-friendly topic labels for the built-in topical flyer templates. */
 const TOPICAL_TEMPLATE_TOPICS: Record<string, string> = {
-  TopicalTemplate1: "Retirement Savings From Former Employer",
-  TopicalTemplate2: "Beneficiary Designation",
-  TopicalTemplate3: "Start Your Retirement Journey",
-  TopicalTemplate4: "All Your Benefits, One Place",
+  TopicalTemplate1: "All Your Benefits, One Place",
+  TopicalTemplate2: "Retirement Savings From Former Employer",
+  TopicalTemplate3: "Beneficiary Designation",
+  TopicalTemplate4: "Start Your Retirement Journey",
 };
 
 /**

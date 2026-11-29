@@ -198,7 +198,7 @@ const ASSETS = [
     headline: "Topical Flyer",
     body: "Body",
     data: {
-      flyerTemplate: "TopicalTemplate1",
+      flyerTemplate: "TopicalTemplate2",
       flyerCategory: "Group Health",
     },
   },

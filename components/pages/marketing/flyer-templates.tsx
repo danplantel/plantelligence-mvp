@@ -35,7 +35,7 @@ export interface FlyerPreviewProps {
   /**
    * Up to three extra sponsor/carrier logos shown to the right of the vertical
    * divider in the header of templates that support a logo band
-   * (currently `TopicalTemplate4`). The divider itself only renders when at
+   * (currently `TopicalTemplate1`). The divider itself only renders when at
    * least one additional logo is present.
    */
   additionalLogos?: string[];
@@ -74,6 +74,20 @@ export const FLYER_TEMPLATE_BENEFITS_CATEGORY: Record<FlyerTemplateId, string> =
   TopicalTemplate4: "Retirement",
   MeetingTemplate1: "Retirement",
   MeetingTemplate2: "Retirement",
+};
+
+/** Per-template copy limits. Templates without an entry keep the shared caps. */
+export interface FlyerTemplateCharLimits {
+  headline?: number;
+  subtitle?: number;
+  body?: number;
+  disclaimer?: number;
+}
+
+export const FLYER_TEMPLATE_CHAR_LIMITS: Partial<
+  Record<FlyerTemplateId, FlyerTemplateCharLimits>
+> = {
+  TopicalTemplate1: { headline: 30, subtitle: 30, body: 125, disclaimer: 425 },
 };
 
 // ── Shared helpers ────────────────────────────────────────────
@@ -506,7 +520,7 @@ function DarkFooter({
 }
 
 /**
- * A single user-supplied header logo for TopicalTemplate4.
+ * A single user-supplied header logo for TopicalTemplate1.
  *
  * Kept as its own component so `useBrandingImageUrl` can be called once per
  * logo (hooks cannot run inside a `.map` in the parent). Returns nothing when
@@ -540,7 +554,7 @@ function AdditionalLogo({
 }
 
 // ── Dark footer #2 — full-bleed band with a boxed QR + scan copy ──
-// Used by TopicalTemplate4 and MeetingTemplate2. Unlike DarkFooter, the QR sits
+// Used by TopicalTemplate1 and MeetingTemplate2. Unlike DarkFooter, the QR sits
 // on a white card at the left and the copy is stacked to its right. Callers can
 // supply custom copy (a single scan line, a contact line and an optional gold
 // pill) or use the default two-line "Benefits Hub" treatment with a URL + rule.
@@ -609,7 +623,7 @@ function DarkFooter2({
 
   // Compact layout drops straight from the scan line to the contact + pill;
   // the rich layout keeps the original URL/rule/contact stack used by
-  // TopicalTemplate4.
+  // TopicalTemplate1.
   const line1Y = footerY + (rich ? 46 : 38);
   const line2Y = footerY + 80;
   const urlY = footerY + 110;
@@ -772,62 +786,6 @@ export function TemplateThumbnail({ id, bgColor }: { id: string; bgColor: string
     case "TopicalTemplate1":
       return (
         <svg viewBox="0 0 60 80" xmlns="http://www.w3.org/2000/svg" className="w-full h-full">
-          <rect width="60" height="80" fill="white" />
-          <rect x="5" y="6" width="50" height="7" rx="1" fill="#e00" opacity="0.85" />
-          <rect x="8" y="16" width="44" height="4" rx="1" fill="#111" opacity="0.7" />
-          <rect x="12" y="22" width="36" height="3" rx="1" fill="#111" opacity="0.5" />
-          <rect x="10" y="28" width="40" height="22" rx="2" fill="#eee" />
-          <circle cx="30" cy="39" r="8" fill="#ddd" />
-          <rect x="5" y="53" width="20" height="6" rx="1" fill="#ccc" />
-          <rect x="5" y="62" width="50" height="2" rx="1" fill="#ddd" />
-          <rect x="5" y="66" width="42" height="2" rx="1" fill="#ddd" />
-          <rect y="72" width="60" height="8" fill="#111" />
-          <rect x="40" y="73" width="8" height="6" rx="1" fill="white" opacity="0.3" />
-          <rect x="5" y="75" width="20" height="2" rx="1" fill={thumbYellow} opacity="0.8" />
-        </svg>
-      );
-    case "TopicalTemplate2":
-      return (
-        <svg viewBox="0 0 60 80" xmlns="http://www.w3.org/2000/svg" className="w-full h-full">
-          <rect width="60" height="80" fill="white" />
-          <rect width="60" height="38" fill="#bbb" />
-          <circle cx="30" cy="19" r="10" fill="#999" />
-          <rect y="38" width="60" height="42" fill="white" />
-          <rect x="5" y="41" width="50" height="5" rx="1" fill="#111" opacity="0.8" />
-          <rect x="8" y="48" width="44" height="3" rx="1" fill="#111" opacity="0.5" />
-          <circle cx="8" cy="56" r="1.5" fill="#555" />
-          <rect x="12" y="54.5" width="30" height="2" rx="1" fill="#ccc" />
-          <circle cx="8" cy="61" r="1.5" fill="#555" />
-          <rect x="12" y="59.5" width="26" height="2" rx="1" fill="#ccc" />
-          <rect x="5" y="65" width="20" height="5" rx="1" fill="#ddd" />
-          <rect x="35" y="65" width="20" height="5" rx="1" fill="#ddd" />
-          <rect y="73" width="60" height="7" fill="#111" />
-          <rect x="40" y="74" width="6" height="5" rx="1" fill="white" opacity="0.3" />
-          <rect x="5" y="76" width="18" height="1.5" rx="0.75" fill={thumbYellow} opacity="0.8" />
-        </svg>
-      );
-    case "TopicalTemplate3":
-      return (
-        <svg viewBox="0 0 60 80" xmlns="http://www.w3.org/2000/svg" className="w-full h-full">
-          <rect width="60" height="80" fill="white" />
-          <rect width="60" height="24" fill="#bbb" />
-          <rect x="5" y="6" width="50" height="4" rx="1" fill="white" opacity="0.9" />
-          <rect x="10" y="12" width="40" height="3" rx="1" fill="white" opacity="0.7" />
-          <rect x="18" y="27" width="24" height="8" rx="2" fill="#ddd" />
-          <rect x="5" y="38" width="50" height="4" rx="1" fill="#111" opacity="0.7" />
-          <rect x="10" y="44" width="40" height="3" rx="1" fill="#555" opacity="0.5" />
-          <rect x="5" y="50" width="50" height="2" rx="1" fill="#ccc" />
-          <rect x="5" y="54" width="44" height="2" rx="1" fill="#ccc" />
-          <rect x="5" y="58" width="48" height="2" rx="1" fill="#ccc" />
-          <rect x="5" y="63" width="50" height="0.5" fill="#eee" />
-          <rect x="5" y="66" width="20" height="6" rx="1" fill="#ddd" />
-          <rect x="44" y="65" width="10" height="8" rx="1" fill="#ddd" />
-          <rect y="75" width="60" height="5" fill="#111" />
-        </svg>
-      );
-    case "TopicalTemplate4":
-      return (
-        <svg viewBox="0 0 60 80" xmlns="http://www.w3.org/2000/svg" className="w-full h-full">
           <rect width="60" height="80" fill="#fdfdf9" />
           {/* Header logo band */}
           <rect x="5" y="4" width="13" height="7" rx="1" fill="#605d7a" opacity="0.55" />
@@ -857,6 +815,62 @@ export function TemplateThumbnail({ id, bgColor }: { id: string; bgColor: string
           <rect y="72" width="60" height="8" fill="#fdfdf9" />
           <rect x="5" y="74" width="40" height="1" rx="0.5" fill="#605d7a" opacity="0.5" />
           <rect x="5" y="76.5" width="34" height="1" rx="0.5" fill="#605d7a" opacity="0.5" />
+        </svg>
+      );
+    case "TopicalTemplate2":
+      return (
+        <svg viewBox="0 0 60 80" xmlns="http://www.w3.org/2000/svg" className="w-full h-full">
+          <rect width="60" height="80" fill="white" />
+          <rect x="5" y="6" width="50" height="7" rx="1" fill="#e00" opacity="0.85" />
+          <rect x="8" y="16" width="44" height="4" rx="1" fill="#111" opacity="0.7" />
+          <rect x="12" y="22" width="36" height="3" rx="1" fill="#111" opacity="0.5" />
+          <rect x="10" y="28" width="40" height="22" rx="2" fill="#eee" />
+          <circle cx="30" cy="39" r="8" fill="#ddd" />
+          <rect x="5" y="53" width="20" height="6" rx="1" fill="#ccc" />
+          <rect x="5" y="62" width="50" height="2" rx="1" fill="#ddd" />
+          <rect x="5" y="66" width="42" height="2" rx="1" fill="#ddd" />
+          <rect y="72" width="60" height="8" fill="#111" />
+          <rect x="40" y="73" width="8" height="6" rx="1" fill="white" opacity="0.3" />
+          <rect x="5" y="75" width="20" height="2" rx="1" fill={thumbYellow} opacity="0.8" />
+        </svg>
+      );
+    case "TopicalTemplate3":
+      return (
+        <svg viewBox="0 0 60 80" xmlns="http://www.w3.org/2000/svg" className="w-full h-full">
+          <rect width="60" height="80" fill="white" />
+          <rect width="60" height="38" fill="#bbb" />
+          <circle cx="30" cy="19" r="10" fill="#999" />
+          <rect y="38" width="60" height="42" fill="white" />
+          <rect x="5" y="41" width="50" height="5" rx="1" fill="#111" opacity="0.8" />
+          <rect x="8" y="48" width="44" height="3" rx="1" fill="#111" opacity="0.5" />
+          <circle cx="8" cy="56" r="1.5" fill="#555" />
+          <rect x="12" y="54.5" width="30" height="2" rx="1" fill="#ccc" />
+          <circle cx="8" cy="61" r="1.5" fill="#555" />
+          <rect x="12" y="59.5" width="26" height="2" rx="1" fill="#ccc" />
+          <rect x="5" y="65" width="20" height="5" rx="1" fill="#ddd" />
+          <rect x="35" y="65" width="20" height="5" rx="1" fill="#ddd" />
+          <rect y="73" width="60" height="7" fill="#111" />
+          <rect x="40" y="74" width="6" height="5" rx="1" fill="white" opacity="0.3" />
+          <rect x="5" y="76" width="18" height="1.5" rx="0.75" fill={thumbYellow} opacity="0.8" />
+        </svg>
+      );
+    case "TopicalTemplate4":
+      return (
+        <svg viewBox="0 0 60 80" xmlns="http://www.w3.org/2000/svg" className="w-full h-full">
+          <rect width="60" height="80" fill="white" />
+          <rect width="60" height="24" fill="#bbb" />
+          <rect x="5" y="6" width="50" height="4" rx="1" fill="white" opacity="0.9" />
+          <rect x="10" y="12" width="40" height="3" rx="1" fill="white" opacity="0.7" />
+          <rect x="18" y="27" width="24" height="8" rx="2" fill="#ddd" />
+          <rect x="5" y="38" width="50" height="4" rx="1" fill="#111" opacity="0.7" />
+          <rect x="10" y="44" width="40" height="3" rx="1" fill="#555" opacity="0.5" />
+          <rect x="5" y="50" width="50" height="2" rx="1" fill="#ccc" />
+          <rect x="5" y="54" width="44" height="2" rx="1" fill="#ccc" />
+          <rect x="5" y="58" width="48" height="2" rx="1" fill="#ccc" />
+          <rect x="5" y="63" width="50" height="0.5" fill="#eee" />
+          <rect x="5" y="66" width="20" height="6" rx="1" fill="#ddd" />
+          <rect x="44" y="65" width="10" height="8" rx="1" fill="#ddd" />
+          <rect y="75" width="60" height="5" fill="#111" />
         </svg>
       );
     case "MeetingTemplate2":
@@ -928,6 +942,7 @@ export function FlyerPreview(props: FlyerPreviewProps) {
   const svgCls = _className ?? "w-full h-auto max-w-[420px] rounded-xl shadow-sm border";
   const suffixed = { ...rest, sid: rest.idSuffix || "", svgCls };
   switch (rest.flyerTemplate) {
+    case "TopicalTemplate1": return <TopicalTemplate1 {...suffixed} />;
     case "TopicalTemplate2": return <TopicalTemplate2 {...suffixed} />;
     case "TopicalTemplate3": return <TopicalTemplate3 {...suffixed} />;
     case "TopicalTemplate4": return <TopicalTemplate4 {...suffixed} />;
@@ -938,389 +953,14 @@ export function FlyerPreview(props: FlyerPreviewProps) {
 }
 
 // ── Topical Templates ─────────────────────────────────────────
-export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; svgCls?: string }) {
-  const {
-    headline, body, bgColor, startDate, planName, planLogo,
-    flyerImage, flyerImagePosition, flyerImageWidth, flyerImageHeight, flyerQrUrl, flyerQrDataUrl, meetingTime, meetingLocation,
-    flyerSubtitle, organizationLogo, disclaimerText, flyerLanguage,
-    benefitsCategory, sid = "", svgCls,
-  } = allProps;
-  const templateBenefitsCategory =
-    benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.TopicalTemplate1;
-  const { wrapText } = useFlyerHelpers(startDate, meetingTime);
-  const bodyLines = body ? wrapText(body, 76) : [];
-  const parts = body ? parseBodySegments(body) : [];
-  const userBullets = hasUserBullets(body);
-  const { url: resolvedPlanLogo } = useBrandingImageUrl(planLogo);
-  const piggyBankUrl = "/create-flyer-images/meeting/template_01/piggy_bank.png";
-  // Custom flyer image focal point (percentages, centered by default) — replaces the piggy bank image.
-  const piggyImgPosX = flyerImagePosition?.x ?? 50;
-  const piggyImgPosY = flyerImagePosition?.y ?? 50;
-  const piggyImgW = 371.25; // 247.5 * 1.5 — oversize so the image can be shifted within the clip
-  const piggyImgH = 405;    // 270 * 1.5
-  const piggyImgX = 270.75 - (piggyImgW - 247.5) * (piggyImgPosX / 100);
-  const piggyImgY = 200 - (piggyImgH - 270) * (piggyImgPosY / 100);
-  // Word-wrap subtitle (flyerSubtitle prop) instead of body lines
-  const subtitleWrapped: string[] = flyerSubtitle
-    ? wrapText(flyerSubtitle.toUpperCase(), 26)
-    : [];
-  const footerY = 640;
-
-  return (
-    <svg
-      viewBox="0 0 612 848"
-      xmlns="http://www.w3.org/2000/svg"
-      className={svgCls ?? "w-full h-auto max-w-[420px] rounded-xl shadow-sm border"}
-      style={{ fontFamily: "system-ui, -apple-system, sans-serif" }}
-      data-benefits-category={templateBenefitsCategory}
-    >
-      <style>{`@import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&display=swap');
-               @import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;700;900&display=swap');`}</style>
-
-      {/* Light gray background */}
-      <rect width="612" height="820" fill="#f8f8f8" rx="8" />
-
-      {/* Large bold headline — top center (Bebas Neue font) */}
-      <text
-        x="306" y="120"
-        textAnchor="middle"
-        fill="#ED1C24"
-        fontSize="130"
-        fontWeight="100"
-        letterSpacing="8"
-        fontFamily="'Bebas Neue', sans-serif"
-      >
-        {renderFormattedText(truncateText(headline.toUpperCase(), 10))}
-      </text>
-
-      {/* Subtitle lines — word-wrapped (no truncation, Montserrat Light) */}
-      {subtitleWrapped.slice(0, 3).map((line, i) => (
-        <text key={`sl-${i}`} x="306" y={156 + i * 26} textAnchor="middle" fill="#111" fontSize="24" >
-          {renderFormattedText(line)}
-        </text>
-      ))}
-
-      {/* Two images — horizontally aligned */}
-      <defs>
-        <clipPath id={`cl1-left${sid}`}><rect x="80" y="185" width="157" height="300" rx="4" /></clipPath>
-        <clipPath id={`cl1-right${sid}`}><rect x="270.75" y="200" width="247.5" height="270" rx="4" /></clipPath>
-      </defs>
-      {/* Left: Company Logo (20% smaller) */}
-      <g clipPath={`url(#cl1-left${sid})`}>
-        {resolvedPlanLogo ? (
-          <image href={resolvedPlanLogo} x="80" y="185" width="157" height="300" preserveAspectRatio="xMidYMid meet" />
-        ) : (
-          <rect x="80" y="185" width="157" height="300" rx="4" fill="#f0f0f0" />
-        )}
-      </g>
-      {/* Right: Piggy Bank (40% bigger) — overridable via a custom flyer image */}
-      <g clipPath={`url(#cl1-right${sid})`}>
-        {flyerImage ? (
-            <image
-              href={flyerImage}
-              x={piggyImgX}
-              y={piggyImgY}
-              width={piggyImgW}
-              height={piggyImgH}
-              preserveAspectRatio="xMinYMin slice"
-            />
-        ) : (
-          // 10px top/bottom margin on the default piggy bank image
-          <image href={piggyBankUrl} x="270.75" y="210" width="211.5" height="216" preserveAspectRatio="xMidYMid meet" />
-        )}
-      </g>
-
-      {/* Plan logo — left side, vertically centered with image */}
-      <DarkFooter
-        footerY={footerY}
-        totalHeight={792}
-        planLogo={organizationLogo || planLogo}
-        planName={planName}
-        flyerQrUrl={flyerQrUrl}
-        flyerQrDataUrl={flyerQrDataUrl}
-        bgColor={bgColor}
-        scanLabel="Scan this QR code to explore your options"
-        scanLabelHighlight="Scan this QR code"
-        scanLabel2="and schedule a consultation."
-        urlLabelPrefix="or visit: "
-        urlLabel={flyerQrUrl ? truncateText(flyerQrUrl, 45) : undefined}
-        flyerLanguage={flyerLanguage}
-      />
-
-      {/* Disclaimer section below footer */}
-      <FlyerDisclaimer text={disclaimerText} />
-
-      {/* Powered by PLANtelligence */}
-      <text x="306" y={834} textAnchor="middle" fill="#c1c1c1" fontSize="10" fontWeight="400" letterSpacing="1">
-        powered by PLANtelligence®
-      </text>
-
-      {/* Body text below images — supports user-typed bullets (-, *, •) */}
-      {userBullets ? (
-        renderBodyParts(parts, {
-          x: 80, startY: 510, lineHeight: 24, maxChars: 68,
-          color: "#333", fontSize: 14, bulletColor: "#cc0000", maxLines: 6,
-          textAnchor: "start",
-        })
-      ) : bodyLines.length > 0 ? (
-        bodyLines.slice(0, 6).map((line, i) => (
-          <text key={i} x="306" y={510 + i * 24} textAnchor="middle" fill="#333" fontSize="14" fontWeight="400" fontFamily="'Montserrat', sans-serif" letterSpacing="-0.3">{renderFormattedText(line)}</text>
-        ))
-      ) : (
-        <>
-          <text x="306" y="510" textAnchor="middle" fill="#333" fontSize="15" fontWeight="600">
-            Retirement Savings
-          </text>
-          <text x="306" y="534" textAnchor="middle" fill="#333" fontSize="15" fontWeight="600">
-            From Your Former Employer
-          </text>
-        </>
-      )}
-    </svg>
-  );
-}
-
-export function TopicalTemplate2(allProps: FlyerPreviewProps & { sid?: string; svgCls?: string }) {
-  const {
-    headline, body, bgColor, startDate, planName, planLogo,
-    flyerImage, flyerImagePosition, flyerImageWidth, flyerImageHeight, flyerQrUrl, flyerQrDataUrl, meetingTime, flyerSubtitle,
-    organizationLogo, disclaimerText, flyerLanguage,
-    benefitsCategory, sid = "", svgCls,
-  } = allProps;
-  const templateBenefitsCategory =
-    benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.TopicalTemplate2;
-  const { wrapText } = useFlyerHelpers(startDate, meetingTime);
-  const bodyLines = body ? wrapText(body, 68) : [];
-  const parts = body ? parseBodySegments(body) : [];
-  const userBullets = hasUserBullets(body);
-  const footerY = 640;
-  const parentOutlineUrl = "/create-flyer-images/meeting/template_02/parent_outline.png";
-  // Custom header image focal point (percentages, centered by default).
-  const heroImgPosX = flyerImagePosition?.x ?? 50;
-  const heroImgPosY = flyerImagePosition?.y ?? 50;
-  const heroImgW = 918; // 612 * 1.5 — oversize so the image can be shifted within the clip
-  const heroImgH = 600; // 400 * 1.5
-  const heroImgX = -(heroImgW - 612) * (heroImgPosX / 100);
-  const heroImgY = -(heroImgH - 400) * (heroImgPosY / 100);
-  const subtitleWrapped: string[] = flyerSubtitle
-    ? wrapText(flyerSubtitle, 66)
-    : [];
-  const defaultBodyText = `People often forget to:
-* Add a beneficiary
-* Update an existing one
-* Review after major life events`;
-  const defaultBodyParts = parseBodySegments(defaultBodyText);
-
-  return (
-    <svg
-      viewBox="0 0 612 848"
-      xmlns="http://www.w3.org/2000/svg"
-      className={svgCls ?? "w-full h-auto max-w-[420px] rounded-xl shadow-sm border"}
-      style={{ fontFamily: "system-ui, -apple-system, sans-serif" }}
-      data-benefits-category={templateBenefitsCategory}
-    >
-      <defs>
-        <clipPath id={`b2-photoClip${sid}`}><rect width="612" height="400" rx="8" /></clipPath>
-      </defs>
-
-      {/* White background */}
-      <rect width="612" height="820" fill="white" rx="8" />
-
-      {/* Hero image — parent_outline.png (overridable via a custom header image) */}
-      <g clipPath={`url(#b2-photoClip${sid})`}>
-          <image
-            href={flyerImage || parentOutlineUrl}
-            x={heroImgX}
-            y={heroImgY}
-            width={heroImgW}
-            height={heroImgH}
-            preserveAspectRatio="xMinYMin slice"
-          />
-      </g>
-
-      {/* Bold headline — below photo */}
-      <text x="306" y="468" textAnchor="middle" fill="#111" fontSize="30" fontWeight="900" letterSpacing="-0.5">
-        {renderFormattedText(truncateText(headline, 32))}
-      </text>
-      {subtitleWrapped.slice(0, 3).map((line, i) => (
-        <text key={`sl-${i}`} x="306" y={500 + i * 26} textAnchor="middle" fill="#444" fontSize="17" fontWeight="500">
-          {renderFormattedText(line)}
-        </text>
-      ))}
-
-      {/* Body — respects user-typed bullet markers (-, *, •) */}
-      {userBullets ? (
-        renderBodyParts(parts, {
-          x: 80, startY: 530, lineHeight: 28, maxChars: 66,
-          color: "#333", fontSize: 14, bulletColor: bgColor, maxLines: 6,
-        })
-      ) : bodyLines.length > 0 ? (
-        bodyLines.slice(0, 6).map((line, i) => (
-          <text key={i} x="80" y={530 + i * 28 + 11} fill="#333" fontSize="14" fontWeight="400">{renderFormattedText(line)}</text>
-        ))
-      ) : (
-        renderBodyParts(defaultBodyParts, {
-          x: 80, startY: 530, lineHeight: 28, maxChars: 66,
-          color: "#333", fontSize: 14, bulletColor: bgColor, maxLines: 6,
-        })
-      )}
-
-      {/* Centered advisor logo */}
-      <LogoRow planLogo={planLogo} planName={planName} y={395} bgColor={bgColor} />
-
-      <DarkFooter
-        footerY={footerY}
-        totalHeight={792}
-        planLogo={organizationLogo || planLogo}
-        planName={planName}
-        flyerQrUrl={flyerQrUrl}
-        flyerQrDataUrl={flyerQrDataUrl}
-        bgColor={bgColor}
-        scanLabel="Scan this QR code to explore your options"
-        scanLabelHighlight="Scan this QR code"
-        scanLabel2="and schedule a consultation."
-        urlLabelPrefix="or visit: "
-        urlLabel={flyerQrUrl ? truncateText(flyerQrUrl, 45) : undefined}
-        flyerLanguage={flyerLanguage}
-      />
-
-      {/* Disclaimer section below footer */}
-      <FlyerDisclaimer text={disclaimerText} />
-
-      {/* Powered by PLANtelligence */}
-      <text x="306" y={834} textAnchor="middle" fill="#c1c1c1" fontSize="10" fontWeight="400" letterSpacing="1">
-        powered by PLANtelligence®
-      </text>
-    </svg>
-  );
-}
-
-export function TopicalTemplate3(allProps: FlyerPreviewProps & { sid?: string; svgCls?: string }) {
-  const {
-    headline, body, bgColor, startDate, planName, planLogo,
-    flyerImage, flyerImagePosition, flyerImageWidth, flyerImageHeight, flyerQrUrl, flyerQrDataUrl, meetingTime, flyerSubtitle,
-    organizationLogo, disclaimerText, flyerLanguage,
-    benefitsCategory, sid = "", svgCls,
-  } = allProps;
-  const templateBenefitsCategory =
-    benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.TopicalTemplate3;
-  const { wrapText } = useFlyerHelpers(startDate, meetingTime);
-  const bodyLines = body ? wrapText(body, 82) : [];
-  const parts = body ? parseBodySegments(body) : [];
-  const userBullets = hasUserBullets(body);
-  const footerY = 630;
-  const holdingCompassUrl = "/create-flyer-images/meeting/template_03/holding_a_compass.png";
-  // Custom header image focal point (percentages, centered by default).
-  const heroImgPosX = flyerImagePosition?.x ?? 50;
-  const heroImgPosY = flyerImagePosition?.y ?? 50;
-  const heroImgW = 918; // 612 * 1.5 — oversize so the image can be shifted within the clip
-  const heroImgH = 360; // 240 * 1.5
-  const heroImgX = -(heroImgW - 612) * (heroImgPosX / 100);
-  const heroImgY = -(heroImgH - 240) * (heroImgPosY / 100);
-  const headlineWrapped: string[] = wrapText(headline, 22);
-  const subtitleWrapped: string[] = flyerSubtitle
-    ? wrapText(flyerSubtitle, 70)
-    : [];
-
-  return (
-    <svg
-      viewBox="0 0 612 848"
-      xmlns="http://www.w3.org/2000/svg"
-      className={svgCls ?? "w-full h-auto max-w-[420px] rounded-xl shadow-sm border"}
-      style={{ fontFamily: "system-ui, -apple-system, sans-serif" }}
-      data-benefits-category={templateBenefitsCategory}
-    >
-      <defs>
-        <linearGradient id={`c3-overlay${sid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#000" stopOpacity="0.3" />
-          <stop offset="100%" stopColor="#000" stopOpacity="0.65" />
-        </linearGradient>
-        <clipPath id={`c3-photoClip${sid}`}><rect width="612" height="240" rx="8" /></clipPath>
-      </defs>
-
-      {/* White background */}
-      <rect width="612" height="820" fill="white" rx="8" />
-
-      {/* Hero image — holding_a_compass.png with overlay and headline (overridable via a custom header image) */}
-      <g clipPath={`url(#c3-photoClip${sid})`}>
-          <image
-            href={flyerImage || holdingCompassUrl}
-            x={heroImgX}
-            y={heroImgY}
-            width={heroImgW}
-            height={heroImgH}
-            preserveAspectRatio="xMinYMin slice"
-          />
-        <rect width="612" height="240" fill={`url(#c3-overlay${sid})`} />
-        {headlineWrapped.slice(0, 4).map((line, i) => (
-          <text key={`hl-${i}`} x="40" y={90 + i * 32} textAnchor="start" fill="white" fontSize="22" fontWeight="800" letterSpacing="-0.5">
-            {renderFormattedText(line)}
-          </text>
-        ))}
-      </g>
-
-      {/* Centered plan logo */}
-      <CenteredLogo planLogo={planLogo} planName={planName} y={260} />
-
-      {/* Subtitle — right below the logo */}
-      {subtitleWrapped.slice(0, 3).map((line, i) => (
-        <text key={`sl-${i}`} x="306" y={350 + i * 24} textAnchor="middle" fill="#444" fontSize="17" fontWeight="600">
-          {renderFormattedText(line)}
-        </text>
-      ))}
-
-      {/* Body paragraphs — supports user-typed bullets (-, *, •) */}
-      {userBullets ? (
-        renderBodyParts(parts, {
-          x: 48, startY: 400, lineHeight: 18, maxChars: 92,
-          color: "#333", fontSize: 13, bulletColor: bgColor, maxLines: 16,
-        })
-      ) : bodyLines.length > 0 ? (
-        bodyLines.slice(0, 16).map((line, i) => (
-          <text key={i} x="48" y={400 + i * 18} fill="#333" fontSize="13" fontWeight="400">{renderFormattedText(line)}</text>
-        ))
-      ) : (
-        <>
-          <text x="48" y="400" fill="#333" fontSize="13">Join us for this important event.</text>
-          <text x="48" y="422" fill="#333" fontSize="13">Details will be shared with registered attendees.</text>
-        </>
-      )}
-
-      <DarkFooter
-        footerY={footerY}
-        totalHeight={792}
-        planLogo={organizationLogo || planLogo}
-        planName={planName}
-        flyerQrUrl={flyerQrUrl}
-        flyerQrDataUrl={flyerQrDataUrl}
-        bgColor={bgColor}
-        scanLabel="Scan this QR code to explore your options"
-        scanLabelHighlight="Scan this QR code"
-        scanLabel2="and schedule a consultation."
-        urlLabelPrefix="or visit: "
-        urlLabel={flyerQrUrl ? truncateText(flyerQrUrl, 45) : undefined}
-        flyerLanguage={flyerLanguage}
-      />
-
-      {/* Disclaimer section below footer */}
-      <FlyerDisclaimer text={disclaimerText} />
-
-      {/* Powered by PLANtelligence */}
-      <text x="306" y={834} textAnchor="middle" fill="#c1c1c1" fontSize="10" fontWeight="400" letterSpacing="1">
-        powered by PLANtelligence®
-      </text>
-    </svg>
-  );
-}
-
-// ── Topical Template 4 — editorial serif + logo band ─────────
+// ── Topical Template 1 — editorial serif + logo band ─────────
 /**
  * Full-bleed editorial flyer: a header logo band (plan-sponsor logo on the
  * left, then an optional auto-divider and up to three user-supplied logos), a
  * large serif headline whose final line is gold, a tall hero photograph on the
  * right, and the navy QR footer (`DarkFooter2`).
  */
-export function TopicalTemplate4(allProps: FlyerPreviewProps & { sid?: string; svgCls?: string }) {
+export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; svgCls?: string }) {
   const {
     headline, body, bgColor, startDate, planName, planLogo,
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl, flyerSubtitle,
@@ -1328,23 +968,33 @@ export function TopicalTemplate4(allProps: FlyerPreviewProps & { sid?: string; s
     benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
-    benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.TopicalTemplate4;
+    benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.TopicalTemplate1;
   const { wrapText } = useFlyerHelpers(startDate);
   const { url: resolvedPlanLogo } = useBrandingImageUrl(planLogo);
   const additional = (additionalLogos ?? []).filter((logo) => !!logo).slice(0, 3);
+  const limits = FLYER_TEMPLATE_CHAR_LIMITS.TopicalTemplate1;
+  const limitedBody = limits?.body ? body.slice(0, limits.body) : body;
 
   const NAVY = "#08091a";
   const GOLD = "#ce8c2b";
   const CREAM = "#fdfdf9";
   const DIVIDER = "#605d7a";
+  // Keep the disclosure inside the same 68px gutters used by the left column.
+  // Measured with Poppins at 9.5px, ~98 characters is the widest wrap that
+  // still leaves a right gutter comparable to the 68px left inset. The
+  // template allows up to 425 characters, which wraps to about 5 lines.
+  const disclaimerSource = disclaimerText || FLYER_DISCLAIMER_DEFAULT;
   const disclaimerLines = wrapSingleLine(
-    disclaimerText || FLYER_DISCLAIMER_DEFAULT,
-    120,
-  ).slice(0, 5);
+    limits?.disclaimer ? disclaimerSource.slice(0, limits.disclaimer) : disclaimerSource,
+    98,
+  ).slice(0, 6);
 
   // Headline: honour explicit line breaks, then wrap each into the serif
   // column. Only the final visible line is gold, mirroring the artwork.
-  const headlineLines = (headline || "")
+  const limitedHeadline = limits?.headline
+    ? (headline || "").slice(0, limits.headline)
+    : headline || "";
+  const headlineLines = limitedHeadline
     .split("\n")
     .flatMap((line) => wrapSingleLine(line.trim(), 12))
     .filter((line) => line.length > 0)
@@ -1352,8 +1002,10 @@ export function TopicalTemplate4(allProps: FlyerPreviewProps & { sid?: string; s
   // Only a genuine multi-line headline gets its last line in gold; a lone line
   // stays navy so an edited one-line flyer is not rendered entirely in gold.
   const goldLineIndex = headlineLines.length > 1 ? headlineLines.length - 1 : -1;
-  const bodyLines = body ? wrapText(body, 27).slice(0, 6) : [];
-  const subtitleText = flyerSubtitle ? truncateText(flyerSubtitle, 44) : "";
+  const bodyLines = limitedBody ? wrapText(limitedBody, 27).slice(0, 6) : [];
+  const subtitleText = flyerSubtitle
+    ? flyerSubtitle.slice(0, limits?.subtitle ?? 44)
+    : "";
 
   // Hero photo — right-hand column, from y=137 to the footer (515).
   const HERO_X = 350;
@@ -1520,6 +1172,384 @@ export function TopicalTemplate4(allProps: FlyerPreviewProps & { sid?: string; s
   );
 }
 
+// ── Topical Template 2 — bold headline + piggy bank hero ─────
+export function TopicalTemplate2(allProps: FlyerPreviewProps & { sid?: string; svgCls?: string }) {
+  const {
+    headline, body, bgColor, startDate, planName, planLogo,
+    flyerImage, flyerImagePosition, flyerImageWidth, flyerImageHeight, flyerQrUrl, flyerQrDataUrl, meetingTime, meetingLocation,
+    flyerSubtitle, organizationLogo, disclaimerText, flyerLanguage,
+    benefitsCategory, sid = "", svgCls,
+  } = allProps;
+  const templateBenefitsCategory =
+    benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.TopicalTemplate2;
+  const { wrapText } = useFlyerHelpers(startDate, meetingTime);
+  const bodyLines = body ? wrapText(body, 76) : [];
+  const parts = body ? parseBodySegments(body) : [];
+  const userBullets = hasUserBullets(body);
+  const { url: resolvedPlanLogo } = useBrandingImageUrl(planLogo);
+  const piggyBankUrl = "/create-flyer-images/meeting/template_01/piggy_bank.png";
+  // Custom flyer image focal point (percentages, centered by default) — replaces the piggy bank image.
+  const piggyImgPosX = flyerImagePosition?.x ?? 50;
+  const piggyImgPosY = flyerImagePosition?.y ?? 50;
+  const piggyImgW = 371.25; // 247.5 * 1.5 — oversize so the image can be shifted within the clip
+  const piggyImgH = 405;    // 270 * 1.5
+  const piggyImgX = 270.75 - (piggyImgW - 247.5) * (piggyImgPosX / 100);
+  const piggyImgY = 200 - (piggyImgH - 270) * (piggyImgPosY / 100);
+  // Word-wrap subtitle (flyerSubtitle prop) instead of body lines
+  const subtitleWrapped: string[] = flyerSubtitle
+    ? wrapText(flyerSubtitle.toUpperCase(), 26)
+    : [];
+  const footerY = 640;
+
+  return (
+    <svg
+      viewBox="0 0 612 848"
+      xmlns="http://www.w3.org/2000/svg"
+      className={svgCls ?? "w-full h-auto max-w-[420px] rounded-xl shadow-sm border"}
+      style={{ fontFamily: "system-ui, -apple-system, sans-serif" }}
+      data-benefits-category={templateBenefitsCategory}
+    >
+      <style>{`@import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&display=swap');
+               @import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;700;900&display=swap');`}</style>
+
+      {/* Light gray background */}
+      <rect width="612" height="820" fill="#f8f8f8" rx="8" />
+
+      {/* Large bold headline — top center (Bebas Neue font) */}
+      <text
+        x="306" y="120"
+        textAnchor="middle"
+        fill="#ED1C24"
+        fontSize="130"
+        fontWeight="100"
+        letterSpacing="8"
+        fontFamily="'Bebas Neue', sans-serif"
+      >
+        {renderFormattedText(truncateText(headline.toUpperCase(), 10))}
+      </text>
+
+      {/* Subtitle lines — word-wrapped (no truncation, Montserrat Light) */}
+      {subtitleWrapped.slice(0, 3).map((line, i) => (
+        <text key={`sl-${i}`} x="306" y={156 + i * 26} textAnchor="middle" fill="#111" fontSize="24" >
+          {renderFormattedText(line)}
+        </text>
+      ))}
+
+      {/* Two images — horizontally aligned */}
+      <defs>
+        <clipPath id={`cl1-left${sid}`}><rect x="80" y="185" width="157" height="300" rx="4" /></clipPath>
+        <clipPath id={`cl1-right${sid}`}><rect x="270.75" y="200" width="247.5" height="270" rx="4" /></clipPath>
+      </defs>
+      {/* Left: Company Logo (20% smaller) */}
+      <g clipPath={`url(#cl1-left${sid})`}>
+        {resolvedPlanLogo ? (
+          <image href={resolvedPlanLogo} x="80" y="185" width="157" height="300" preserveAspectRatio="xMidYMid meet" />
+        ) : (
+          <rect x="80" y="185" width="157" height="300" rx="4" fill="#f0f0f0" />
+        )}
+      </g>
+      {/* Right: Piggy Bank (40% bigger) — overridable via a custom flyer image */}
+      <g clipPath={`url(#cl1-right${sid})`}>
+        {flyerImage ? (
+            <image
+              href={flyerImage}
+              x={piggyImgX}
+              y={piggyImgY}
+              width={piggyImgW}
+              height={piggyImgH}
+              preserveAspectRatio="xMinYMin slice"
+            />
+        ) : (
+          // 10px top/bottom margin on the default piggy bank image
+          <image href={piggyBankUrl} x="270.75" y="210" width="211.5" height="216" preserveAspectRatio="xMidYMid meet" />
+        )}
+      </g>
+
+      {/* Plan logo — left side, vertically centered with image */}
+      <DarkFooter
+        footerY={footerY}
+        totalHeight={792}
+        planLogo={organizationLogo || planLogo}
+        planName={planName}
+        flyerQrUrl={flyerQrUrl}
+        flyerQrDataUrl={flyerQrDataUrl}
+        bgColor={bgColor}
+        scanLabel="Scan this QR code to explore your options"
+        scanLabelHighlight="Scan this QR code"
+        scanLabel2="and schedule a consultation."
+        urlLabelPrefix="or visit: "
+        urlLabel={flyerQrUrl ? truncateText(flyerQrUrl, 45) : undefined}
+        flyerLanguage={flyerLanguage}
+      />
+
+      {/* Disclaimer section below footer */}
+      <FlyerDisclaimer text={disclaimerText} />
+
+      {/* Powered by PLANtelligence */}
+      <text x="306" y={834} textAnchor="middle" fill="#c1c1c1" fontSize="10" fontWeight="400" letterSpacing="1">
+        powered by PLANtelligence®
+      </text>
+
+      {/* Body text below images — supports user-typed bullets (-, *, •) */}
+      {userBullets ? (
+        renderBodyParts(parts, {
+          x: 80, startY: 510, lineHeight: 24, maxChars: 68,
+          color: "#333", fontSize: 14, bulletColor: "#cc0000", maxLines: 6,
+          textAnchor: "start",
+        })
+      ) : bodyLines.length > 0 ? (
+        bodyLines.slice(0, 6).map((line, i) => (
+          <text key={i} x="306" y={510 + i * 24} textAnchor="middle" fill="#333" fontSize="14" fontWeight="400" fontFamily="'Montserrat', sans-serif" letterSpacing="-0.3">{renderFormattedText(line)}</text>
+        ))
+      ) : (
+        <>
+          <text x="306" y="510" textAnchor="middle" fill="#333" fontSize="15" fontWeight="600">
+            Retirement Savings
+          </text>
+          <text x="306" y="534" textAnchor="middle" fill="#333" fontSize="15" fontWeight="600">
+            From Your Former Employer
+          </text>
+        </>
+      )}
+    </svg>
+  );
+}
+
+// ── Topical Template 3 — outlined hero + centered logo ───────
+export function TopicalTemplate3(allProps: FlyerPreviewProps & { sid?: string; svgCls?: string }) {
+  const {
+    headline, body, bgColor, startDate, planName, planLogo,
+    flyerImage, flyerImagePosition, flyerImageWidth, flyerImageHeight, flyerQrUrl, flyerQrDataUrl, meetingTime, flyerSubtitle,
+    organizationLogo, disclaimerText, flyerLanguage,
+    benefitsCategory, sid = "", svgCls,
+  } = allProps;
+  const templateBenefitsCategory =
+    benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.TopicalTemplate3;
+  const { wrapText } = useFlyerHelpers(startDate, meetingTime);
+  const bodyLines = body ? wrapText(body, 68) : [];
+  const parts = body ? parseBodySegments(body) : [];
+  const userBullets = hasUserBullets(body);
+  const footerY = 640;
+  const parentOutlineUrl = "/create-flyer-images/meeting/template_02/parent_outline.png";
+  // Custom header image focal point (percentages, centered by default).
+  const heroImgPosX = flyerImagePosition?.x ?? 50;
+  const heroImgPosY = flyerImagePosition?.y ?? 50;
+  const heroImgW = 918; // 612 * 1.5 — oversize so the image can be shifted within the clip
+  const heroImgH = 600; // 400 * 1.5
+  const heroImgX = -(heroImgW - 612) * (heroImgPosX / 100);
+  const heroImgY = -(heroImgH - 400) * (heroImgPosY / 100);
+  const subtitleWrapped: string[] = flyerSubtitle
+    ? wrapText(flyerSubtitle, 66)
+    : [];
+  const defaultBodyText = `People often forget to:
+* Add a beneficiary
+* Update an existing one
+* Review after major life events`;
+  const defaultBodyParts = parseBodySegments(defaultBodyText);
+
+  return (
+    <svg
+      viewBox="0 0 612 848"
+      xmlns="http://www.w3.org/2000/svg"
+      className={svgCls ?? "w-full h-auto max-w-[420px] rounded-xl shadow-sm border"}
+      style={{ fontFamily: "system-ui, -apple-system, sans-serif" }}
+      data-benefits-category={templateBenefitsCategory}
+    >
+      <defs>
+        <clipPath id={`b2-photoClip${sid}`}><rect width="612" height="400" rx="8" /></clipPath>
+      </defs>
+
+      {/* White background */}
+      <rect width="612" height="820" fill="white" rx="8" />
+
+      {/* Hero image — parent_outline.png (overridable via a custom header image) */}
+      <g clipPath={`url(#b2-photoClip${sid})`}>
+          <image
+            href={flyerImage || parentOutlineUrl}
+            x={heroImgX}
+            y={heroImgY}
+            width={heroImgW}
+            height={heroImgH}
+            preserveAspectRatio="xMinYMin slice"
+          />
+      </g>
+
+      {/* Bold headline — below photo */}
+      <text x="306" y="468" textAnchor="middle" fill="#111" fontSize="30" fontWeight="900" letterSpacing="-0.5">
+        {renderFormattedText(truncateText(headline, 32))}
+      </text>
+      {subtitleWrapped.slice(0, 3).map((line, i) => (
+        <text key={`sl-${i}`} x="306" y={500 + i * 26} textAnchor="middle" fill="#444" fontSize="17" fontWeight="500">
+          {renderFormattedText(line)}
+        </text>
+      ))}
+
+      {/* Body — respects user-typed bullet markers (-, *, •) */}
+      {userBullets ? (
+        renderBodyParts(parts, {
+          x: 80, startY: 530, lineHeight: 28, maxChars: 66,
+          color: "#333", fontSize: 14, bulletColor: bgColor, maxLines: 6,
+        })
+      ) : bodyLines.length > 0 ? (
+        bodyLines.slice(0, 6).map((line, i) => (
+          <text key={i} x="80" y={530 + i * 28 + 11} fill="#333" fontSize="14" fontWeight="400">{renderFormattedText(line)}</text>
+        ))
+      ) : (
+        renderBodyParts(defaultBodyParts, {
+          x: 80, startY: 530, lineHeight: 28, maxChars: 66,
+          color: "#333", fontSize: 14, bulletColor: bgColor, maxLines: 6,
+        })
+      )}
+
+      {/* Centered advisor logo */}
+      <LogoRow planLogo={planLogo} planName={planName} y={395} bgColor={bgColor} />
+
+      <DarkFooter
+        footerY={footerY}
+        totalHeight={792}
+        planLogo={organizationLogo || planLogo}
+        planName={planName}
+        flyerQrUrl={flyerQrUrl}
+        flyerQrDataUrl={flyerQrDataUrl}
+        bgColor={bgColor}
+        scanLabel="Scan this QR code to explore your options"
+        scanLabelHighlight="Scan this QR code"
+        scanLabel2="and schedule a consultation."
+        urlLabelPrefix="or visit: "
+        urlLabel={flyerQrUrl ? truncateText(flyerQrUrl, 45) : undefined}
+        flyerLanguage={flyerLanguage}
+      />
+
+      {/* Disclaimer section below footer */}
+      <FlyerDisclaimer text={disclaimerText} />
+
+      {/* Powered by PLANtelligence */}
+      <text x="306" y={834} textAnchor="middle" fill="#c1c1c1" fontSize="10" fontWeight="400" letterSpacing="1">
+        powered by PLANtelligence®
+      </text>
+    </svg>
+  );
+}
+
+// ── Topical Template 4 — photo hero + compass ────────────────
+export function TopicalTemplate4(allProps: FlyerPreviewProps & { sid?: string; svgCls?: string }) {
+  const {
+    headline, body, bgColor, startDate, planName, planLogo,
+    flyerImage, flyerImagePosition, flyerImageWidth, flyerImageHeight, flyerQrUrl, flyerQrDataUrl, meetingTime, flyerSubtitle,
+    organizationLogo, disclaimerText, flyerLanguage,
+    benefitsCategory, sid = "", svgCls,
+  } = allProps;
+  const templateBenefitsCategory =
+    benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.TopicalTemplate4;
+  const { wrapText } = useFlyerHelpers(startDate, meetingTime);
+  const bodyLines = body ? wrapText(body, 82) : [];
+  const parts = body ? parseBodySegments(body) : [];
+  const userBullets = hasUserBullets(body);
+  const footerY = 630;
+  const holdingCompassUrl = "/create-flyer-images/meeting/template_03/holding_a_compass.png";
+  // Custom header image focal point (percentages, centered by default).
+  const heroImgPosX = flyerImagePosition?.x ?? 50;
+  const heroImgPosY = flyerImagePosition?.y ?? 50;
+  const heroImgW = 918; // 612 * 1.5 — oversize so the image can be shifted within the clip
+  const heroImgH = 360; // 240 * 1.5
+  const heroImgX = -(heroImgW - 612) * (heroImgPosX / 100);
+  const heroImgY = -(heroImgH - 240) * (heroImgPosY / 100);
+  const headlineWrapped: string[] = wrapText(headline, 22);
+  const subtitleWrapped: string[] = flyerSubtitle
+    ? wrapText(flyerSubtitle, 70)
+    : [];
+
+  return (
+    <svg
+      viewBox="0 0 612 848"
+      xmlns="http://www.w3.org/2000/svg"
+      className={svgCls ?? "w-full h-auto max-w-[420px] rounded-xl shadow-sm border"}
+      style={{ fontFamily: "system-ui, -apple-system, sans-serif" }}
+      data-benefits-category={templateBenefitsCategory}
+    >
+      <defs>
+        <linearGradient id={`c3-overlay${sid}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#000" stopOpacity="0.3" />
+          <stop offset="100%" stopColor="#000" stopOpacity="0.65" />
+        </linearGradient>
+        <clipPath id={`c3-photoClip${sid}`}><rect width="612" height="240" rx="8" /></clipPath>
+      </defs>
+
+      {/* White background */}
+      <rect width="612" height="820" fill="white" rx="8" />
+
+      {/* Hero image — holding_a_compass.png with overlay and headline (overridable via a custom header image) */}
+      <g clipPath={`url(#c3-photoClip${sid})`}>
+          <image
+            href={flyerImage || holdingCompassUrl}
+            x={heroImgX}
+            y={heroImgY}
+            width={heroImgW}
+            height={heroImgH}
+            preserveAspectRatio="xMinYMin slice"
+          />
+        <rect width="612" height="240" fill={`url(#c3-overlay${sid})`} />
+        {headlineWrapped.slice(0, 4).map((line, i) => (
+          <text key={`hl-${i}`} x="40" y={90 + i * 32} textAnchor="start" fill="white" fontSize="22" fontWeight="800" letterSpacing="-0.5">
+            {renderFormattedText(line)}
+          </text>
+        ))}
+      </g>
+
+      {/* Centered plan logo */}
+      <CenteredLogo planLogo={planLogo} planName={planName} y={260} />
+
+      {/* Subtitle — right below the logo */}
+      {subtitleWrapped.slice(0, 3).map((line, i) => (
+        <text key={`sl-${i}`} x="306" y={350 + i * 24} textAnchor="middle" fill="#444" fontSize="17" fontWeight="600">
+          {renderFormattedText(line)}
+        </text>
+      ))}
+
+      {/* Body paragraphs — supports user-typed bullets (-, *, •) */}
+      {userBullets ? (
+        renderBodyParts(parts, {
+          x: 48, startY: 400, lineHeight: 18, maxChars: 92,
+          color: "#333", fontSize: 13, bulletColor: bgColor, maxLines: 16,
+        })
+      ) : bodyLines.length > 0 ? (
+        bodyLines.slice(0, 16).map((line, i) => (
+          <text key={i} x="48" y={400 + i * 18} fill="#333" fontSize="13" fontWeight="400">{renderFormattedText(line)}</text>
+        ))
+      ) : (
+        <>
+          <text x="48" y="400" fill="#333" fontSize="13">Join us for this important event.</text>
+          <text x="48" y="422" fill="#333" fontSize="13">Details will be shared with registered attendees.</text>
+        </>
+      )}
+
+      <DarkFooter
+        footerY={footerY}
+        totalHeight={792}
+        planLogo={organizationLogo || planLogo}
+        planName={planName}
+        flyerQrUrl={flyerQrUrl}
+        flyerQrDataUrl={flyerQrDataUrl}
+        bgColor={bgColor}
+        scanLabel="Scan this QR code to explore your options"
+        scanLabelHighlight="Scan this QR code"
+        scanLabel2="and schedule a consultation."
+        urlLabelPrefix="or visit: "
+        urlLabel={flyerQrUrl ? truncateText(flyerQrUrl, 45) : undefined}
+        flyerLanguage={flyerLanguage}
+      />
+
+      {/* Disclaimer section below footer */}
+      <FlyerDisclaimer text={disclaimerText} />
+
+      {/* Powered by PLANtelligence */}
+      <text x="306" y={834} textAnchor="middle" fill="#c1c1c1" fontSize="10" fontWeight="400" letterSpacing="1">
+        powered by PLANtelligence®
+      </text>
+    </svg>
+  );
+}
+
 // ── Meeting Templates ─────────────────────────────────────────
 export function MeetingTemplate1(allProps: FlyerPreviewProps & { sid?: string; svgCls?: string }) {
   const {
@@ -1661,7 +1691,7 @@ export function MeetingTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
 
 // ── Meeting Template 2 — logo band + hero photo + gold date badge ──
 /**
- * Hero-led meeting flyer: the same header logo band as TopicalTemplate4, a
+ * Hero-led meeting flyer: the same header logo band as TopicalTemplate1, a
  * full-bleed photograph with a two-line serif headline, an overlapping gold
  * date badge, a gold eyebrow over the time/location block, benefit chips, and
  * the shared navy `DarkFooter2` band.

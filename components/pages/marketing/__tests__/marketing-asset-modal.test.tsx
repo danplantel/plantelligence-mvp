@@ -47,19 +47,22 @@ vi.mock("../flyer-image-position-editor", () => ({
 vi.mock("../flyer-templates", () => ({
   FlyerPreview: () => <div data-testid="flyer-preview" />,
   TemplateThumbnail: () => <div data-testid="template-thumbnail" />,
-  TopicalTemplate1: () => <div />,
   TopicalTemplate2: () => <div />,
   TopicalTemplate3: () => <div />,
   TopicalTemplate4: () => <div />,
+  TopicalTemplate1: () => <div />,
   MeetingTemplate1: () => <div />,
   MeetingTemplate2: () => <div />,
   FLYER_TEMPLATE_BENEFITS_CATEGORY: {
     MeetingTemplate1: "Retirement",
     MeetingTemplate2: "Retirement",
+    TopicalTemplate2: "Retirement",
+    TopicalTemplate3: "Group Health",
+    TopicalTemplate4: "Group Life",
     TopicalTemplate1: "Retirement",
-    TopicalTemplate2: "Group Health",
-    TopicalTemplate3: "Group Life",
-    TopicalTemplate4: "Retirement",
+  },
+  FLYER_TEMPLATE_CHAR_LIMITS: {
+    TopicalTemplate1: { headline: 30, subtitle: 30, body: 125, disclaimer: 425 },
   },
 }));
 
@@ -229,6 +232,20 @@ describe("MarketingAssetModal", () => {
       .closest('[style*="translateX"]');
     expect(slider).toHaveStyle({ transform: "translateX(-100%)" });
     expect(screen.getByRole("button", { name: /Save Portal Notice/ })).toBeInTheDocument();
+  });
+
+  it("applies TopicalTemplate1 character limits to the flyer fields", async () => {
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Topical Flyer"));
+    await user.click(screen.getByText("Next"));
+    await user.click(screen.getByText("All Your Benefits, One Place"));
+
+    expect(document.getElementById("headline")).toHaveAttribute("maxLength", "30");
+    expect(document.getElementById("subtitle")).toHaveAttribute("maxLength", "30");
+    expect(document.getElementById("body")).toHaveAttribute("maxLength", "125");
+    expect(document.getElementById("disclaimer")).toHaveAttribute("maxLength", "425");
   });
 
   it("closes from Cancel", async () => {
