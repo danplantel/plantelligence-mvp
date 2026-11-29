@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   fetch: vi.fn(),
   push: vi.fn(),
   downloadFlyerPdf: vi.fn(),
+  meetings: [] as any[],
 }));
 
 vi.mock("next/navigation", () => ({
@@ -17,7 +18,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("swr", () => ({
   default: (key: string | null) => {
     if (!key) return { data: undefined };
-    if (key.startsWith("/api/meetings")) return { data: { data: [] } };
+    if (key.startsWith("/api/meetings")) return { data: { data: mocks.meetings } };
     if (key.startsWith("/api/clients/")) {
       return { data: { data: { brandColor: "#111111", secondaryColor: "#222222" } } };
     }
@@ -142,6 +143,7 @@ function renderModal(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.meetings = [];
   mocks.fetch.mockResolvedValue({
     ok: true,
     json: async () => ({ success: true }),
@@ -174,6 +176,95 @@ describe("MarketingAssetModal", () => {
     // Meeting flyers skip the benefit-category step: step 2 is meetings.
     expect(screen.getByText("Select meeting(s)")).toBeInTheDocument();
     expect(screen.queryByText("Select a benefit category")).not.toBeInTheDocument();
+  });
+
+  it("only offers meetings that have not happened yet", async () => {
+    mocks.meetings = [
+      {
+        id: "past-1",
+        meeting: "Past Session",
+        meetingType: "Open Enrollment",
+        client: "Acme",
+        date: "2000-01-01",
+        time: "10:00",
+        duration: "1 hour",
+        format: "Virtual",
+        attendees: 0,
+        status: "Completed",
+      },
+      {
+        id: "next-1",
+        meeting: "Future Session",
+        meetingType: "Open Enrollment",
+        client: "Acme",
+        date: "2999-01-01",
+        time: "10:00",
+        duration: "1 hour",
+        format: "Virtual",
+        attendees: 0,
+        status: "Upcoming",
+      },
+    ];
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Meeting Based"));
+
+    expect(screen.getByText("Future Session")).toBeInTheDocument();
+    expect(screen.queryByText("Past Session")).not.toBeInTheDocument();
+  });
+
+  it("explains when every meeting is already past", async () => {
+    mocks.meetings = [
+      {
+        id: "past-1",
+        meeting: "Past Session",
+        meetingType: "Open Enrollment",
+        client: "Acme",
+        date: "2000-01-01",
+        time: "10:00",
+        duration: "1 hour",
+        format: "Virtual",
+        attendees: 0,
+        status: "Upcoming",
+      },
+    ];
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Meeting Based"));
+
+    expect(
+      screen.getByText("No upcoming meetings for this plan"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Past Session")).not.toBeInTheDocument();
+  });
+
+  it("tells the advisor the meeting picker caps at four", async () => {
+    mocks.meetings = Array.from({ length: 5 }, (_, i) => ({
+      id: `m-${i + 1}`,
+      meeting: `Session ${i + 1}`,
+      meetingType: "Open Enrollment",
+      client: "Acme",
+      date: "2999-01-01",
+      time: "10:00",
+      duration: "1 hour",
+      format: "Virtual",
+      attendees: 0,
+      status: "Upcoming",
+    }));
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Meeting Based"));
+    expect(screen.getByText(/Choose up to 4 meetings/)).toBeInTheDocument();
+
+    for (const n of [1, 2, 3, 4]) {
+      await user.click(screen.getByText(`Session ${n}`));
+    }
+
+    expect(screen.getByText("4/4 selected")).toBeInTheDocument();
+    expect(screen.getByText("Session 5").closest("button")).toBeDisabled();
   });
 
   it("jumps directly to the flyer editor with initialFlyerStep", () => {

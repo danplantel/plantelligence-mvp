@@ -37,6 +37,7 @@ import {
   getTimezoneAbbr,
   parseLocalDate,
 } from "@/lib/meetings/meeting-schedule-shared";
+import { meetingStatusLabel } from "@/lib/meetings/meeting-status";
 
 /** Structural subset of the page's `Meeting` type (extra fields are fine). */
 export interface DayDrawerMeeting {
@@ -75,14 +76,6 @@ interface MeetingDayDrawerProps {
   onDuplicate?: (meeting: DayDrawerMeeting) => void;
   onDelete?: (meeting: DayDrawerMeeting) => void;
 }
-
-const STATUS_LABEL_MAP: Record<string, string> = {
-  Scheduled: "Upcoming",
-  Confirmed: "Upcoming",
-  Completed: "Past",
-  Cancelled: "Past",
-  "In Progress": "Upcoming",
-};
 
 const STATUS_BADGE: Record<string, string> = {
   Upcoming:
@@ -229,7 +222,7 @@ export function MeetingDayDrawer({
             ) : (
               sortedMeetings.map((m) => {
                 const isExpanded = expandedId === m.id;
-                const label = STATUS_LABEL_MAP[m.status] || m.status;
+                const label = meetingStatusLabel(m);
                 const badgeClass = STATUS_BADGE[label] || STATUS_BADGE.Upcoming;
                 const FormatIcon = FORMAT_ICONS[m.format as keyof typeof FORMAT_ICONS] || Video;
                 const isVirtual = m.format === "Virtual" || m.format === "Virtual & In-Person";

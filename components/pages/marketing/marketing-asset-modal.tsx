@@ -38,6 +38,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/components/ui/use-toast";
 import { formatUsDate } from "@/lib/date";
+import { isPastMeeting } from "@/lib/meetings/meeting-status";
 import { getFlyerCategoryDisclaimer } from "@/lib/disclaimer-constants";
 import { cn } from "@/lib/utils";
 import {
@@ -289,6 +290,9 @@ const TOPICAL_TEMPLATE_DEFAULTS_ES: Record<string, FlyerTemplateDefaults> = {
 /** Flyer templates that support an optional custom header image. */
 const CUSTOM_FLYER_IMAGE_TEMPLATES = ["TopicalTemplate1", "TopicalTemplate2", "TopicalTemplate3", "TopicalTemplate4", "MeetingTemplate1", "MeetingTemplate2"];
 
+/** MeetingTemplate2 shows at most four session cards, so a flyer can pick four meetings. */
+const MAX_FLYER_MEETINGS = 4;
+
 /** Destination image region (width × height) for each template's custom flyer image. */
 const FLYER_IMAGE_REGIONS: Record<string, { width: number; height: number }> = {
   TopicalTemplate1: { width: 262, height: 382 },
@@ -323,6 +327,14 @@ export default function MarketingAssetModal({
     { dedupingInterval: 30_000, revalidateOnFocus: false },
   );
   const meetings: Meeting[] = useMemo(() => meetingsData?.data ?? [], [meetingsData]);
+  /**
+   * Only meetings that have not happened yet can seed a new flyer. Past and
+   * cancelled rows stay on the meetings page but are hidden from this picker.
+   */
+  const selectableMeetings = useMemo(
+    () => meetings.filter((m) => !isPastMeeting(m)),
+    [meetings],
+  );
 
   const { data: planData } = useSWR(
     planId ? `/api/clients/${planId}` : null,
@@ -892,6 +904,8 @@ export default function MarketingAssetModal({
   /** Toggle one meeting in the multi-select list; the first stays the primary. */
   const toggleMeeting = (meetingId: string) => {
     const exists = selectedMeetingIds.includes(meetingId);
+    // MeetingTemplate2 renders at most four session cards.
+    if (!exists && selectedMeetingIds.length >= MAX_FLYER_MEETINGS) return;
     const next = exists
       ? selectedMeetingIds.filter((id) => id !== meetingId)
       : [...selectedMeetingIds, meetingId];
@@ -1320,32 +1334,68 @@ export default function MarketingAssetModal({
       {/* ── Flyer: Typeform-style step flow ── */}
       {resolvedType === "flyer" && (
         <div className="space-y-6">
-          {/* Progress indicator */}
-          <div className="flex items-center gap-2">
-            {[0, 1, 2, 3].map((step, index, arr) => (
-              <div key={step} className="flex items-center gap-2">
-                <div
-                  className={cn(
-                    "flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold transition-colors",
-                    flyerStep === step
-                      ? "bg-accent-blue text-white"
-                      : flyerStep > step
-                        ? "bg-accent-blue text-white"
-                        : "bg-gray-200 text-gray-400 dark:bg-gray-700"
-                  )}
-                >
-                  {flyerStep > step ? "✓" : step + 1}
-                </div>
-                {index < arr.length - 1 && (
+          {/* Progress indicator — the topical template/editor Back action shares this row */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {[0, 1, 2, 3].map((step, index, arr) => (
+                <div key={step} className="flex items-center gap-2">
                   <div
                     className={cn(
-                      "h-0.5 w-6 transition-colors",
-                      flyerStep > step ? "bg-accent-blue" : "bg-gray-200 dark:bg-gray-700"
+                      "flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold transition-colors",
+                      flyerStep === step
+                        ? "bg-accent-blue text-white"
+                        : flyerStep > step
+                          ? "bg-accent-blue text-white"
+                          : "bg-gray-200 text-gray-400 dark:bg-gray-700"
                     )}
-                  />
+                  >
+                    {flyerStep > step ? "✓" : step + 1}
+                  </div>
+                  {index < arr.length - 1 && (
+                    <div
+                      className={cn(
+                        "h-0.5 w-6 transition-colors",
+                        flyerStep > step ? "bg-accent-blue" : "bg-gray-200 dark:bg-gray-700"
+                      )}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+            {/* Meeting picker: Back/Next share the stepper row, like the topical steps. */}
+            {isMeetingFlyer && flyerStep === 1 && (
+              <div className="flex items-center gap-2 shrink-0">
+                {selectedMeetingIds.length > 0 && (
+                  <span className="text-xs text-muted-foreground">
+                    {selectedMeetingIds.length}/{MAX_FLYER_MEETINGS} selected
+                  </span>
                 )}
+                <Button type="button" variant="outline" size="sm" onClick={() => setFlyerStep(0)}>
+                  Back
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={selectedMeetingIds.length === 0}
+                  onClick={() => setFlyerStep(2)}
+                >
+                  Next
+                </Button>
               </div>
-            ))}
+            )}
+            {!isMeetingFlyer && (flyerStep === 2 || atEditorStep) && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  flyerStep === 2 ? setFlyerStep(1) : setFlyerStep(noFlyerTemplates ? 1 : 2)
+                }
+                className="shrink-0"
+              >
+                Back
+              </Button>
+            )}
           </div>
 
           {/* Step 0: Meeting Based or Topical */}
@@ -1432,19 +1482,19 @@ export default function MarketingAssetModal({
               <div>
                 <Label className="text-base font-semibold">Select meeting(s)</Label>
                 <p className="text-xs text-muted-foreground mt-1">
-                  Choose one or more meetings. The first selected meeting becomes the primary date, time and location.
+                  Choose up to {MAX_FLYER_MEETINGS} meetings. The first selected meeting becomes the primary date, time and location.
                 </p>
               </div>
 
-              {meetings.length === 0 ? (
+              {selectableMeetings.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-muted-foreground/30 bg-muted/30 px-4 py-5 text-center space-y-3">
                   <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-muted">
                     <Calendar className="h-5 w-5 text-muted-foreground" />
                   </div>
                   <div>
-                    <p className="text-sm font-medium text-foreground">No meetings for this plan yet</p>
+                    <p className="text-sm font-medium text-foreground">No upcoming meetings for this plan</p>
                     <p className="text-xs text-muted-foreground mt-1">
-                      Create a meeting to auto-populate your flyer with the event details.
+                      Past meetings can&rsquo;t be used for a new flyer. Schedule a meeting to auto-populate your flyer with the event details.
                     </p>
                   </div>
                   <Button
@@ -1465,15 +1515,16 @@ export default function MarketingAssetModal({
                 </div>
               ) : (
                 <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
-                  {meetings.map((m) => {
+                  {selectableMeetings.map((m) => {
                     const checked = selectedMeetingIds.includes(m.id);
                     return (
                       <button
                         key={m.id}
                         type="button"
                         onClick={() => toggleMeeting(m.id)}
+                        disabled={!checked && selectedMeetingIds.length >= MAX_FLYER_MEETINGS}
                         className={cn(
-                          "flex w-full items-start gap-3 rounded-xl border-2 p-3 text-left transition-all",
+                          "flex w-full items-start gap-3 rounded-xl border-2 p-3 text-left transition-all disabled:cursor-not-allowed disabled:opacity-50",
                           checked
                             ? "border-[var(--accent-blue)] bg-[var(--accent-blue)]/5"
                             : "border-gray-200 bg-white hover:border-[var(--accent-blue)]/40 dark:border-gray-700 dark:bg-gray-900",
@@ -1510,22 +1561,6 @@ export default function MarketingAssetModal({
                 </div>
               )}
 
-              <div className="flex items-center gap-2 pt-2">
-                <Button type="button" variant="outline" size="sm" onClick={() => setFlyerStep(0)}>Back</Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={selectedMeetingIds.length === 0}
-                  onClick={() => setFlyerStep(2)}
-                >
-                  Next
-                </Button>
-                {selectedMeetingIds.length > 0 && (
-                  <span className="text-xs text-muted-foreground">
-                    {selectedMeetingIds.length} selected
-                  </span>
-                )}
-              </div>
             </div>
           )}
 
@@ -1702,9 +1737,6 @@ export default function MarketingAssetModal({
                   })}
                 </div>
               )}
-              <div className="flex items-center gap-2 pt-2">
-                <Button type="button" variant="outline" size="sm" onClick={() => setFlyerStep(1)}>Back</Button>
-              </div>
             </div>
           )}
 
@@ -1722,15 +1754,17 @@ export default function MarketingAssetModal({
                       : "Select the design for your flyer."}
                   </p>
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setFlyerStep(noFlyerTemplates ? 1 : 2)}
-                  className="shrink-0"
-                >
-                  Back
-                </Button>
+                {isMeetingFlyer && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setFlyerStep(noFlyerTemplates ? 1 : 2)}
+                    className="shrink-0"
+                  >
+                    Back
+                  </Button>
+                )}
               </div>
               {availableFlyerTemplates.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-muted-foreground/30 bg-muted/30 px-4 py-5 text-center space-y-2">

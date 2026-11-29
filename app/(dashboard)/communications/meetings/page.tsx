@@ -85,6 +85,7 @@ import {
   useSaveMeetingDebugStore,
 } from "@/lib/meetings";
 import { StickyPlanCombobox } from "@/components/plan-selector/sticky-plan-combobox";
+import { meetingStatusLabel } from "@/lib/meetings/meeting-status";
 import { PlanSearchBar } from "@/components/plan-selector/plan-search-bar";
 import {
   getLastPlanId,
@@ -530,9 +531,6 @@ const statusColors: Record<string, string> = {
   Draft: "bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-700/50",
 };
 
-const STATUS_LABEL_MAP: Record<string, string> = {
-  Scheduled: "Upcoming", Confirmed: "Upcoming", Completed: "Past", Cancelled: "Past", "In Progress": "Upcoming",
-};
 
 interface MeetingSaveType { id?: string; label: string; value: string; description?: string; }
 type SortColumn = "meeting" | "client" | "date" | "status";
@@ -575,7 +573,8 @@ export default function MeetingsPage() {
   const [formData, setFormData] = useState<MeetingFormData>({ ...DEFAULT_MEETING_FORM_DATA });
   const searchParams = useSearchParams();
   const [typeFilter, setTypeFilter] = useState("all");
-  const [statusFilter, setStatusFilter] = useState("all");
+  // The Status filter has no "all" choice; upcoming meetings are the default view.
+  const [statusFilter, setStatusFilter] = useState("Upcoming");
   const [benefitsCategoryFilter, setBenefitsCategoryFilter] = useState("all");
   const [clientFilter, setClientFilter] = useState("all");
   const [sortColumn, setSortColumn] = useState<SortColumn>("date");
@@ -587,7 +586,11 @@ export default function MeetingsPage() {
   const isSubmittingRef = useRef(false);
   const { data: clientsData, isLoading: isLoadingClients } = useSWR("/api/clients", jsonFetcher, { keepPreviousData: true, dedupingInterval: 60_000, revalidateOnFocus: false });
   const clients: Client[] = useMemo(() => (clientsData?.data ?? []).filter((c: Client) => c.status !== "Archived"), [clientsData]);
-  const meetingsKey = useMemo(() => { const params = new URLSearchParams(); if (statusFilter !== "all") params.append("status", statusFilter); return `/api/meetings?${params.toString()}`; }, [statusFilter]);
+  // Status is a UI grouping (Upcoming / Past / Draft) over stored statuses, and
+  // the API only matches stored values — so fetch once and filter in the list.
+  // Passing `status=Past` to the API matched nothing, which emptied the data and
+  // hid the filter row that would let the advisor switch back.
+  const meetingsKey = "/api/meetings";
   const { data: meetingsData, isLoading: meetingsLoading, mutate: refreshMeetings } = useSWR(meetingsKey, jsonFetcher, { keepPreviousData: true, dedupingInterval: 60_000, revalidateOnFocus: false });
   const meetings: Meeting[] = meetingsData?.data ?? [];
   const [datePickerOpen, setDatePickerOpen] = useState(false);
@@ -662,7 +665,8 @@ export default function MeetingsPage() {
     const clientParam = searchParams.get("client");
     const idFromUrl = searchParams.get("planId")?.trim() || searchParams.get("clientId")?.trim() || null;
     const statusParam = searchParams.get("status");
-    if (statusParam) setStatusFilter(statusParam);
+    // "all" is a retired choice; a bookmarked link falls back to the new default.
+    if (statusParam) setStatusFilter(statusParam === "all" ? "Upcoming" : statusParam);
     if (clientParam) {
       setClientFilter(clientParam);
       if (clientParam && formData.client !== clientParam) {
@@ -1257,7 +1261,7 @@ export default function MeetingsPage() {
   const minSelectableDate = addDays(scheduleDayKeyToDate(todayScheduleDayKey()), 1);
   // Show all meetings (upcoming + past + drafts) — the Upcoming/Past toggle was removed.
   const currentMeetings = meetings;
-  const filteredMeetings = currentMeetings.filter((m) => (statusFilter === "all" || m.status === statusFilter) && (clientFilter === "all" || m.client.toLowerCase() === clientFilter.toLowerCase()) && (benefitsCategoryFilter === "all" || m.benefitsCategory === benefitsCategoryFilter));
+  const filteredMeetings = currentMeetings.filter((m) => (statusFilter === "all" || meetingStatusLabel(m) === statusFilter) && (clientFilter === "all" || (m.client || "").toLowerCase() === clientFilter.toLowerCase()) && (benefitsCategoryFilter === "all" || m.benefitsCategory === benefitsCategoryFilter));
   const sortedMeetings = [...filteredMeetings].sort((a, b) => { let av: any = a[sortColumn]; let bv: any = b[sortColumn]; if (sortColumn === "date") { av = new Date(av).getTime(); bv = new Date(bv).getTime(); } else { av = av?.toString().toLowerCase() || ""; bv = bv?.toString().toLowerCase() || ""; } return sortDirection === "asc" ? (av > bv ? 1 : -1) : (av < bv ? 1 : -1); });
 
   // Determine if the selected plan has any meetings (regardless of current tab/filters)
@@ -1291,7 +1295,7 @@ export default function MeetingsPage() {
         // same day for every viewer.
         date: toScheduleDayKey(m.date),
         time: m.time,
-        status: m.status,
+        status: meetingStatusLabel(m),
       }));
   }, [meetings, selectedPlan, clients]);
 
@@ -1356,7 +1360,7 @@ export default function MeetingsPage() {
                       <>
                         {selectedPlanHasMeetings && (
                         <div className="flex items-center justify-start gap-2 flex-wrap">
-                          <Select value={statusFilter} onValueChange={setStatusFilter}><SelectTrigger className="w-32 h-9 bg-white dark:bg-gray-800 text-xs"><SelectValue placeholder="All Status" /></SelectTrigger><SelectContent><SelectItem value="all">All Status</SelectItem><SelectItem value="Upcoming">Upcoming</SelectItem><SelectItem value="Past">Past</SelectItem><SelectItem value="Draft">Draft</SelectItem></SelectContent></Select>
+                          <Select value={statusFilter} onValueChange={setStatusFilter}><SelectTrigger className="w-32 h-9 bg-white dark:bg-gray-800 text-xs"><SelectValue placeholder="Upcoming" /></SelectTrigger><SelectContent><SelectItem value="Upcoming">Upcoming</SelectItem><SelectItem value="Past">Past</SelectItem><SelectItem value="Draft">Draft</SelectItem></SelectContent></Select>
                           <Select value={benefitsCategoryFilter} onValueChange={setBenefitsCategoryFilter}><SelectTrigger className="w-40 h-9 bg-white dark:bg-gray-800 text-xs"><SelectValue placeholder="All Categories" /></SelectTrigger><SelectContent><SelectItem value="all">All Categories</SelectItem><SelectItem value="Retirement">Retirement</SelectItem><SelectItem value="Group Health">Group Health</SelectItem><SelectItem value="Group Life">Group Life</SelectItem><SelectItem value="Other">Other</SelectItem></SelectContent></Select>
                           <div className="w-px h-9 bg-border mx-1 shrink-0" />
                           <Select value={currentSortValue} onValueChange={handleSortSelect}><SelectTrigger className="w-44 h-9 bg-white dark:bg-gray-800 text-xs"><SelectValue placeholder="Sort by" /></SelectTrigger><SelectContent>{SORT_OPTIONS.map((o) => (<SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>))}</SelectContent></Select>
@@ -1364,20 +1368,29 @@ export default function MeetingsPage() {
                       )}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {sortedMeetings.length === 0 ? (
-                      <div className="col-span-full flex flex-col items-center justify-center py-12 px-4 text-center rounded-xl border-2 border-dashed border-border/70 bg-muted/20">
-                        <div className="mx-auto w-14 h-14 rounded-full bg-muted/60 flex items-center justify-center mb-4"><CalendarDays className="h-7 w-7 text-muted-foreground/70" /></div>
-                        <h3 className="text-base font-semibold text-foreground mb-1.5">No meetings added yet</h3>
-                        <p className="text-sm text-muted-foreground max-w-sm leading-relaxed">Get started by scheduling your first meeting session for a client.</p>
-                        <Button onClick={() => { resetMeetingForm(); setMeetingModalOpen(true); }} className="gap-2 mt-5"><Plus className="h-4 w-4" />Add Meeting</Button>
-                      </div>
-                    ) : sortedMeetings.map((meeting) => { const FormatIcon = formatIcons[meeting.format as keyof typeof formatIcons]; const meetingDate = formatScheduleDayKey(toScheduleDayKey(meeting.date)); const sc: Record<string, string> = { Upcoming: "bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-200 border-blue-200 dark:border-blue-700/50", Past: "bg-gray-100 dark:bg-gray-800/50 text-gray-700 dark:text-gray-100 border-gray-200 dark:border-gray-700/50", Draft: "bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-200 border-amber-200 dark:border-amber-700/50" }; const ds = STATUS_LABEL_MAP[meeting.status] || meeting.status; return (
+                      selectedPlanHasMeetings ? (
+                        <div className="col-span-full flex flex-col items-center justify-center py-12 px-4 text-center rounded-xl border-2 border-dashed border-border/70 bg-muted/20">
+                          <div className="mx-auto w-14 h-14 rounded-full bg-muted/60 flex items-center justify-center mb-4"><CalendarDays className="h-7 w-7 text-muted-foreground/70" /></div>
+                          <h3 className="text-base font-semibold text-foreground mb-1.5">No meetings match these filters</h3>
+                          <p className="text-sm text-muted-foreground max-w-sm leading-relaxed">This plan has meetings, but none match the selected status or category.</p>
+                          <Button variant="outline" onClick={() => { setStatusFilter("Upcoming"); setBenefitsCategoryFilter("all"); }} className="gap-2 mt-5">Reset filters</Button>
+                        </div>
+                      ) : (
+                        <div className="col-span-full flex flex-col items-center justify-center py-12 px-4 text-center rounded-xl border-2 border-dashed border-border/70 bg-muted/20">
+                          <div className="mx-auto w-14 h-14 rounded-full bg-muted/60 flex items-center justify-center mb-4"><CalendarDays className="h-7 w-7 text-muted-foreground/70" /></div>
+                          <h3 className="text-base font-semibold text-foreground mb-1.5">No meetings added yet</h3>
+                          <p className="text-sm text-muted-foreground max-w-sm leading-relaxed">Get started by scheduling your first meeting session for a client.</p>
+                          <Button onClick={() => { resetMeetingForm(); setMeetingModalOpen(true); }} className="gap-2 mt-5"><Plus className="h-4 w-4" />Add Meeting</Button>
+                        </div>
+                      )
+                    ) : sortedMeetings.map((meeting) => { const FormatIcon = formatIcons[meeting.format as keyof typeof formatIcons]; const meetingDate = formatScheduleDayKey(toScheduleDayKey(meeting.date)); const sc: Record<string, string> = { Upcoming: "bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-200 border-blue-200 dark:border-blue-700/50", Past: "bg-gray-100 dark:bg-gray-800/50 text-gray-700 dark:text-gray-100 border-gray-200 dark:border-gray-700/50", Draft: "bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-200 border-amber-200 dark:border-amber-700/50" }; const ds = meetingStatusLabel(meeting); return (
                       <div key={meeting.id} className={`p-4 dark:bg-gray-800 border border-border/60 rounded-xl bg-card flex flex-col h-full relative ${deletingMeetingId === meeting.id ? "opacity-50 pointer-events-none" : ""}`}>
                         {deletingMeetingId === meeting.id && <div className="absolute inset-0 flex items-center justify-center bg-background/40 rounded-xl z-10"><div className="flex items-center gap-2 px-3 py-2 bg-card border border-border/60 rounded-lg shadow-sm"><RefreshCw className="h-4 w-4 animate-spin text-muted-foreground" /><span className="text-xs text-muted-foreground font-medium">Deleting...</span></div></div>}
                         <div className="flex items-start justify-between mb-3 pl-1">
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 mb-1"><h4 className="font-semibold text-sm truncate leading-tight">{meeting.meeting}</h4></div>
                             <div className="flex items-center gap-1.5 flex-wrap mb-2">
-                              <Badge className={`text-[10px] border px-1.5 py-px shrink-0 hover:bg-transparent ${sc[STATUS_LABEL_MAP[meeting.status] || meeting.status] || sc.Upcoming}`}>{ds}</Badge>
+                              <Badge className={`text-[10px] border px-1.5 py-px shrink-0 hover:bg-transparent ${sc[ds] || sc.Upcoming}`}>{ds}</Badge>
                               {meeting.benefitsCategory && <span className="text-[10px] font-medium text-muted-foreground/60 border border-border/40 px-1.5 py-px rounded shrink-0 leading-tight">{meeting.benefitsCategory}</span>}
                               {meeting.language && <span className={`text-[10px] font-semibold px-1.5 py-px rounded shrink-0 leading-tight ${meeting.language === "Spanish" ? "bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-200 border border-amber-200 dark:border-amber-700/50" : "bg-sky-50 dark:bg-sky-900/30 text-sky-700 dark:text-sky-200 border border-sky-200 dark:border-sky-700/50"}`}>{meeting.language === "Spanish" ? "ES" : "EN"}</span>}
                             </div>

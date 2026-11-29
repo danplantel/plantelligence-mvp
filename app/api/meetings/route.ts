@@ -150,6 +150,9 @@ export async function GET(request: NextRequest) {
     const type = searchParams.get("type") || "";
     const status = searchParams.get("status") || "";
     const client = searchParams.get("client") || "";
+    // Plan-scoped callers (the flyer builder) know the plan id, not always the
+    // display name — matching by id keeps another plan's meetings out of the list.
+    const clientId = searchParams.get("clientId") || "";
 
     // Build where clause for filtering
     const where: any = {
@@ -166,6 +169,10 @@ export async function GET(request: NextRequest) {
     // Filter by specific client name (exact match)
     if (client) {
       where.client = client;
+    }
+
+    if (clientId) {
+      where.clientId = clientId;
     }
     
     if (type && type !== "all") {

@@ -620,18 +620,17 @@ describe("Meetings page shell", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("applies the status query param to the request and the list", async () => {
+  it("applies the status query param to the list without a status API filter", async () => {
     mocks.searchParams = new URLSearchParams("status=Upcoming");
 
     renderPage();
 
-    await waitFor(() =>
-      expect(
-        mocks.swrKeys.some((key) => key.includes("status=Upcoming")),
-      ).toBe(true),
-    );
     expect(await screen.findByText("Open Enrollment Session")).toBeInTheDocument();
-    expect(screen.queryByText("Benefits Overview")).not.toBeInTheDocument();
+    // Scheduled is presented as Upcoming, so it belongs in this filter too.
+    expect(screen.getByText("Benefits Overview")).toBeInTheDocument();
+    expect(screen.queryByText("Draft Session")).not.toBeInTheDocument();
+    // Every meeting is fetched once; the UI status is not a stored value.
+    expect(mocks.swrKeys.some((key) => key.includes("status="))).toBe(false);
   });
 
   it("writes the active plan and client filter back to the URL", async () => {
@@ -742,19 +741,82 @@ describe("Meetings list", () => {
     expect(screen.queryAllByRole("combobox")).toHaveLength(0);
   });
 
-  it("filters by status", async () => {
+  it("defaults the status filter to Upcoming without an All Status option", async () => {
+    renderPage();
+    await screen.findByText("Open Enrollment Session");
+
+    const status = screen.getAllByRole("combobox")[0] as HTMLSelectElement;
+    expect(status.value).toBe("Upcoming");
+    expect(
+      Array.from(status.options).map((option) => option.textContent),
+    ).toEqual(["Upcoming", "Past", "Draft"]);
+  });
+
+  it("filters by status and keeps the filter row visible", async () => {
+    mocks.meetingsData = {
+      data: [
+        { ...MEETINGS[0], id: "p-1", meeting: "Past Session", status: "Completed" },
+        MEETINGS[0],
+      ],
+    };
+
+    renderPage();
+    // Upcoming is the default view, so the completed session starts hidden.
+    await screen.findByText("Open Enrollment Session");
+    expect(screen.queryByText("Past Session")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getAllByRole("combobox")[0], {
+      target: { value: "Past" },
+    });
+
+    await waitFor(() =>
+      expect(screen.queryByText("Open Enrollment Session")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("Past Session")).toBeInTheDocument();
+    // The dropdowns stay reachable so the advisor can switch back.
+    expect(screen.getAllByRole("combobox")).toHaveLength(3);
+  });
+
+  it("treats a past-dated Upcoming meeting as Past", async () => {
+    mocks.meetingsData = {
+      data: [
+        { ...MEETINGS[0], id: "p-1", meeting: "Overdue Session", date: "2020-01-01" },
+        MEETINGS[0],
+      ],
+    };
+
+    renderPage();
+    await screen.findByText("Open Enrollment Session");
+    // A past-dated row still stored as Upcoming is not part of the default view.
+    expect(screen.queryByText("Overdue Session")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getAllByRole("combobox")[0], {
+      target: { value: "Past" },
+    });
+
+    await waitFor(() =>
+      expect(screen.queryByText("Open Enrollment Session")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("Overdue Session")).toBeInTheDocument();
+    expect(within(cardFor("Overdue Session")).getByText("Past")).toBeInTheDocument();
+    expect(screen.getAllByRole("combobox")).toHaveLength(3);
+  });
+
+  it("offers to clear the filters when none match", async () => {
     renderPage();
     await screen.findByText("Open Enrollment Session");
 
     fireEvent.change(screen.getAllByRole("combobox")[0], {
-      target: { value: "Upcoming" },
+      target: { value: "Past" },
     });
 
-    await waitFor(() =>
-      expect(screen.queryByText("Benefits Overview")).not.toBeInTheDocument(),
-    );
-    expect(screen.getByText("Open Enrollment Session")).toBeInTheDocument();
-    expect(screen.queryByText("Draft Session")).not.toBeInTheDocument();
+    expect(
+      await screen.findByText("No meetings match these filters"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+
+    expect(await screen.findByText("Open Enrollment Session")).toBeInTheDocument();
   });
 
   it("filters by benefits category", async () => {
@@ -1865,6 +1927,7 @@ describe("Meetings page edge cases", () => {
   });
 
   it("maps Completed and Cancelled statuses to Past", async () => {
+    mocks.searchParams = new URLSearchParams("status=Past");
     mocks.meetingsData = {
       data: [
         { ...MEETINGS[0], id: "c-1", meeting: "Completed Meeting", status: "Completed" },

@@ -133,11 +133,10 @@ describe("MeetingsCalendarView", () => {
     );
 
     const cell = within(dayButton(key));
-    const chip = cell.getByText("1");
+    // Select the meeting chip by its tooltip: the day number and the meeting
+    // count can both read "1" (e.g. when the day is the 1st of the month).
+    const chip = cell.getByTitle("1:00pm · Open Enrollment Session");
     expect(chip.className).toContain("bg-amber-100");
-    expect(chip.getAttribute("title")).toContain(
-      "1:00pm · Open Enrollment Session",
-    );
   });
 
   it("opens the hover menu and quick-adds a meeting", async () => {

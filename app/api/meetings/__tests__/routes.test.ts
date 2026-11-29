@@ -286,6 +286,15 @@ describe("GET /api/meetings", () => {
     expect(where).toEqual({ userId: "user-1" });
   });
 
+  it("scopes the list to a plan id", async () => {
+    await getMeetings(request("/api/meetings?clientId=plan-1"));
+
+    expect(mocks.prisma.meeting.findMany).toHaveBeenCalledWith({
+      where: { userId: "user-1", clientId: "plan-1" },
+      orderBy: { date: "desc" },
+    });
+  });
+
   it("moves a Scheduled meeting into In Progress while it is running", async () => {
     const now = new Date();
     const start = new Date(now.getTime() - 60_000);
