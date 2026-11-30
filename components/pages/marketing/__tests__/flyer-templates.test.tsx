@@ -455,6 +455,28 @@ describe("MeetingTemplate2", () => {
     expect(container.textContent).not.toContain("Body copy that should be hidden");
   });
 
+  it("stacks each meeting's date in the badge and on its session card", () => {
+    const { container } = render(
+      <MeetingTemplate2
+        {...baseProps}
+        flyerTemplate="MeetingTemplate2"
+        startDate="2027-05-10"
+        meetingSessions={[
+          { id: "a", time: "10:00 AM", location: "Main Conference Room", date: "2027-05-10" },
+          { id: "b", time: "2:00 PM", location: "East Wing", date: "2027-05-11" },
+        ]}
+      />,
+    );
+
+    const text = container.textContent ?? "";
+    // Two distinct dates are stacked in the gold badge…
+    expect(text).toContain("MON");
+    expect(text).toContain("TUE");
+    // …and each session card names its own date.
+    expect(text).toContain("MON \u00b7 MAY 10");
+    expect(text).toContain("TUE \u00b7 MAY 11");
+  });
+
   it("uses the supplied logos for the header band and renders benefit chips", () => {
     const { container } = render(
       <MeetingTemplate2

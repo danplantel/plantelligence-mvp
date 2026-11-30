@@ -1334,8 +1334,13 @@ export default function MarketingAssetModal({
       {/* ── Flyer: Typeform-style step flow ── */}
       {resolvedType === "flyer" && (
         <div className="space-y-6">
-          {/* Progress indicator — the topical template/editor Back action shares this row */}
-          <div className="flex items-center justify-between gap-2">
+          {/* Progress indicator — step navigation shares this row. It stays pinned
+              to the top of the scrolling form pane so the buttons are always in
+              view, even when the template grid is taller than the pane. */}
+          <div
+            data-testid="flyer-stepper-row"
+            className="sticky top-0 z-20 flex items-center justify-between gap-2 bg-background pb-1"
+          >
             <div className="flex items-center gap-2">
               {[0, 1, 2, 3].map((step, index, arr) => (
                 <div key={step} className="flex items-center gap-2">
@@ -1362,6 +1367,22 @@ export default function MarketingAssetModal({
                 </div>
               ))}
             </div>
+            {/* Meeting template picker: Back/Next share the stepper row. */}
+            {atMeetingTemplateStep && (
+              <div className="flex items-center gap-2 shrink-0">
+                <Button type="button" variant="outline" size="sm" onClick={() => setFlyerStep(1)}>
+                  Back
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={!flyerTemplate}
+                  onClick={() => setFlyerStep(3)}
+                >
+                  Next
+                </Button>
+              </div>
+            )}
             {/* Meeting picker: Back/Next share the stepper row, like the topical steps. */}
             {isMeetingFlyer && flyerStep === 1 && (
               <div className="flex items-center gap-2 shrink-0">
@@ -1653,19 +1674,6 @@ export default function MarketingAssetModal({
                   })}
                 </div>
               )}
-              <div className="flex items-center gap-2 pt-2">
-                <Button type="button" variant="outline" size="sm" onClick={() => setFlyerStep(1)}>
-                  Back
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={!flyerTemplate}
-                  onClick={() => setFlyerStep(3)}
-                >
-                  Next
-                </Button>
-              </div>
             </div>
           )}
 
@@ -2937,11 +2945,12 @@ export default function MarketingAssetModal({
         </div>
 
         {/* Fixed footer */}
-        <div className="flex items-center justify-between gap-3 border-t px-6 py-4 shrink-0">
+        <div className="flex items-center justify-end gap-3 border-t px-6 py-4 shrink-0">
           <div className="flex items-center gap-3">
+            <Button variant="outline" onClick={() => onOpenChange(false)}>{previewOnly ? "Close" : "Cancel"}</Button>
             {/* Only offer the PDF on the final (customize) step — earlier steps have no flyer yet. */}
             {resolvedType === "flyer" && !previewOnly && atEditorStep && !noFlyerTemplates && (
-              <Button variant="outline" size="sm" onClick={handleDownloadPdf} disabled={isFlyerLocked} className="gap-1.5">
+              <Button variant="outline" onClick={handleDownloadPdf} disabled={isFlyerLocked} className="gap-1.5">
                 <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                   <polyline points="7 10 12 15 17 10" />
@@ -2950,9 +2959,6 @@ export default function MarketingAssetModal({
                 Download PDF
               </Button>
             )}
-          </div>
-          <div className="flex items-center gap-3">
-            <Button variant="outline" onClick={() => onOpenChange(false)}>{previewOnly ? "Close" : "Cancel"}</Button>
             {previewOnly ? (
               <Button onClick={() => onEditFromPreview?.()} className="gap-1.5">
                 <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -2965,33 +2971,39 @@ export default function MarketingAssetModal({
               </Button>
             ) : (
               <>
-                <div className="h-9 w-px bg-border" />
-                <select
-                  value={assetStatus}
-                  onChange={(e) => setAssetStatus(e.target.value as MarketingAssetStatus)}
-                  className="h-9 rounded-md border border-input bg-white dark:bg-gray-800 px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  <option value="Draft">Draft</option>
-                  <option value="Ready for Review">Ready for Review</option>
-                  <option value="Published">Published</option>
-                  <option value="Scheduled">Scheduled</option>
-                  <option value="Hidden">Hidden</option>
-                  <option value="Archived">Archived</option>
-                </select>
-                <Button onClick={handleSave} disabled={isSaving}>
-                  {isSaving ? (
-                    <><Loader2 className="mr-2 h-4 w-4 animate-spin" />{editingAsset ? "Updating…" : "Saving…"}</>
-                  ) : (
-                    (() => {
-                      const action = editingAsset ? "Update" : "Save";
-                      if (assetType !== "portal-notice" || !portalElement) return `${action} ${meta.label}`;
-                      const btnMeta = portalElement === "top-banner"
-                        ? ASSET_META["portal-notice"]
-                        : ASSET_META[portalElement as AssetType];
-                      return `${action} ${btnMeta.label}`;
-                    })()
-                  )}
-                </Button>
+                {/* Flyers only offer status + save on the final step (Step 4 of both
+                    flows); every other asset keeps them on all steps. */}
+                {(resolvedType !== "flyer" || atEditorStep) && (
+                  <>
+                    <div className="h-9 w-px bg-border" />
+                    <select
+                      value={assetStatus}
+                      onChange={(e) => setAssetStatus(e.target.value as MarketingAssetStatus)}
+                      className="h-9 rounded-md border border-input bg-white dark:bg-gray-800 px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      <option value="Draft">Draft</option>
+                      <option value="Ready for Review">Ready for Review</option>
+                      <option value="Published">Published</option>
+                      <option value="Scheduled">Scheduled</option>
+                      <option value="Hidden">Hidden</option>
+                      <option value="Archived">Archived</option>
+                    </select>
+                    <Button onClick={handleSave} disabled={isSaving}>
+                      {isSaving ? (
+                        <><Loader2 className="mr-2 h-4 w-4 animate-spin" />{editingAsset ? "Updating…" : "Saving…"}</>
+                      ) : (
+                        (() => {
+                          const action = editingAsset ? "Update" : "Save";
+                          if (assetType !== "portal-notice" || !portalElement) return `${action} ${meta.label}`;
+                          const btnMeta = portalElement === "top-banner"
+                            ? ASSET_META["portal-notice"]
+                            : ASSET_META[portalElement as AssetType];
+                          return `${action} ${btnMeta.label}`;
+                        })()
+                      )}
+                    </Button>
+                  </>
+                )}
               </>
             )}
           </div>

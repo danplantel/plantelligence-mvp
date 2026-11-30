@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -163,8 +163,10 @@ describe("MarketingAssetModal", () => {
 
     expect(screen.getByText("Meeting Based")).toBeInTheDocument();
     expect(screen.getByText("Topical Flyer")).toBeInTheDocument();
-    // No PDF until the flyer is actually designed (final step).
+    // No PDF, status, or save until the flyer is designed (final step).
     expect(screen.queryByText("Download PDF")).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Save Flyer/ })).not.toBeInTheDocument();
   });
 
   it("advances a meeting flyer to the meeting selection step", async () => {
@@ -267,6 +269,60 @@ describe("MarketingAssetModal", () => {
     expect(screen.getByText("Session 5").closest("button")).toBeDisabled();
   });
 
+  it("keeps the meeting template step's Back and Next in the stepper row", async () => {
+    mocks.meetings = [
+      {
+        id: "m-1",
+        meeting: "Future Session",
+        meetingType: "Open Enrollment",
+        client: "Acme",
+        date: "2999-01-01",
+        time: "10:00",
+        duration: "1 hour",
+        format: "Virtual",
+        attendees: 0,
+        status: "Upcoming",
+      },
+    ];
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Meeting Based"));
+    await user.click(screen.getByText("Future Session"));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    expect(screen.getByText("Select a template")).toBeInTheDocument();
+    const stepperRow = screen.getByTestId("flyer-stepper-row");
+    expect(
+      within(stepperRow).getByRole("button", { name: "Back" }),
+    ).toBeInTheDocument();
+    expect(
+      within(stepperRow).getByRole("button", { name: "Next" }),
+    ).toBeInTheDocument();
+    // Still before Step 4: no status select or save action in the footer.
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Save Flyer/ })).not.toBeInTheDocument();
+  });
+
+  it("hides the footer status and save until the topical editor step", async () => {
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Topical Flyer"));
+    await user.click(screen.getByText("Next"));
+
+    // Step 3: the flyer-topic grid.
+    expect(screen.getByText("Choose a flyer topic")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Save Flyer/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByText("All Your Benefits, One Place"));
+
+    // Step 4: the editor restores the footer actions.
+    expect(screen.getByDisplayValue("Draft")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Save Flyer/ })).toBeInTheDocument();
+  });
+
   it("jumps directly to the flyer editor with initialFlyerStep", () => {
     renderModal({ initialFlyerStep: 3 });
 
@@ -274,6 +330,9 @@ describe("MarketingAssetModal", () => {
       screen.getByText("Fine-tune the content for your flyer below."),
     ).toBeInTheDocument();
     expect(screen.getByText("Download PDF")).toBeInTheDocument();
+    // Step 4 keeps the status select and save action.
+    expect(screen.getByDisplayValue("Draft")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Save Flyer/ })).toBeInTheDocument();
   });
 
   it("renders preview-only flyers without form actions", () => {

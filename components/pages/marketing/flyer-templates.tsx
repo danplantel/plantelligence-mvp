@@ -1740,8 +1740,9 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
     22,
   );
 
-  const dateBadge = (() => {
-    const clean = (startDate || "").split("T")[0].split(" ")[0];
+  /** One date as the badge needs it: month, day number, long + short weekday. */
+  const toDateParts = (value: string) => {
+    const clean = (value || "").split("T")[0].split(" ")[0];
     const parts = clean.split("-").map(Number);
     if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
       const dt = new Date(parts[0], parts[1] - 1, parts[2]);
@@ -1751,11 +1752,14 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
           month: dt.toLocaleDateString(locale, { month: "short" }).toUpperCase().replace(".", ""),
           day: String(parts[2]),
           weekday: dt.toLocaleDateString(locale, { weekday: "long" }).toUpperCase(),
+          weekdayShort: dt.toLocaleDateString(locale, { weekday: "short" }).toUpperCase().replace(".", ""),
         };
       }
     }
-    return { month: "SAVE", day: "\u2013", weekday: "DATE" };
-  })();
+    return { month: "SAVE", day: "\u2013", weekday: "DATE", weekdayShort: "DATE" };
+  };
+
+  const dateBadge = toDateParts(startDate);
 
   const eyebrow = truncateText(
     (meetingType || (isEs ? "Reuni\u00f3n de Beneficios" : "Open Enrollment Meeting")).toUpperCase(),
@@ -1777,6 +1781,22 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
     46,
   );
   const bodyLines = !multiSessions && body ? wrapText(body, 62).slice(0, 3) : [];
+
+  /**
+   * Every selected meeting's date, deduplicated and in selection order. Two or
+   * more distinct dates stack inside the gold badge, one row per date.
+   */
+  const sessionDateKeys = multiSessions
+    ? sessions
+        .map((s) => (s.date || "").split("T")[0].split(" ")[0])
+        .filter((key) => key.length > 0)
+    : [];
+  const uniqueDateKeys =
+    sessionDateKeys.length > 0 ? Array.from(new Set(sessionDateKeys)) : [startDate];
+  const dateEntries = uniqueDateKeys.map(toDateParts);
+  const stackedDates = dateEntries.length > 1;
+  // With one date (or sessions without dates) the original large badge applies.
+  const singleBadge = dateEntries[0] ?? dateBadge;
 
   const chipSource: Array<{ kind: "retirement" | "health" | "life"; label: string }> = isEs
     ? [
@@ -1909,26 +1929,74 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
         </>
       )}
 
-      {/* Gold date badge — overlaps the hero and content column */}
+      {/* Gold date badge — one stacked date row per selected meeting date */}
       <g>
         <rect x="452" y="294" width="124" height="143" fill={GOLD} />
-        <text x="514" y="321" textAnchor="middle" fill={NAVY} fontSize="20" fontWeight="800" letterSpacing="2">
-          {dateBadge.month}
-        </text>
-        <text
-          x="514"
-          y={dateBadge.day.length > 2 ? 392 : 398}
-          textAnchor="middle"
-          fill={NAVY}
-          fontSize={dateBadge.day.length > 2 ? 44 : 72}
-          fontWeight="600"
-          fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
-        >
-          {dateBadge.day}
-        </text>
-        <text x="514" y="424" textAnchor="middle" fill={NAVY} fontSize="17" fontWeight="800" letterSpacing="1.5">
-          {dateBadge.weekday}
-        </text>
+        {stackedDates ? (
+          <>
+            {dateEntries.map((entry, i) => {
+              const n = dateEntries.length;
+              // Each date owns an equal slice of the badge and is centred in it.
+              const sectionH = 143 / n;
+              const sectionTop = 294 + sectionH * i;
+              const centerY = sectionTop + sectionH / 2;
+              const dayFont = n >= 4 ? 22 : n === 3 ? 26 : 34;
+              const metaFont = n >= 3 ? 9.5 : 10.5;
+              return (
+                <g key={`date-row-${entry.month}-${entry.day}`}>
+                  {i > 0 && (
+                    <line
+                      x1="464"
+                      x2="568"
+                      y1={sectionTop}
+                      y2={sectionTop}
+                      stroke="#ffffff"
+                      strokeWidth="0.8"
+                      opacity="0.5"
+                    />
+                  )}
+                  <text x="464" y={centerY + 3.5} fill={NAVY} fontSize={metaFont} fontWeight="800" letterSpacing="1.2">
+                    {entry.month}
+                  </text>
+                  <text
+                    x="514"
+                    y={centerY + dayFont * 0.35}
+                    textAnchor="middle"
+                    fill={NAVY}
+                    fontSize={dayFont}
+                    fontWeight="600"
+                    fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
+                  >
+                    {entry.day}
+                  </text>
+                  <text x="568" y={centerY + 3.5} textAnchor="end" fill={NAVY} fontSize={metaFont} fontWeight="800" letterSpacing="1">
+                    {entry.weekdayShort}
+                  </text>
+                </g>
+              );
+            })}
+          </>
+        ) : (
+          <>
+            <text x="514" y="321" textAnchor="middle" fill={NAVY} fontSize="20" fontWeight="800" letterSpacing="2">
+              {singleBadge.month}
+            </text>
+            <text
+              x="514"
+              y={singleBadge.day.length > 2 ? 392 : 398}
+              textAnchor="middle"
+              fill={NAVY}
+              fontSize={singleBadge.day.length > 2 ? 44 : 72}
+              fontWeight="600"
+              fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
+            >
+              {singleBadge.day}
+            </text>
+            <text x="514" y="424" textAnchor="middle" fill={NAVY} fontSize="17" fontWeight="800" letterSpacing="1.5">
+              {singleBadge.weekday}
+            </text>
+          </>
+        )}
       </g>
 
       {/* Details block */}
@@ -1973,13 +2041,22 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
                   stroke={GOLD}
                   strokeWidth="1.2"
                 />
-                <text x={cardX + 10} y="488" fill={GOLD} fontSize="9" fontWeight="700" letterSpacing="1">
+                <text x={cardX + 10} y="487" fill={GOLD} fontSize="9" fontWeight="700" letterSpacing="1">
                   {truncateText(label.toUpperCase(), compact ? 14 : 20)}
                 </text>
-                <text x={cardX + 10} y="506" fill={NAVY} fontSize={compact ? 11.5 : 14} fontWeight="800">
+                <text x={cardX + 10} y="499" fill={GOLD} fontSize={compact ? 7.5 : 8.5} fontWeight="700" letterSpacing="0.8">
+                  {truncateText(
+                    (() => {
+                      const d = toDateParts(session.date || startDate);
+                      return `${d.weekdayShort} \u00b7 ${d.month} ${d.day}`;
+                    })(),
+                    compact ? 16 : 20,
+                  )}
+                </text>
+                <text x={cardX + 10} y="513" fill={NAVY} fontSize={compact ? 11 : 13} fontWeight="800">
                   {truncateText(session.time || (isEs ? "Hora por confirmar" : "Time TBD"), compact ? 16 : 20)}
                 </text>
-                <text x={cardX + 10} y="522" fill="#39404d" fontSize={compact ? 9 : 10.5}>
+                <text x={cardX + 10} y="527" fill="#39404d" fontSize={compact ? 8.5 : 10}>
                   {truncateText(session.location || "", compact ? 18 : 26)}
                 </text>
               </g>
