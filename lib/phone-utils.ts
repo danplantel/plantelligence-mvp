@@ -24,6 +24,19 @@ export function normalizePhoneNumber(value: string): string {
 }
 
 /**
+ * Formats a number as it is typed: "(213) 588-8888". Partial input keeps its
+ * opening parenthesis and spacing so the field reads naturally while the model
+ * holds the digits.
+ */
+export function formatPhoneInput(value: string): string {
+    const digits = (value || "").replace(/\D/g, "").slice(0, 10);
+    if (digits.length === 0) return "";
+    if (digits.length < 4) return `(${digits}`;
+    if (digits.length < 7) return `(${digits.slice(0, 3)}) ${digits.slice(3)}`;
+    return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+}
+
+/**
  * Formats a phone number for display with an optional extension.
  * Strips the leading country code for US/CA numbers so the format is
  * (555) 555-5555 Ext. 123 (no +1 prefix).

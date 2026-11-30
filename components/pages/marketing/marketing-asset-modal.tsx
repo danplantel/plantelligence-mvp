@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import useSWR from "swr";
 import { useRouter } from "next/navigation";
 import { useBrandingImageUrl } from "@/hooks/useBrandingImageUrl";
+import { formatPhoneInput, normalizePhoneNumber } from "@/lib/phone-utils";
 import { downloadFlyerPdf } from "@/lib/marketing/flyer-pdf";
 import {
   PORTAL_ASSET_BODY_MAX,
@@ -49,8 +50,6 @@ import {
   TopicalTemplate2,
   TopicalTemplate3,
   TopicalTemplate4,
-  MeetingTemplate1,
-  MeetingTemplate2,
   type FlyerTemplateId,
   type FlyerImagePosition,
   type FlyerMeetingSession,
@@ -97,6 +96,8 @@ export interface FlyerSaveData {
   disclaimerText?: string;
   meetingTime?: string;
   meetingLocation?: string;
+  /** Footer contact number; an empty string hides the footer's contact line. */
+  contactPhone?: string;
   status: MarketingAssetStatus;
 }
 
@@ -217,6 +218,12 @@ const MEETING_TEMPLATE_DEFAULTS: Record<string, FlyerTemplateDefaults> = {
     body: "Learn about your plan options, important deadlines, and how to make your elections.",
     topic: "Open Enrollment Meeting",
     category: "Retirement" },
+  "MeetingTemplate3": {
+    headline: "Open Enrollment",
+    subtitle: "Join us for this important session",
+    body: "Learn about your plan options, important deadlines, and how to make your elections.",
+    topic: "Open Enrollment Meeting",
+    category: "Retirement" },
 };
 
 const MEETING_TEMPLATE_DEFAULTS_ES: Record<string, FlyerTemplateDefaults> = {
@@ -226,6 +233,12 @@ const MEETING_TEMPLATE_DEFAULTS_ES: Record<string, FlyerTemplateDefaults> = {
     body: "Marque su calendario para este próximo evento de beneficios.",
     category: "Retirement" },
   "MeetingTemplate2": {
+    headline: "Inscripción Abierta",
+    subtitle: "Acompáñenos a esta importante sesión",
+    body: "Conozca las opciones de su plan, fechas límite importantes y cómo hacer sus elecciones.",
+    topic: "Reunión de Inscripción Abierta",
+    category: "Retirement" },
+  "MeetingTemplate3": {
     headline: "Inscripción Abierta",
     subtitle: "Acompáñenos a esta importante sesión",
     body: "Conozca las opciones de su plan, fechas límite importantes y cómo hacer sus elecciones.",
@@ -288,10 +301,13 @@ const TOPICAL_TEMPLATE_DEFAULTS_ES: Record<string, FlyerTemplateDefaults> = {
 };
 
 /** Flyer templates that support an optional custom header image. */
-const CUSTOM_FLYER_IMAGE_TEMPLATES = ["TopicalTemplate1", "TopicalTemplate2", "TopicalTemplate3", "TopicalTemplate4", "MeetingTemplate1", "MeetingTemplate2"];
+const CUSTOM_FLYER_IMAGE_TEMPLATES = ["TopicalTemplate1", "TopicalTemplate2", "TopicalTemplate3", "TopicalTemplate4", "MeetingTemplate1", "MeetingTemplate2", "MeetingTemplate3"];
 
 /** MeetingTemplate2 shows at most four session cards, so a flyer can pick four meetings. */
 const MAX_FLYER_MEETINGS = 4;
+
+/** Default footer contact number (digits); clearing the field hides the line. */
+const DEFAULT_CONTACT_PHONE = "8777573263";
 
 /** Destination image region (width × height) for each template's custom flyer image. */
 const FLYER_IMAGE_REGIONS: Record<string, { width: number; height: number }> = {
@@ -301,6 +317,7 @@ const FLYER_IMAGE_REGIONS: Record<string, { width: number; height: number }> = {
   TopicalTemplate4: { width: 612, height: 240 },
   MeetingTemplate1: { width: 612, height: 260 },
   MeetingTemplate2: { width: 612, height: 253 },
+  MeetingTemplate3: { width: 612, height: 156 },
 };
 
 export default function MarketingAssetModal({
@@ -394,6 +411,8 @@ export default function MarketingAssetModal({
   const [flyerImageHeight, setFlyerImageHeight] = useState<number | null>(null);
   const [flyerQrUrl, setFlyerQrUrl] = useState("");
   const [flyerQrDataUrl, setFlyerQrDataUrl] = useState<string>("");
+  /** Footer contact line. Empty hides "Questions? …" from the flyer footer. */
+  const [contactPhone, setContactPhone] = useState(DEFAULT_CONTACT_PHONE);
   const [qrGenerating, setQrGenerating] = useState(false);
   const [qrResult, setQrResult] = useState<QrCodeResult | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -582,6 +601,17 @@ export default function MarketingAssetModal({
   const flyerSubtitleMax = flyerCharLimits?.subtitle;
   const flyerBodyMax = flyerCharLimits?.body ?? 1200;
   const flyerDisclaimerMax = flyerCharLimits?.disclaimer ?? 250;
+  /**
+   * MeetingTemplate2/3 only print body copy for a single meeting: two or more
+   * selected meetings replace it with the session grid, so the field (and its
+   * validation) only applies when the flyer can actually show it.
+   */
+  const flyerShowsBody =
+    !(
+      isMeetingFlyer &&
+      (flyerTemplate === "MeetingTemplate2" || flyerTemplate === "MeetingTemplate3") &&
+      selectedMeetingIds.length > 1
+    );
   const headlineLimit =
     resolvedType === "flyer" ? flyerHeadlineMax ?? headlineMax : headlineMax;
 
@@ -779,6 +809,11 @@ export default function MarketingAssetModal({
         setFlyerImageHeight((d.flyerImageHeight as number) || null);
         setFlyerQrUrl((d.flyerQrUrl as string) || "");
         setFlyerQrDataUrl((d.flyerQrDataUrl as string) || "");
+        setContactPhone(
+          typeof d.contactPhone === "string"
+            ? normalizePhoneNumber(d.contactPhone)
+            : DEFAULT_CONTACT_PHONE,
+        );
         setDisclaimerText(
           (d.disclaimerText as string) ||
           getFlyerCategoryDisclaimer((d.flyerCategory as string) || "") ||
@@ -808,6 +843,7 @@ export default function MarketingAssetModal({
       setFlyerImageHeight(null);
       setFlyerQrUrl("");
       setFlyerQrDataUrl("");
+      setContactPhone(DEFAULT_CONTACT_PHONE);
       setQrGenerating(false);
       setQrResult(null);
       setFlyerCategory("");
@@ -1045,7 +1081,7 @@ export default function MarketingAssetModal({
         setIsSaving(false);
         return;
       }
-      if (!body.trim()) {
+      if (flyerShowsBody && !body.trim()) {
         toast({ title: "Validation error", description: "Body text is required.", variant: "destructive", className: "z-[9999]" });
         setIsSaving(false);
         return;
@@ -1226,6 +1262,8 @@ export default function MarketingAssetModal({
       data.flyerImageHeight = flyerImageHeight;
       data.flyerQrUrl = flyerQrUrl;
       data.flyerQrDataUrl = resolvedQrDataUrl || null;
+      // "" is meaningful here: it removes the footer's contact line.
+      data.contactPhone = contactPhone.trim();
       data.flyerQrSource = resolvedQrResult?.source || null;
       data.flyerQrIoId = resolvedQrResult?.qrIoId || null;
       data.flyerCategory = flyerCategory || null;
@@ -1330,19 +1368,13 @@ export default function MarketingAssetModal({
     await handleSave();
   };
 
-  // ── Shared form sections used by both the normal view and Portal Notice Slide 2 ──
-  const formSections = (
-    <>
-      {/* ── Flyer: Typeform-style step flow ── */}
-      {resolvedType === "flyer" && (
-        <div className="space-y-6">
-          {/* Progress indicator — step navigation shares this row. It stays pinned
-              to the top of the scrolling form pane so the buttons are always in
-              view, even when the template grid is taller than the pane. */}
-          <div
-            data-testid="flyer-stepper-row"
-            className="sticky top-0 z-20 flex items-center justify-between gap-2 bg-background pb-1"
-          >
+  // The step indicator and its navigation form the flyer's fixed header, which is
+  // rendered above the scrolling pane instead of scrolling with the form.
+  const flyerStepperRow = (
+    <div
+      data-testid="flyer-stepper-row"
+      className="flex flex-wrap items-center justify-between gap-2 border-b bg-background px-6 py-4"
+    >
             <div className="flex items-center gap-2">
               {[0, 1, 2, 3].map((step, index, arr) => (
                 <div key={step} className="flex items-center gap-2">
@@ -1406,7 +1438,8 @@ export default function MarketingAssetModal({
                 </Button>
               </div>
             )}
-            {!isMeetingFlyer && (flyerStep === 2 || atEditorStep) && (
+            {/* Editor step (both flows) plus the topical template picker. */}
+            {atEditorStep || (!isMeetingFlyer && flyerStep === 2) ? (
               <Button
                 type="button"
                 variant="outline"
@@ -1418,9 +1451,16 @@ export default function MarketingAssetModal({
               >
                 Back
               </Button>
-            )}
-          </div>
+            ) : null}
+    </div>
+  );
 
+  // ── Shared form sections used by both the normal view and Portal Notice Slide 2 ──
+  const formSections = (
+    <>
+      {/* ── Flyer: Typeform-style step flow ── */}
+      {resolvedType === "flyer" && (
+        <div className="space-y-6">
           {/* Step 0: Meeting Based or Topical */}
           {flyerStep === 0 && (
             <div className="space-y-4">
@@ -1621,52 +1661,32 @@ export default function MarketingAssetModal({
                         )}
                       >
                         <div className="aspect-[3/4] w-full overflow-hidden rounded-lg border bg-gray-50 dark:bg-gray-800">
-                          {name === "MeetingTemplate2" ? (
-                            <MeetingTemplate2
-                              headline={headline}
-                              body={body}
-                              ctaText=""
-                              bgColor={bgColor}
-                              startDate={startDate}
-                              planName={planName}
-                              planLogo={planLogo}
-                              organizationLogo={organizationLogo}
-                              additionalLogos={additionalLogos}
-                              disclaimerText={disclaimerText}
-                              flyerSubtitle={flyerSubtitle}
-                              meetingTime={meetingTime}
-                              meetingLocation={meetingLocation}
-                              meetingType={meetingType}
-                              meetingSessions={meetingSessions}
-                              flyerQrUrl={flyerQrUrl}
-                              flyerQrDataUrl={flyerQrDataUrl}
-                              flyerTemplate={name as FlyerTemplateId}
-                              flyerLanguage={flyerLanguage}
-                              sid={name}
-                              svgCls="w-full h-auto"
-                            />
-                          ) : (
-                            <MeetingTemplate1
-                              headline={headline}
-                              body={body}
-                              ctaText=""
-                              bgColor={bgColor}
-                              startDate={startDate}
-                              planName={planName}
-                              planLogo={planLogo}
-                              organizationLogo={organizationLogo}
-                              disclaimerText={disclaimerText}
-                              flyerSubtitle={flyerSubtitle}
-                              meetingTime={meetingTime}
-                              meetingLocation={meetingLocation}
-                              flyerQrUrl={flyerQrUrl}
-                              flyerQrDataUrl={flyerQrDataUrl}
-                              flyerTemplate={name as FlyerTemplateId}
-                              flyerLanguage={flyerLanguage}
-                              sid={name}
-                              svgCls="w-full h-auto"
-                            />
-                          )}
+                          {/* One router, so every meeting design (and future
+                              ones) previews with the same live data. */}
+                          <FlyerPreview
+                            headline={headline}
+                            body={body}
+                            ctaText=""
+                            bgColor={bgColor}
+                            startDate={startDate}
+                            planName={planName}
+                            planLogo={planLogo}
+                            organizationLogo={organizationLogo}
+                            additionalLogos={additionalLogos}
+                            disclaimerText={disclaimerText}
+                            flyerSubtitle={flyerSubtitle}
+                            meetingTime={meetingTime}
+                            meetingLocation={meetingLocation}
+                            meetingType={meetingType}
+                            meetingSessions={meetingSessions}
+                            flyerQrUrl={flyerQrUrl}
+                            flyerQrDataUrl={flyerQrDataUrl}
+                            contactPhone={contactPhone}
+                            flyerTemplate={name as FlyerTemplateId}
+                            flyerLanguage={flyerLanguage}
+                            idSuffix={name}
+                            className="w-full h-auto"
+                          />
                         </div>
                         <span className="text-center text-[11px] font-semibold text-gray-800 dark:text-gray-200">
                           {defaults?.topic || name}
@@ -1753,28 +1773,15 @@ export default function MarketingAssetModal({
           {/* Step 4 (Editor): build the flyer from the chosen template */}
           {atEditorStep && (
             <div className="space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <Label className="text-base font-semibold">
-                    {isMeetingFlyer ? "Create Flyer" : "Customize Template"}
-                  </Label>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    {isMeetingFlyer
-                      ? "Fine-tune the content for your flyer below."
-                      : "Select the design for your flyer."}
-                  </p>
-                </div>
-                {isMeetingFlyer && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setFlyerStep(noFlyerTemplates ? 1 : 2)}
-                    className="shrink-0"
-                  >
-                    Back
-                  </Button>
-                )}
+              <div>
+                <Label className="text-base font-semibold">
+                  {isMeetingFlyer ? "Create Flyer" : "Customize Template"}
+                </Label>
+                <p className="text-xs text-muted-foreground mt-1">
+                  {isMeetingFlyer
+                    ? "Fine-tune the content for your flyer below."
+                    : "Select the design for your flyer."}
+                </p>
               </div>
               {availableFlyerTemplates.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-muted-foreground/30 bg-muted/30 px-4 py-5 text-center space-y-2">
@@ -2075,8 +2082,8 @@ export default function MarketingAssetModal({
         </div>
       )}
 
-      {/* Flyer body */}
-      {atEditorStep && !noFlyerTemplates && (
+      {/* Flyer body — hidden when the design has no room for it */}
+      {atEditorStep && !noFlyerTemplates && flyerShowsBody && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
             <Label htmlFor="body">
@@ -2099,6 +2106,32 @@ export default function MarketingAssetModal({
           </p>
           <p className="text-[11px] text-muted-foreground">
             Tip: wrap text with <kbd className="rounded border bg-muted px-1 font-mono text-[10px]">**</kbd> to make it <strong>bold</strong>
+          </p>
+        </div>
+      )}
+
+      {/* Flyer: Footer contact phone — hidden when the field is cleared */}
+      {atEditorStep && !noFlyerTemplates && (
+        <div className="space-y-1.5">
+          <Label htmlFor="flyerContactPhone">
+            Footer phone number
+            <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
+              (shown as &ldquo;Questions? &hellip;&rdquo; in the footer)
+            </span>
+          </Label>
+          <Input
+            id="flyerContactPhone"
+            type="tel"
+            inputMode="tel"
+            placeholder={formatPhoneInput(DEFAULT_CONTACT_PHONE)}
+            value={formatPhoneInput(contactPhone)}
+            onChange={(e) =>
+              setContactPhone(e.target.value.replace(/\D/g, "").slice(0, 10))
+            }
+            maxLength={14}
+          />
+          <p className="text-[11px] text-muted-foreground">
+            Leave empty to hide the contact line from the footer
           </p>
         </div>
       )}
@@ -2183,21 +2216,6 @@ export default function MarketingAssetModal({
             className="dark:bg-gray-800"
           />
           <p className="text-[11px] text-muted-foreground">Leave empty for the default disclosure</p>
-        </div>
-      )}
-
-      {/* Flyer: Step 4 Back button — pinned to the bottom of the details form so the
-          advisor can always return to the meeting/topic selection without scrolling back up */}
-      {atEditorStep && !noFlyerTemplates && (
-        <div className="flex items-center gap-2 pt-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setFlyerStep(2)}
-          >
-            Back
-          </Button>
         </div>
       )}
 
@@ -2732,9 +2750,21 @@ export default function MarketingAssetModal({
                   </div>
                 </div>
               ) : (
-                <div className="overflow-y-auto p-6 space-y-5">
-                  {formSections}
-                </div>
+                <>
+                  {/* Flyers pin the stepper row above the form pane, so it never
+                      scrolls out of view and no content slides above it. */}
+                  {resolvedType === "flyer" && (
+                    <div className="shrink-0">{flyerStepperRow}</div>
+                  )}
+                  <div
+                    className={cn(
+                      "overflow-y-auto space-y-5",
+                      resolvedType === "flyer" ? "min-h-0 flex-1 px-6 pb-6 pt-6" : "p-6",
+                    )}
+                  >
+                    {formSections}
+                  </div>
+                </>
               )}
             </div>
           )}
@@ -2891,6 +2921,7 @@ export default function MarketingAssetModal({
                         flyerSubtitle={flyerSubtitle}
                         flyerTemplate={flyerTemplate}
                         flyerLanguage={flyerLanguage}
+                        contactPhone={contactPhone}
                         noticeType={noticeType}
                         countdownTarget={countdownTarget}
                         portalCtaUrl={portalCtaUrl}
@@ -2933,6 +2964,7 @@ export default function MarketingAssetModal({
                   flyerSubtitle={flyerSubtitle}
                   flyerTemplate={flyerTemplate}
                   flyerLanguage={flyerLanguage}
+                  contactPhone={contactPhone}
                   noticeType={noticeType}
                   countdownTarget={countdownTarget}
                   portalCtaUrl={portalCtaUrl}
@@ -3474,6 +3506,7 @@ function PreviewPane({
   flyerSubtitle,
   flyerTemplate,
   flyerLanguage,
+  contactPhone,
   noticeType,
   countdownTarget,
   portalCtaUrl,
@@ -3509,6 +3542,8 @@ function PreviewPane({
   flyerSubtitle?: string;
   flyerTemplate?: string;
   flyerLanguage?: "en" | "es";
+  /** Footer contact phone; an empty string hides the footer's contact line. */
+  contactPhone?: string;
   noticeType?: "text" | "countdown";
   countdownTarget?: string;
   portalCtaUrl?: string;
@@ -3634,6 +3669,7 @@ function PreviewPane({
           flyerSubtitle={flyerSubtitle}
           flyerTemplate={flyerTemplate as FlyerTemplateId}
           flyerLanguage={flyerLanguage}
+          contactPhone={contactPhone}
         />
       );
     case "portal-notice":

@@ -1,8 +1,9 @@
 "use client";
 
 import { useBrandingImageUrl } from "@/hooks/useBrandingImageUrl";
+import { formatPhoneWithExtension } from "@/lib/phone-utils";
 
-export type FlyerTemplateId = "TopicalTemplate1" | "TopicalTemplate2" | "TopicalTemplate3" | "TopicalTemplate4" | "MeetingTemplate1" | "MeetingTemplate2";
+export type FlyerTemplateId = "TopicalTemplate1" | "TopicalTemplate2" | "TopicalTemplate3" | "TopicalTemplate4" | "MeetingTemplate1" | "MeetingTemplate2" | "MeetingTemplate3";
 
 /** Percentage-based focal point (0-100) for the custom flyer header image. */
 export interface FlyerImagePosition {
@@ -49,6 +50,11 @@ export interface FlyerPreviewProps {
   meetingLocation?: string;
   /** Meeting type (e.g. "Open Enrollment Meeting") — used by MeetingTemplate2's eyebrow. */
   meetingType?: string;
+  /**
+   * Contact number for the footer's "Questions?" line. Left undefined the
+   * template shows its default number; an empty string hides the line.
+   */
+  contactPhone?: string;
   /** Multiple selected meetings — MeetingTemplate2 renders them as session cards. */
   meetingSessions?: FlyerMeetingSession[];
   flyerSubtitle?: string;
@@ -76,6 +82,7 @@ export const FLYER_TEMPLATE_BENEFITS_CATEGORY: Record<FlyerTemplateId, string> =
   TopicalTemplate4: "Retirement",
   MeetingTemplate1: "Retirement",
   MeetingTemplate2: "Retirement",
+  MeetingTemplate3: "Retirement",
 };
 
 /** Per-template copy limits. Templates without an entry keep the shared caps. */
@@ -90,6 +97,11 @@ export const FLYER_TEMPLATE_CHAR_LIMITS: Partial<
   Record<FlyerTemplateId, FlyerTemplateCharLimits>
 > = {
   TopicalTemplate1: { headline: 30, subtitle: 30, body: 125, disclaimer: 425 },
+  // Meeting flyers cap each field at what its layout can actually show: the
+  // hero headline wraps over a few lines and the single-meeting body is short.
+  MeetingTemplate1: { headline: 60, subtitle: 60, body: 200, disclaimer: 425 },
+  MeetingTemplate2: { headline: 44, subtitle: 38, body: 180, disclaimer: 425 },
+  MeetingTemplate3: { headline: 48, subtitle: 38, body: 150, disclaimer: 425 },
 };
 
 // ── Shared helpers ────────────────────────────────────────────
@@ -571,10 +583,12 @@ function DarkFooter2({
   scanLine1,
   scanLine2,
   contactLine,
+  contactPhone,
   pillLabel,
   showUrl = true,
   showRule = true,
   headingFontFamily,
+  urlLine,
 }: {
   footerY: number;
   totalHeight: number;
@@ -585,11 +599,18 @@ function DarkFooter2({
   scanLine1?: string;
   scanLine2?: string;
   contactLine?: string;
+  /** Overrides the default "Questions? 877-757-3263" line; "" hides it. */
+  contactPhone?: string;
   pillLabel?: string;
   showUrl?: boolean;
   showRule?: boolean;
   /** Optional font for the scan line (MeetingTemplate2 uses the serif face). */
   headingFontFamily?: string;
+  /**
+   * QR destination shown in the accent colour under the scan line of a compact
+   * footer whose band is too short for the full URL/rule/contact stack.
+   */
+  urlLine?: string;
 }) {
   const isSpanish = flyerLanguage === "es";
   const isLight = bgColor === "#f3f3f3";
@@ -601,11 +622,16 @@ function DarkFooter2({
 
   const line1 = scanLine1 ?? (isSpanish ? "Escanee para explorar" : "Scan to explore");
   const line2 = scanLine2 ?? (isSpanish ? "su Centro de Beneficios." : "your Benefits Hub.");
+  const phone = contactPhone === undefined ? null : contactPhone.trim();
   const contact =
     contactLine ??
-    (isSpanish
-      ? "\u00bfPreguntas? 877-757-3263 \u00b7 Ayuda en espa\u00f1ol"
-      : "Questions? 877-757-3263 \u00b7 Ayuda en espa\u00f1ol");
+    (phone === null
+      ? isSpanish
+        ? "\u00bfPreguntas? 877-757-3263"
+        : "Questions? 877-757-3263"
+      : phone
+        ? `${isSpanish ? "\u00bfPreguntas?" : "Questions?"} ${formatPhoneWithExtension(phone)}`
+        : "");
 
   const displayUrl =
     showUrl && flyerQrUrl
@@ -617,6 +643,7 @@ function DarkFooter2({
   const hasLine2 = !!line2;
   const hasUrl = !!displayUrl;
   const rich = hasLine2 || hasUrl || showRule;
+  const compactUrlLine = (urlLine || "").trim();
 
   const footerH = totalHeight - footerY;
   const qrSize = Math.min(122, Math.max(80, footerH - 20));
@@ -625,13 +652,16 @@ function DarkFooter2({
 
   // Compact layout drops straight from the scan line to the contact + pill;
   // the rich layout keeps the original URL/rule/contact stack used by
-  // TopicalTemplate1.
-  const line1Y = footerY + (rich ? 46 : 38);
+  // TopicalTemplate1. A compact footer that also names its QR destination
+  // tucks that line between the scan copy and the contact.
+  const hasCompactUrl = !!compactUrlLine && !rich;
+  const line1Y = footerY + (rich ? 46 : hasCompactUrl ? 28 : 38);
   const line2Y = footerY + 80;
   const urlY = footerY + 110;
   const ruleY = footerY + 123;
-  const contactY = footerY + (rich ? 153 : 72);
-  const pillY = footerY + (rich ? 172 : 82);
+  const compactUrlY = footerY + 54;
+  const contactY = footerY + (rich ? 153 : hasCompactUrl ? 88 : 72);
+  const pillY = footerY + (rich ? 172 : hasCompactUrl ? 102 : 82);
   const pillW = pillLabel ? 42 + pillLabel.length * 7.6 + 14 : 0;
 
   return (
@@ -689,6 +719,11 @@ function DarkFooter2({
           {line2}
         </text>
       )}
+      {hasCompactUrl && (
+        <text x="232" y={compactUrlY} fontSize="15" fontWeight="500" fill={accentColor}>
+          {compactUrlLine}
+        </text>
+      )}
       {hasUrl && (
         <text x="232" y={urlY} fontSize="16" fontWeight="500" fill={accentColor}>
           {displayUrl}
@@ -728,14 +763,69 @@ function DarkFooter2({
   );
 }
 
-// ── Benefit chip glyphs for MeetingTemplate2 ─────────────────
+// ── Benefit chip glyphs for the meeting templates ────────────
+type BenefitGlyphKind = "retirement" | "health" | "life";
+
+/** Known benefit categories → chip glyph + localized labels. */
+const BENEFIT_CHIP_META: Record<string, { kind: BenefitGlyphKind; en: string; es: string }> = {
+  Retirement: { kind: "retirement", en: "Retirement", es: "Jubilaci\u00f3n" },
+  "Group Health": { kind: "health", en: "Group Health", es: "Salud Grupal" },
+  "Group Life": { kind: "life", en: "Group Life", es: "Vida Grupal" },
+};
+
+/**
+ * Benefit chips for a meeting flyer, limited to the categories its selected
+ * meetings are tied to: the deduplicated union of each session's category
+ * (falling back to the flyer's category when no session carries one). Known
+ * categories keep their localized label and glyph; a custom category is shown
+ * as typed. No categories means no chips.
+ */
+function resolveBenefitChips(
+  meetingSessions: FlyerMeetingSession[] | undefined,
+  benefitsCategory: string | undefined,
+  isEs: boolean,
+): Array<{ kind: BenefitGlyphKind; label: string }> {
+  const fromSessions = (meetingSessions ?? [])
+    .map((session) => (session.category || "").trim())
+    .filter((category) => category.length > 0);
+  const names = Array.from(
+    new Set(
+      fromSessions.length > 0
+        ? fromSessions
+        : [(benefitsCategory || "").trim()].filter((category) => category.length > 0),
+    ),
+  ).slice(0, 4);
+  return names.map((name) => {
+    const meta = BENEFIT_CHIP_META[name];
+    return {
+      kind: meta?.kind ?? "health",
+      label: meta ? (isEs ? meta.es : meta.en) : truncateText(name, 22),
+    };
+  });
+}
+
+/**
+ * The localized benefit label for one meeting's category, or an empty string
+ * when the meeting carries none. The meeting cards show this label per item
+ * instead of a separate row of benefit chips.
+ */
+function resolveBenefitLabel(
+  category: string | undefined,
+  isEs: boolean,
+): string {
+  const name = (category || "").trim();
+  if (name.length === 0) return "";
+  const meta = BENEFIT_CHIP_META[name];
+  return meta ? (isEs ? meta.es : meta.en) : truncateText(name, 22);
+}
+
 function BenefitGlyph({
   kind,
   cx,
   cy,
   color,
 }: {
-  kind: "retirement" | "health" | "life";
+  kind: BenefitGlyphKind;
   cx: number;
   cy: number;
   color: string;
@@ -911,6 +1001,37 @@ export function TemplateThumbnail({ id, bgColor }: { id: string; bgColor: string
           <rect x="13" y="77.5" width="14" height="1" rx="0.3" fill="#d9d7e0" opacity="0.8" />
         </svg>
       );
+    case "MeetingTemplate3":
+      return (
+        <svg viewBox="0 0 60 80" xmlns="http://www.w3.org/2000/svg" className="w-full h-full">
+          <rect width="60" height="80" fill="white" />
+          {/* Header logo band */}
+          <rect x="5" y="4" width="13" height="7" rx="1" fill="#605d7a" opacity="0.55" />
+          <rect x="19" y="6" width="0.6" height="4" fill="#605d7a" opacity="0.6" />
+          <rect x="22" y="5.5" width="8" height="4" rx="0.5" fill="#605d7a" opacity="0.4" />
+          <rect x="32" y="5.5" width="8" height="4" rx="0.5" fill="#605d7a" opacity="0.4" />
+          <rect x="42" y="5.5" width="9" height="4" rx="0.5" fill="#605d7a" opacity="0.4" />
+          {/* Photo band */}
+          <rect y="13" width="60" height="16" fill="#8d7a63" />
+          {/* Serif headline */}
+          <rect x="5" y="32" width="22" height="4" rx="0.4" fill="#08091a" />
+          <rect x="28" y="32" width="20" height="4" rx="0.4" fill="#c88828" />
+          <rect x="5" y="38" width="6" height="1" fill="#08091a" />
+          {/* Date / location / body */}
+          <rect x="5" y="42" width="34" height="2.6" rx="0.4" fill="#08091a" />
+          <rect x="5" y="46.5" width="24" height="2" rx="0.4" fill="#39404d" />
+          <rect x="5" y="50" width="40" height="1.4" rx="0.4" fill="#8a8f99" />
+          <rect x="5" y="53" width="34" height="1.4" rx="0.4" fill="#8a8f99" />
+          {/* Benefit chips */}
+          <rect x="5" y="57" width="14" height="5" rx="0.8" fill="white" stroke="#c88828" strokeWidth="0.8" />
+          <rect x="21" y="57" width="16" height="5" rx="0.8" fill="white" stroke="#c88828" strokeWidth="0.8" />
+          {/* Navy footer with QR + copy */}
+          <rect y="66" width="60" height="14" fill="#05091f" />
+          <rect x="5" y="68" width="10" height="10" rx="1" fill="white" />
+          <rect x="18" y="69.5" width="24" height="2.4" rx="0.3" fill="white" opacity="0.9" />
+          <rect x="18" y="73.5" width="18" height="1.4" rx="0.3" fill="#d9d7e0" opacity="0.8" />
+        </svg>
+      );
     case "MeetingTemplate1":
       return (
         <svg viewBox="0 0 60 80" xmlns="http://www.w3.org/2000/svg" className="w-full h-full">
@@ -950,6 +1071,7 @@ export function FlyerPreview(props: FlyerPreviewProps) {
     case "TopicalTemplate4": return <TopicalTemplate4 {...suffixed} />;
     case "MeetingTemplate1": return <MeetingTemplate1 {...suffixed} />;
     case "MeetingTemplate2": return <MeetingTemplate2 {...suffixed} />;
+    case "MeetingTemplate3": return <MeetingTemplate3 {...suffixed} />;
     default:                 return <TopicalTemplate1 {...suffixed} />;
   }
 }
@@ -966,7 +1088,7 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
   const {
     headline, body, bgColor, startDate, planName, planLogo,
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl, flyerSubtitle,
-    disclaimerText, flyerLanguage, additionalLogos,
+    contactPhone, disclaimerText, flyerLanguage, additionalLogos,
     benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
@@ -1157,6 +1279,7 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
         flyerQrDataUrl={flyerQrDataUrl}
         bgColor={bgColor}
         flyerLanguage={flyerLanguage}
+        contactPhone={contactPhone}
       />
 
       {/* Disclaimer on the cream band below the footer */}
@@ -1704,10 +1827,10 @@ export function MeetingTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
  */
 export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; svgCls?: string }) {
   const {
-    headline, body, bgColor, startDate, planName, planLogo,
+    headline, flyerSubtitle, body, bgColor, startDate, planName, planLogo,
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl,
     meetingTime, meetingLocation, meetingType, meetingSessions,
-    organizationLogo, additionalLogos, disclaimerText, flyerLanguage,
+    contactPhone, organizationLogo, additionalLogos, disclaimerText, flyerLanguage,
     benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
@@ -1739,8 +1862,15 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
   const joinLabel = isEs ? "Acomp\u00e1\u00f1enos a" : "Join Us for";
   const eventName = truncateText(
     (headline || (isEs ? "Inscripci\u00f3n Abierta" : "Open Enrollment")).trim(),
-    22,
+    46,
   );
+  // The hero headline wraps instead of running under the date badge: the
+  // label on its own line, then the event across up to three gold lines.
+  const heroEventLines = wrapSingleLine(eventName, 18).slice(0, 3);
+  const heroLineGap = 46;
+  const heroLastBaseline = 366;
+  const heroFirstBaseline =
+    heroLastBaseline - heroEventLines.length * heroLineGap;
 
   /** One date as the badge needs it: month, day number, long + short weekday. */
   const toDateParts = (value: string) => {
@@ -1763,8 +1893,14 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
 
   const dateBadge = toDateParts(startDate);
 
+  // The line under the hero is the flyer subtitle (falling back to the
+  // meeting type) so the copy does not repeat the headline.
+  const eyebrowSource =
+    (flyerSubtitle || "").trim() ||
+    meetingType ||
+    (isEs ? "Reuni\u00f3n de Beneficios" : "Open Enrollment Meeting");
   const eyebrow = truncateText(
-    (meetingType || (isEs ? "Reuni\u00f3n de Beneficios" : "Open Enrollment Meeting")).toUpperCase(),
+    eyebrowSource.includes("{#") ? eyebrowSource : eyebrowSource.toUpperCase(),
     40,
   );
 
@@ -1799,39 +1935,30 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
   const stackedDates = dateEntries.length > 1;
   // With one date (or sessions without dates) the original large badge applies.
   const singleBadge = dateEntries[0] ?? dateBadge;
+  // The badge is only 124px wide, so a long weekday ("WEDNESDAY") is set
+  // smaller to keep clear space between the text and the badge edges.
+  const singleWeekdayLength = singleBadge.weekday.length;
+  const singleWeekdayFont =
+    singleWeekdayLength >= 9 ? 13 : singleWeekdayLength === 8 ? 14 : singleWeekdayLength === 7 ? 15 : 17;
+  const singleWeekdaySpacing = singleWeekdayLength >= 9 ? 0.5 : singleWeekdayLength === 8 ? 0.8 : 1.2;
 
-  /**
-   * Benefit chips, limited to the categories the selected meetings are tied to:
-   * the union of each session's category (falling back to the flyer's category
-   * for a single meeting). Known categories keep their localized label and
-   * glyph; a custom category is shown as typed. No categories, no chips.
-   */
-  const CATEGORY_CHIP_META: Record<
-    string,
-    { kind: "retirement" | "health" | "life"; en: string; es: string }
-  > = {
-    Retirement: { kind: "retirement", en: "Retirement", es: "Jubilaci\u00f3n" },
-    "Group Health": { kind: "health", en: "Group Health", es: "Salud Grupal" },
-    "Group Life": { kind: "life", en: "Group Life", es: "Vida Grupal" },
-  };
-  const sessionCategories = (meetingSessions ?? [])
-    .map((session) => (session.category || "").trim())
-    .filter((category) => category.length > 0);
-  const categoryNames = Array.from(
-    new Set(
-      sessionCategories.length > 0
-        ? sessionCategories
-        : [(benefitsCategory || "").trim()].filter((category) => category.length > 0),
-    ),
-  ).slice(0, 4);
-  const chipSource: Array<{ kind: "retirement" | "health" | "life"; label: string }> =
-    categoryNames.map((name) => {
-      const meta = CATEGORY_CHIP_META[name];
-      return {
-        kind: meta?.kind ?? "health",
-        label: meta ? (isEs ? meta.es : meta.en) : truncateText(name, 22),
-      };
-    });
+  // Cards fall back to the flyer's category only when no session has one,
+  // mirroring the chip resolver's fallback.
+  const fallbackCategory = (meetingSessions ?? []).some(
+    (session) => (session.category || "").trim().length > 0,
+  )
+    ? ""
+    : benefitsCategory || "";
+
+  // A single meeting keeps the details block, with its benefit label sitting
+  // to the left of the location.
+  const singleBenefit = resolveBenefitLabel(
+    sessions[0]?.category || fallbackCategory,
+    isEs,
+  );
+
+  // Benefit chips follow the selected meetings' categories (see the helper).
+  const chipSource = resolveBenefitChips(meetingSessions, benefitsCategory, isEs);
   let chipCursor = 40;
   const chipItems = chipSource.map((chip) => {
     const width = 44 + chip.label.length * 8.2;
@@ -1841,6 +1968,12 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
   });
 
   const footerY = 595;
+  // Same footer treatment as MeetingTemplate3: the QR destination is named in
+  // the accent colour on its own line.
+  const footerUrl = (flyerQrUrl || "")
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/$/, "");
+  const footerUrlLine = footerUrl ? truncateText(footerUrl, 36) : "";
   const disclaimerLines = wrapSingleLine(
     disclaimerText || FLYER_DISCLAIMER_DEFAULT,
     122,
@@ -1894,7 +2027,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
         <rect x="0" y={HERO_Y} width={HERO_W} height={HERO_H} fill={`url(#m2-overlay${sid})`} />
         <text
           x="45"
-          y="314"
+          y={heroFirstBaseline}
           fill={WHITE}
           fontSize="40"
           fontWeight="600"
@@ -1903,17 +2036,20 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
         >
           {joinLabel}
         </text>
-        <text
-          x="45"
-          y="362"
-          fill={GOLD}
-          fontSize="40"
-          fontWeight="600"
-          letterSpacing="-0.5"
-          fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
-        >
-          {renderFormattedText(eventName)}
-        </text>
+        {heroEventLines.map((line, i) => (
+          <text
+            key={`hero-line-${i}`}
+            x="45"
+            y={heroFirstBaseline + (i + 1) * heroLineGap}
+            fill={GOLD}
+            fontSize="40"
+            fontWeight="600"
+            letterSpacing="-0.5"
+            fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
+          >
+            {renderFormattedText(line)}
+          </text>
+        ))}
       </g>
 
       {/* Header logo band */}
@@ -1963,8 +2099,10 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
               const sectionH = 143 / n;
               const sectionTop = 294 + sectionH * i;
               const centerY = sectionTop + sectionH / 2;
-              const dayFont = n >= 4 ? 22 : n === 3 ? 26 : 34;
-              const metaFont = n >= 3 ? 9.5 : 10.5;
+              // Smaller day numerals keep clear padding either side of the
+              // number inside the badge's 124px width.
+              const dayFont = n >= 4 ? 20 : n === 3 ? 24 : 28;
+              const metaFont = n >= 3 ? 9 : 9.5;
               return (
                 <g key={`date-row-${entry.month}-${entry.day}`}>
                   {i > 0 && (
@@ -1978,7 +2116,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
                       opacity="0.5"
                     />
                   )}
-                  <text x="464" y={centerY + 3.5} fill={NAVY} fontSize={metaFont} fontWeight="800" letterSpacing="1.2">
+                  <text x="466" y={centerY + 3.5} fill={NAVY} fontSize={metaFont} fontWeight="800" letterSpacing="1">
                     {entry.month}
                   </text>
                   <text
@@ -1992,7 +2130,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
                   >
                     {entry.day}
                   </text>
-                  <text x="568" y={centerY + 3.5} textAnchor="end" fill={NAVY} fontSize={metaFont} fontWeight="800" letterSpacing="1">
+                  <text x="562" y={centerY + 3.5} textAnchor="end" fill={NAVY} fontSize={metaFont} fontWeight="800" letterSpacing="1">
                     {entry.weekdayShort}
                   </text>
                 </g>
@@ -2015,7 +2153,15 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
             >
               {singleBadge.day}
             </text>
-            <text x="514" y="424" textAnchor="middle" fill={NAVY} fontSize="17" fontWeight="800" letterSpacing="1.5">
+            <text
+              x="514"
+              y="424"
+              textAnchor="middle"
+              fill={NAVY}
+              fontSize={singleWeekdayFont}
+              fontWeight="800"
+              letterSpacing={singleWeekdaySpacing}
+            >
               {singleBadge.weekday}
             </text>
           </>
@@ -2023,19 +2169,28 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
       </g>
 
       {/* Details block */}
-      <text x="40" y="398" fill={GOLD} fontSize="12.5" fontWeight="700" letterSpacing="2.2">
-        {eyebrow}
+      <text x="40" y="406" fill={GOLD} fontSize="12.5" fontWeight="700" letterSpacing="2.2">
+        {renderFormattedText(eyebrow)}
       </text>
-      <text x="40" y="427" fill={NAVY} fontSize="26" fontWeight="800" letterSpacing="-0.3">
+      <text x="40" y="433" fill={NAVY} fontSize="26" fontWeight="800" letterSpacing="-0.3">
         {timeTitle}
       </text>
-      <text x="40" y="452" fill="#2a3140" fontSize="16.5" fontWeight="500">
-        {locationText}
+      {/* Location row — the meeting's benefit category sits to its left */}
+      <text x="40" y="458" fill="#2a3140" fontSize="16.5" fontWeight="500">
+        {singleBenefit && (
+          <tspan fill={GOLD} fontWeight="700" fontSize="12" letterSpacing="1">
+            {singleBenefit.toUpperCase()}
+          </tspan>
+        )}
+        {singleBenefit && (
+          <tspan dx="7" fill="#9aa0aa">{"\u00b7"}</tspan>
+        )}
+        <tspan dx={singleBenefit ? 7 : 0}>{locationText}</tspan>
       </text>
       {bodyLines.length > 0 && (
         <g>
           {bodyLines.map((line, i) => (
-            <text key={`b-${i}`} x="40" y={483 + i * 18} fill="#1f2937" fontSize="14.5" fontWeight="400">
+            <text key={`b-${i}`} x="40" y={488 + i * 18} fill="#1f2937" fontSize="14.5" fontWeight="400">
               {renderFormattedText(line)}
             </text>
           ))}
@@ -2052,11 +2207,16 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
             const cardX = 40 + i * (cardW + gap);
             const compact = sessions.length > 3;
             const label = session.label || `${isEs ? "SESI\u00d3N" : "SESSION"} ${i + 1}`;
+            // The benefit label replaces the old standalone chip row.
+            const benefit = resolveBenefitLabel(
+              session.category || fallbackCategory,
+              isEs,
+            );
             return (
               <g key={session.id ?? i}>
                 <rect
                   x={cardX}
-                  y="472"
+                  y="478"
                   width={cardW}
                   height="64"
                   rx="7"
@@ -2064,10 +2224,10 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
                   stroke={GOLD}
                   strokeWidth="1.2"
                 />
-                <text x={cardX + 10} y="487" fill={GOLD} fontSize="9" fontWeight="700" letterSpacing="1">
+                <text x={cardX + 10} y="493" fill={GOLD} fontSize="9" fontWeight="700" letterSpacing="1">
                   {truncateText(label.toUpperCase(), compact ? 14 : 20)}
                 </text>
-                <text x={cardX + 10} y="499" fill={GOLD} fontSize={compact ? 7.5 : 8.5} fontWeight="700" letterSpacing="0.8">
+                <text x={cardX + 10} y="505" fill={GOLD} fontSize={compact ? 7.5 : 8.5} fontWeight="700" letterSpacing="0.8">
                   {truncateText(
                     (() => {
                       const d = toDateParts(session.date || startDate);
@@ -2076,11 +2236,27 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
                     compact ? 16 : 20,
                   )}
                 </text>
-                <text x={cardX + 10} y="513" fill={NAVY} fontSize={compact ? 11 : 13} fontWeight="800">
+                <text x={cardX + 10} y="519" fill={NAVY} fontSize={compact ? 11 : 13} fontWeight="800">
                   {truncateText(session.time || (isEs ? "Hora por confirmar" : "Time TBD"), compact ? 16 : 20)}
                 </text>
-                <text x={cardX + 10} y="527" fill="#39404d" fontSize={compact ? 8.5 : 10}>
-                  {truncateText(session.location || "", compact ? 18 : 26)}
+                {/* Location row — the card's benefit category sits to its left */}
+                <text x={cardX + 10} y="533" fill="#39404d" fontSize={compact ? 8.5 : 10}>
+                  {benefit && (
+                    <tspan
+                      fill={NAVY}
+                      fontWeight="700"
+                      fontSize={compact ? 6.5 : 8}
+                      letterSpacing={compact ? "0" : "0.4"}
+                    >
+                      {truncateText(benefit.toUpperCase(), compact ? 12 : 18)}
+                    </tspan>
+                  )}
+                  {benefit && (
+                    <tspan dx="5" fill="#9aa0aa">{"\u00b7"}</tspan>
+                  )}
+                  <tspan dx={benefit ? 5 : 0}>
+                    {truncateText(session.location || "", compact ? 9 : 22)}
+                  </tspan>
                 </text>
               </g>
             );
@@ -2088,7 +2264,8 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
         </g>
       )}
 
-      {/* Benefit chips */}
+      {/* Benefit chips — hidden; each session card now carries its own label. */}
+      {/*
       {chipItems.map((chip) => {
         const chipTop = multiSessions ? 546 : 534;
         const chipH = multiSessions ? 32 : 34;
@@ -2119,8 +2296,9 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
           </g>
         );
       })}
+      */}
 
-      {/* Navy QR footer */}
+      {/* Navy QR footer — identical treatment to MeetingTemplate3 */}
       <DarkFooter2
         footerY={footerY}
         totalHeight={712}
@@ -2130,22 +2308,412 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
         flyerLanguage={flyerLanguage}
         scanLine1={isEs ? "Escanee para reservar su lugar." : "Scan to save your seat."}
         scanLine2=""
-        contactLine={isEs ? "\u00bfPreguntas? 877-757-3263" : "Questions? 877-757-3263"}
-        pillLabel={"Ayuda en espa\u00f1ol"}
+        contactPhone={contactPhone}
+        urlLine={footerUrlLine}
         showUrl={false}
         showRule={false}
-        headingFontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
       />
 
       {/* Disclaimer on the white band below the footer */}
       {disclaimerLines.map((line, i) => (
-        <text key={`d-${i}`} x="40" y={727 + i * 10.5} fill="#605d7a" fontSize="8.5" fontWeight="400">
+        <text key={`d-${i}`} x="40" y={737 + i * 10.5} fill="#605d7a" fontSize="8.5" fontWeight="400">
           {line}
         </text>
       ))}
 
       {/* Powered by PLANtelligence */}
       <text x="572" y="782" textAnchor="end" fill="#b9b8c4" fontSize="9" fontWeight="400" letterSpacing="0.5">
+        powered by PLANtelligence®
+      </text>
+    </svg>
+  );
+}
+
+// ── Meeting Template 3 — logo band + photo + serif headline ──
+/**
+ * Photo-led meeting flyer built from the four-logo artboard: the shared logo
+ * band across the top (plan sponsor left, up to three advisor/carrier logos to
+ * its right), a full-bleed photograph, a serif "Join Us for <event>" line in
+ * navy and gold, a short rule, the date/time, location and body block, the
+ * selected meetings' benefit chips, and the navy `DarkFooter2` band.
+ *
+ * Two or more selected meetings replace the date/time block with a compact
+ * session list (label, date · time, location); a single meeting keeps the
+ * reference layout.
+ */
+export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; svgCls?: string }) {
+  const {
+    headline, body, bgColor, startDate, planName, planLogo,
+    flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl,
+    meetingTime, meetingLocation, meetingSessions,
+    contactPhone, organizationLogo, additionalLogos, disclaimerText, flyerLanguage,
+    benefitsCategory, sid = "", svgCls,
+  } = allProps;
+  const templateBenefitsCategory =
+    benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.MeetingTemplate3;
+  const { formattedTime, wrapText } = useFlyerHelpers(startDate, meetingTime);
+  const { url: resolvedPlanLogo } = useBrandingImageUrl(planLogo);
+
+  const isEs = flyerLanguage === "es";
+  const NAVY = "#08091a";
+  const GOLD = "#c88828";
+  const WHITE = "#ffffff";
+
+  // Header: plan sponsor on the left, advisor/carrier logos on the right.
+  const extraLogos = [organizationLogo, ...(additionalLogos ?? [])]
+    .filter((logo): logo is string => !!logo)
+    .slice(0, 3);
+
+  // Hero — the artboard's photo window, y=116.56..272.90.
+  const HERO_Y = 116.56;
+  const HERO_W = 612;
+  const HERO_H = 156.34;
+  const heroImgW = HERO_W * 1.5;
+  const heroImgH = HERO_H * 1.5;
+  const posX = flyerImagePosition?.x ?? 50;
+  const posY = flyerImagePosition?.y ?? 50;
+  const heroImgX = -(heroImgW - HERO_W) * (posX / 100);
+  const heroImgY = HERO_Y - (heroImgH - HERO_H) * (posY / 100);
+
+  /** "Tuesday, Nov 17" in the flyer's language; empty when the date is unusable. */
+  const toShortDate = (value: string) => {
+    const clean = (value || "").split("T")[0].split(" ")[0];
+    const [y, m, d] = clean.split("-").map(Number);
+    if (![y, m, d].every((n) => Number.isFinite(n))) return "";
+    const dt = new Date(y, m - 1, d);
+    if (isNaN(dt.getTime()) || dt.getDate() !== d) return "";
+    return dt.toLocaleDateString(isEs ? "es-ES" : "en-US", {
+      weekday: "long",
+      month: "short",
+      day: "numeric",
+    });
+  };
+
+  const joinLabel = isEs ? "Acomp\u00e1\u00f1enos a" : "Join Us for";
+  const eventNameRaw = (headline || (isEs ? "Inscripci\u00f3n Abierta" : "Open Enrollment"))
+    .replace(/\s*\n\s*/g, " ")
+    .trim();
+  // Wrap instead of truncating; the prefix stays navy, the event name gold.
+  const headlineLines = wrapSingleLine(`${joinLabel} ${eventNameRaw}`, 30).slice(0, 2);
+  const firstHeadlineLine = headlineLines[0] ?? joinLabel;
+  const firstLineHasLabel = firstHeadlineLine.startsWith(joinLabel);
+  const firstLineEvent = firstLineHasLabel
+    ? firstHeadlineLine.slice(joinLabel.length).trimStart()
+    : "";
+  // More breathing room under the photo before the serif headline.
+  const HEADLINE_Y = 324;
+  const HEADLINE_LINE_GAP = 36;
+  const headlineBottom =
+    HEADLINE_Y + Math.max(0, headlineLines.length - 1) * HEADLINE_LINE_GAP;
+  const ruleY = headlineBottom + 16;
+  const contentTop = ruleY + 24;
+
+  const sessions = (meetingSessions ?? []).filter((s) => !!s).slice(0, 4);
+  const multiSessions = sessions.length > 1;
+  const sessionTitle = isEs
+    ? `${sessions.length} SESIONES \u2014 ELIJA UNA`
+    : `${sessions.length} SESSIONS \u2014 PICK ONE`;
+
+  const dateTimeText =
+    [toShortDate(startDate), formattedTime].filter(Boolean).join(" \u00b7 ") ||
+    (isEs ? "Fecha y hora por confirmar" : "Date & time TBD");
+  // The compact footer shows the QR destination on its second line: this band is
+  // only 135px tall, so the taller URL/rule/contact stack would overflow it.
+  const footerUrl = (flyerQrUrl || "")
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/$/, "");
+  const footerUrlLine = footerUrl ? truncateText(footerUrl, 36) : "";
+  const locationText = truncateText(
+    meetingLocation || (isEs ? "Ubicaci\u00f3n por confirmar" : "Location TBD"),
+    58,
+  );
+  // Wrapped to leave a clear gutter on the right edge of the page.
+  const bodyLines = !multiSessions && body ? wrapText(body, 64).slice(0, 2) : [];
+
+  // Items fall back to the flyer's category only when no session has one.
+  const fallbackCategory = (meetingSessions ?? []).some(
+    (session) => (session.category || "").trim().length > 0,
+  )
+    ? ""
+    : benefitsCategory || "";
+  // The single-meeting layout keeps its details block, with one benefit label.
+  const singleBenefit = resolveBenefitLabel(
+    sessions[0]?.category || fallbackCategory,
+    isEs,
+  );
+
+  // Benefit chips follow the selected meetings' categories (shared helper).
+  const chipSource = resolveBenefitChips(meetingSessions, benefitsCategory, isEs);
+  // Two-column, two-row grid of meeting items. Each item pads above its
+  // "SESSION n" label and below its location, with a rule between columns.
+  const sessionGridTop = contentTop + 18;
+  const sessionColGap = 24;
+  const sessionColWidth = (544 - sessionColGap) / 2;
+  const sessionRowHeight = 46;
+  const sessionRowGap = 14;
+  const sessionItemPadTop = 7;
+  const sessionDetailOffset = 13;
+  const sessionLocationOffset = 25;
+  const sessionRowCount = Math.max(1, Math.ceil(sessions.length / 2));
+  const chipTop = multiSessions
+    ? Math.min(
+        sessionGridTop +
+          sessionRowCount * sessionRowHeight +
+          (sessionRowCount - 1) * sessionRowGap +
+          18,
+        526,
+      )
+    : contentTop + 51 + Math.max(0, bodyLines.length - 1) * 20 + 21;
+  const chipH = 30;
+  let chipCursor = 34;
+  const chipItems = chipSource.map((chip) => {
+    const label = truncateText(chip.label, 20);
+    const width = 40 + label.length * 7.4;
+    const item = { ...chip, label, x: chipCursor, width };
+    chipCursor += width + 10;
+    return item;
+  });
+
+  const footerY = 558;
+  const disclaimerLines = wrapSingleLine(
+    disclaimerText || FLYER_DISCLAIMER_DEFAULT,
+    108,
+  ).slice(0, 4);
+
+  return (
+    <svg
+      viewBox="0 0 612 792"
+      xmlns="http://www.w3.org/2000/svg"
+      className={svgCls ?? "w-full h-auto max-w-[420px] rounded-xl shadow-sm border"}
+      style={{ fontFamily: "'Poppins', 'Helvetica Neue', Arial, sans-serif" }}
+      data-benefits-category={templateBenefitsCategory}
+    >
+      <style>{`@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Poppins:wght@300;400;500;600;700&display=swap');`}</style>
+
+      <defs>
+        <clipPath id={`m3-heroClip${sid}`}>
+          <rect x="0" y={HERO_Y} width={HERO_W} height={HERO_H} />
+        </clipPath>
+      </defs>
+
+      {/* Page background */}
+      <rect width="612" height="792" fill={WHITE} />
+
+      {/* Hero photograph — custom image overrides the artboard photo */}
+      <g clipPath={`url(#m3-heroClip${sid})`}>
+        <image
+          href={flyerImage || "/create-flyer-images/meeting/template_06/hero.jpg"}
+          x={heroImgX}
+          y={heroImgY}
+          width={heroImgW}
+          height={heroImgH}
+          preserveAspectRatio="xMinYMin slice"
+        />
+      </g>
+
+      {/* Header logo band */}
+      {resolvedPlanLogo ? (
+        <image
+          href={resolvedPlanLogo}
+          x="42"
+          y="38"
+          width="128"
+          height="66"
+          preserveAspectRatio="xMidYMid meet"
+        />
+      ) : (
+        <text x="42" y="78" fill={NAVY} fontSize="17" fontWeight="700" fontFamily="'Playfair Display', Georgia, serif">
+          {truncateText(planName, 18)}
+        </text>
+      )}
+      {extraLogos.length > 0 && (
+        <>
+          <line x1="186" y1="54" x2="186" y2="96" stroke="#605d7a" strokeWidth="1.2" />
+          {extraLogos.map((logo, i) => {
+            const slotW = 376 / extraLogos.length;
+            const cx = 198 + slotW * i + slotW / 2;
+            const w = Math.min(112, slotW - 8);
+            return (
+              <AdditionalLogo
+                key={`logo-${i}`}
+                src={logo}
+                x={cx - w / 2}
+                y={42}
+                width={w}
+                height={54}
+              />
+            );
+          })}
+        </>
+      )}
+
+      {/* Serif headline — wrapped, "Join Us for" navy and the event gold */}
+      <text
+        x="34"
+        y={HEADLINE_Y}
+        fontSize="34"
+        fontWeight="500"
+        letterSpacing="-0.3"
+        fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
+      >
+        <tspan fill={NAVY}>{firstLineHasLabel ? joinLabel : firstHeadlineLine}</tspan>
+        {firstLineEvent && (
+          <tspan fill={GOLD} dx="8">{firstLineEvent}</tspan>
+        )}
+      </text>
+      {headlineLines.slice(1).map((line, i) => (
+        <text
+          key={`hl-${i}`}
+          x="34"
+          y={HEADLINE_Y + (i + 1) * HEADLINE_LINE_GAP}
+          fill={GOLD}
+          fontSize="34"
+          fontWeight="500"
+          letterSpacing="-0.3"
+          fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
+        >
+          {line}
+        </text>
+      ))}
+      <line x1="34" y1={ruleY} x2="92" y2={ruleY} stroke={NAVY} strokeWidth="2" />
+
+      {multiSessions ? (
+        <g>
+          <text x="34" y={contentTop} fill={NAVY} fontSize="21" fontWeight="800" letterSpacing="-0.2">
+            {sessionTitle}
+          </text>
+          {sessions.map((session, i) => {
+            const col = i % 2;
+            const row = Math.floor(i / 2);
+            const itemX = 34 + col * (sessionColWidth + sessionColGap);
+            const rowTop =
+              sessionGridTop + row * (sessionRowHeight + sessionRowGap);
+            const labelY = rowTop + sessionItemPadTop;
+            const label = session.label || `${isEs ? "SESI\u00d3N" : "SESSION"} ${i + 1}`;
+            const benefit = resolveBenefitLabel(
+              session.category || fallbackCategory,
+              isEs,
+            );
+            const detail = [
+              toShortDate(session.date || startDate),
+              session.time || (isEs ? "Hora por confirmar" : "Time TBD"),
+            ]
+              .filter(Boolean)
+              .join(" \u00b7 ");
+            return (
+              <g key={session.id ?? i}>
+                {col === 1 && (
+                  <line
+                    x1={34 + sessionColWidth + sessionColGap / 2}
+                    y1={rowTop + 2}
+                    x2={34 + sessionColWidth + sessionColGap / 2}
+                    y2={rowTop + sessionRowHeight - 10}
+                    stroke="#ddd8cc"
+                    strokeWidth="1"
+                  />
+                )}
+                <text x={itemX} y={labelY} fill={GOLD} fontSize="9" fontWeight="700" letterSpacing="1.1">
+                  {truncateText(label.toUpperCase(), 20)}
+                </text>
+                <text x={itemX} y={labelY + sessionDetailOffset} fill={NAVY} fontSize="12.5" fontWeight="800">
+                  {truncateText(detail, 36)}
+                </text>
+                {/* Location row — the item's benefit category sits to its left */}
+                <text x={itemX} y={labelY + sessionLocationOffset} fill="#39404d" fontSize="10">
+                  {benefit && (
+                    <tspan fill={NAVY} fontWeight="700" fontSize="8.5" letterSpacing="0.4">
+                      {truncateText(benefit.toUpperCase(), 12)}
+                    </tspan>
+                  )}
+                  {benefit && (
+                    <tspan dx="5" fill="#9aa0aa">{"\u00b7"}</tspan>
+                  )}
+                  <tspan dx={benefit ? 5 : 0}>
+                    {truncateText(session.location || "", benefit ? 26 : 40)}
+                  </tspan>
+                </text>
+              </g>
+            );
+          })}
+        </g>
+      ) : (
+        <g>
+          <text x="34" y={contentTop} fill={NAVY} fontSize="21" fontWeight="700" letterSpacing="-0.2">
+            {dateTimeText}
+          </text>
+          <text x="34" y={contentTop + 24} fill="#1f2937" fontSize="17.5" fontWeight="500">
+            {singleBenefit && (
+              <tspan fill={GOLD} fontWeight="700" fontSize="13" letterSpacing="1">
+                {singleBenefit.toUpperCase()}
+              </tspan>
+            )}
+            {singleBenefit && (
+              <tspan dx="7" fill="#9aa0aa">{"\u00b7"}</tspan>
+            )}
+            <tspan dx={singleBenefit ? 7 : 0}>{locationText}</tspan>
+          </text>
+          {bodyLines.map((line, i) => (
+            <text key={`b-${i}`} x="34" y={contentTop + 51 + i * 20} fill="#1f2937" fontSize="16" fontWeight="400">
+              {renderFormattedText(line)}
+            </text>
+          ))}
+        </g>
+      )}
+
+      {/* Benefit chips — hidden; each meeting item carries its own label. */}
+      {/*
+      {chipItems.map((chip) => (
+        <g key={chip.label}>
+          <rect
+            x={chip.x}
+            y={chipTop}
+            width={chip.width}
+            height={chipH}
+            rx="3"
+            fill={WHITE}
+            stroke={GOLD}
+            strokeWidth="1.2"
+          />
+          <BenefitGlyph kind={chip.kind} cx={chip.x + 17} cy={chipTop + chipH / 2} color={GOLD} />
+          <text
+            x={chip.x + 31}
+            y={chipTop + chipH / 2}
+            dominantBaseline="middle"
+            fill={NAVY}
+            fontSize="13.5"
+            fontWeight="600"
+          >
+            {chip.label}
+          </text>
+        </g>
+      ))}
+      */}
+
+      {/* Navy QR footer */}
+      <DarkFooter2
+        footerY={footerY}
+        totalHeight={693}
+        flyerQrUrl={flyerQrUrl}
+        flyerQrDataUrl={flyerQrDataUrl}
+        bgColor={bgColor}
+        flyerLanguage={flyerLanguage}
+        scanLine1={isEs ? "Escanee para reservar su lugar." : "Scan to save your seat."}
+        scanLine2=""
+        contactPhone={contactPhone}
+        urlLine={footerUrlLine}
+        showUrl={false}
+        showRule={false}
+      />
+
+      {/* Disclaimer on the white band below the footer */}
+      {disclaimerLines.map((line, i) => (
+        <text key={`d-${i}`} x="34" y={716 + i * 10.5} fill="#605d7a" fontSize="8.5" fontWeight="400">
+          {line}
+        </text>
+      ))}
+
+      {/* Powered by PLANtelligence */}
+      <text x="578" y="782" textAnchor="end" fill="#b9b8c4" fontSize="9" fontWeight="400" letterSpacing="0.5">
         powered by PLANtelligence®
       </text>
     </svg>

@@ -12,6 +12,7 @@ import {
   FlyerPreview,
   MeetingTemplate1,
   MeetingTemplate2,
+  MeetingTemplate3,
   TemplateThumbnail,
   TopicalTemplate2,
   TopicalTemplate3,
@@ -67,9 +68,24 @@ describe("flyer template shared helpers", () => {
   });
 
   it("declares per-template copy limits", () => {
-    expect(FLYER_TEMPLATE_CHAR_LIMITS).toEqual({
-      TopicalTemplate1: { headline: 30, subtitle: 30, body: 125, disclaimer: 425 },
+    expect(FLYER_TEMPLATE_CHAR_LIMITS.TopicalTemplate1).toEqual({
+      headline: 30,
+      subtitle: 30,
+      body: 125,
+      disclaimer: 425,
     });
+    // Every meeting flyer caps each field so the editor can show counters.
+    for (const id of [
+      "MeetingTemplate1",
+      "MeetingTemplate2",
+      "MeetingTemplate3",
+    ] as const) {
+      const limits = FLYER_TEMPLATE_CHAR_LIMITS[id];
+      expect(limits).toBeTruthy();
+      for (const key of ["headline", "subtitle", "body", "disclaimer"] as const) {
+        expect(typeof limits?.[key]).toBe("number");
+      }
+    }
   });
 
   it("declares the benefits category for every template", () => {
@@ -80,6 +96,7 @@ describe("flyer template shared helpers", () => {
       TopicalTemplate1: "Retirement",
       MeetingTemplate1: "Retirement",
       MeetingTemplate2: "Retirement",
+      MeetingTemplate3: "Retirement",
     });
   });
 
@@ -187,6 +204,7 @@ describe("TemplateThumbnail", () => {
     "TopicalTemplate4",
     "MeetingTemplate1",
     "MeetingTemplate2",
+    "MeetingTemplate3",
   ])("renders an SVG thumbnail for %s", (id) => {
     const { container } = render(<TemplateThumbnail id={id} bgColor="#23919c" />);
 
@@ -209,6 +227,7 @@ describe("FlyerPreview router", () => {
     ["TopicalTemplate4", TopicalTemplate4],
     ["MeetingTemplate1", MeetingTemplate1],
     ["MeetingTemplate2", MeetingTemplate2],
+    ["MeetingTemplate3", MeetingTemplate3],
   ] as const)("routes %s to its template", (template, Component) => {
     const { container, unmount } = render(
       <FlyerPreview {...baseProps} flyerTemplate={template} />,
@@ -426,7 +445,10 @@ describe("MeetingTemplate2", () => {
     );
 
     expect(container.textContent).toContain("Scan to save your seat.");
-    expect(container.textContent).toContain("Ayuda en español");
+    // Same footer treatment as MeetingTemplate3: the QR destination is named in
+    // the accent colour, with no Spanish help pill.
+    expect(container.textContent).toContain("hub.example/rsvp");
+    expect(container.textContent).not.toContain("Ayuda en español");
     expect(
       container.querySelector('image[href*="api.qrserver.com"]'),
     ).toBeInTheDocument();
@@ -455,6 +477,23 @@ describe("MeetingTemplate2", () => {
     expect(container.textContent).not.toContain("Body copy that should be hidden");
   });
 
+  it("shrinks a long weekday so it clears the badge edges", () => {
+    const { container } = render(
+      <MeetingTemplate2
+        {...baseProps}
+        flyerTemplate="MeetingTemplate2"
+        startDate="2026-11-18"
+        meetingSessions={[{ id: "a", date: "2026-11-18", time: "10:00 AM" }]}
+      />,
+    );
+
+    const weekday = Array.from(container.querySelectorAll("text")).find(
+      (el) => (el.textContent ?? "").trim() === "WEDNESDAY",
+    );
+    expect(weekday).toBeTruthy();
+    expect(weekday?.getAttribute("font-size")).toBe("13");
+  });
+
   it("stacks each meeting's date in the badge and on its session card", () => {
     const { container } = render(
       <MeetingTemplate2
@@ -477,7 +516,7 @@ describe("MeetingTemplate2", () => {
     expect(text).toContain("TUE \u00b7 MAY 11");
   });
 
-  it("uses the supplied logos for the header band and renders benefit chips", () => {
+  it("uses the supplied logos for the header band and labels each card", () => {
     const { container } = render(
       <MeetingTemplate2
         {...baseProps}
@@ -502,9 +541,10 @@ describe("MeetingTemplate2", () => {
     expect(
       container.querySelector('image[href="https://cdn.example/carrier.png"]'),
     ).toBeInTheDocument();
-    expect(container.textContent).toContain("Retirement");
-    expect(container.textContent).toContain("Group Health");
-    expect(container.textContent).toContain("Group Life");
+    // Each card carries its own benefit label; the chip row is hidden.
+    expect(container.textContent).toContain("RETIREMENT");
+    expect(container.textContent).toContain("GROUP HEALTH");
+    expect(container.textContent).toContain("GROUP LIFE");
   });
 
   it("shows only the benefit categories tied to the selected meetings", () => {
@@ -520,10 +560,20 @@ describe("MeetingTemplate2", () => {
       />,
     );
 
-    expect(container.textContent).toContain("Retirement");
-    expect(container.textContent).toContain("Group Health");
+    expect(container.textContent).toContain("RETIREMENT");
+    expect(container.textContent).toContain("GROUP HEALTH");
     // The flyer's own category is only a fallback; the sessions decide.
-    expect(container.textContent).not.toContain("Group Life");
+    expect(container.textContent).not.toContain("GROUP LIFE");
+    // The label shares the location row, sitting to the left of the location.
+    const locationRow = Array.from(container.querySelectorAll("text")).find(
+      (el) =>
+        (el.textContent ?? "").includes("GROUP HEALTH") &&
+        (el.textContent ?? "").includes("East"),
+    );
+    expect(locationRow).toBeTruthy();
+    expect(locationRow?.textContent?.indexOf("GROUP HEALTH")).toBeLessThan(
+      locationRow?.textContent?.indexOf("East") ?? 0,
+    );
   });
 
   it("falls back to the flyer's category when the session has none", () => {
@@ -535,8 +585,181 @@ describe("MeetingTemplate2", () => {
       />,
     );
 
-    expect(container.textContent).toContain("Group Health");
-    expect(container.textContent).not.toContain("Retirement");
+    // A single meeting shows one benefit label under its details.
+    expect(container.textContent).toContain("GROUP HEALTH");
+    expect(container.textContent).not.toContain("RETIREMENT");
+  });
+
+  it("shows the subtitle under the hero and wraps a long headline", () => {
+    const { container } = render(
+      <MeetingTemplate2
+        {...baseProps}
+        flyerTemplate="MeetingTemplate2"
+        headline="Open Enrollment and Benefits Review Session"
+        flyerSubtitle="Join us for this important session"
+      />,
+    );
+
+    const text = container.textContent ?? "";
+    // The subtitle replaces the meeting-type eyebrow so the headline is not
+    // repeated under the hero.
+    expect(text).toContain("JOIN US FOR THIS IMPORTANT SESSION");
+    expect(text).not.toContain("OPEN ENROLLMENT MEETING");
+    // The headline wraps instead of running under the date badge.
+    for (const word of ["Enrollment", "Benefits", "Review", "Session"]) {
+      expect(text).toContain(word);
+    }
+    expect(text).not.toContain("...");
+  });
+});
+
+describe("MeetingTemplate3", () => {
+  it("shows the QR destination in its compact footer", () => {
+    const { container } = render(
+      <MeetingTemplate3
+        {...baseProps}
+        flyerTemplate="MeetingTemplate3"
+        flyerQrUrl="https://hub.example/rsvp"
+      />,
+    );
+
+    const text = container.textContent ?? "";
+    expect(text).toContain("Scan to save your seat.");
+    expect(text).toContain("hub.example/rsvp");
+  });
+
+  it("renders the default artboard photo and the serif headline", () => {
+    const { container } = render(
+      <MeetingTemplate3
+        {...baseProps}
+        flyerTemplate="MeetingTemplate3"
+        headline="Open Enrollment"
+      />,
+    );
+
+    expect(
+      container.querySelector(
+        'image[href="/create-flyer-images/meeting/template_06/hero.jpg"]',
+      ),
+    ).toBeInTheDocument();
+    expect(container.textContent).toContain("Join Us for");
+    expect(container.textContent).toContain("Open Enrollment");
+    expect(container.textContent).toContain("Scan to save your seat.");
+  });
+
+  it("uses a custom header image instead of the artboard photo", () => {
+    const { container } = render(
+      <MeetingTemplate3
+        {...baseProps}
+        flyerTemplate="MeetingTemplate3"
+        flyerImage="https://cdn.example/hero.png"
+      />,
+    );
+
+    expect(
+      container.querySelector('image[href="https://cdn.example/hero.png"]'),
+    ).toBeInTheDocument();
+    expect(
+      container.querySelector(
+        'image[href="/create-flyer-images/meeting/template_06/hero.jpg"]',
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it("puts the plan and advisor logos in the top band", () => {
+    const { container } = render(
+      <MeetingTemplate3
+        {...baseProps}
+        flyerTemplate="MeetingTemplate3"
+        planLogo="https://cdn.example/plan.png"
+        organizationLogo="https://cdn.example/advisor.png"
+        additionalLogos={["https://cdn.example/carrier.png"]}
+      />,
+    );
+
+    for (const name of ["plan", "advisor", "carrier"]) {
+      expect(
+        container.querySelector(`image[href="https://cdn.example/${name}.png"]`),
+      ).toBeInTheDocument();
+    }
+  });
+
+  it("lays the selected meetings out in a grid, each with its category", () => {
+    const { container } = render(
+      <MeetingTemplate3
+        {...baseProps}
+        flyerTemplate="MeetingTemplate3"
+        startDate="2027-05-10"
+        meetingSessions={[
+          { id: "a", time: "10:00 AM", location: "Main", date: "2027-05-10", category: "Retirement" },
+          { id: "b", time: "2:00 PM", location: "East", date: "2027-05-11", category: "Group Health" },
+        ]}
+      />,
+    );
+
+    const text = container.textContent ?? "";
+    expect(text).toContain("2 SESSIONS \u2014 PICK ONE");
+    expect(text).toContain("10:00 AM");
+    expect(text).toContain("East");
+    // Each item carries its meeting's benefit label (the chip row is hidden).
+    expect(text).toContain("RETIREMENT");
+    expect(text).toContain("GROUP HEALTH");
+    expect(text).not.toContain("GROUP LIFE");
+    // Sessions stay text items here (no cards).
+    expect(text).toContain("SESSION 1");
+    expect(text).toContain("SESSION 2");
+    expect(container.querySelectorAll('rect[rx="7"]')).toHaveLength(0);
+    // Each item's benefit label shares the row with its location.
+    const locationRow = Array.from(container.querySelectorAll("text")).find(
+      (el) =>
+        (el.textContent ?? "").includes("RETIREMENT") &&
+        (el.textContent ?? "").includes("Main"),
+    );
+    expect(locationRow).toBeTruthy();
+    // Two columns: the items share a row but sit at different x positions.
+    const labels = Array.from(container.querySelectorAll("text")).filter((el) =>
+      (el.textContent ?? "").startsWith("SESSION "),
+    );
+    expect(labels).toHaveLength(2);
+    expect(labels[0].getAttribute("y")).toBe(labels[1].getAttribute("y"));
+    expect(labels[0].getAttribute("x")).not.toBe(labels[1].getAttribute("x"));
+  });
+
+  it("wraps a long headline instead of truncating it", () => {
+    const { container } = render(
+      <MeetingTemplate3
+        {...baseProps}
+        flyerTemplate="MeetingTemplate3"
+        headline="Open Enrollment and Benefits Review Session"
+      />,
+    );
+
+    const text = container.textContent ?? "";
+    for (const word of ["Enrollment", "Benefits", "Review", "Session"]) {
+      expect(text).toContain(word);
+    }
+    expect(text).not.toContain("...");
+    expect(text).not.toContain("\u2026");
+  });
+
+  it("keeps the date, location, and body for a single meeting", () => {
+    const { container } = render(
+      <MeetingTemplate3
+        {...baseProps}
+        flyerTemplate="MeetingTemplate3"
+        startDate="2027-05-10"
+        meetingTime="10:00"
+        meetingLocation="Main Conference Room"
+        body="Learn about your plan options."
+      />,
+    );
+
+    const text = container.textContent ?? "";
+    expect(text).toContain("Monday, May 10 \u00b7 10:00 AM");
+    expect(text).toContain("Main Conference Room");
+    expect(text).toContain("Learn about your plan options.");
+    expect(text).not.toContain("PICK ONE");
+    expect(container.querySelectorAll('rect[rx="7"]')).toHaveLength(0);
   });
 });
 

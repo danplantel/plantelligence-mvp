@@ -64,6 +64,9 @@ vi.mock("../flyer-templates", () => ({
   },
   FLYER_TEMPLATE_CHAR_LIMITS: {
     TopicalTemplate1: { headline: 30, subtitle: 30, body: 125, disclaimer: 425 },
+    MeetingTemplate1: { headline: 60, subtitle: 60, body: 200, disclaimer: 425 },
+    MeetingTemplate2: { headline: 44, subtitle: 38, body: 180, disclaimer: 425 },
+    MeetingTemplate3: { headline: 48, subtitle: 38, body: 150, disclaimer: 425 },
   },
 }));
 
@@ -302,6 +305,53 @@ describe("MarketingAssetModal", () => {
     // Still before Step 4: no status select or save action in the footer.
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Save Flyer/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps one Back in the fixed stepper header at the meeting editor step", async () => {
+    mocks.meetings = [
+      {
+        id: "m-1",
+        meeting: "Future Session",
+        meetingType: "Open Enrollment",
+        client: "Acme",
+        date: "2999-01-01",
+        time: "10:00",
+        duration: "1 hour",
+        format: "Virtual",
+        attendees: 0,
+        status: "Upcoming",
+      },
+    ];
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Meeting Based"));
+    await user.click(screen.getByText("Future Session"));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    // Step 3: choose a design, then advance to the editor.
+    await user.click(screen.getAllByText("Open Enrollment Meeting")[0]);
+    await user.click(
+      within(screen.getByTestId("flyer-stepper-row")).getByRole("button", { name: "Next" }),
+    );
+
+    expect(
+      screen.getByText("Fine-tune the content for your flyer below."),
+    ).toBeInTheDocument();
+
+    const stepperRow = screen.getByTestId("flyer-stepper-row");
+    // The header sits outside the scrolling pane, so it never scrolls away.
+    expect(stepperRow.closest(".overflow-y-auto")).toBeNull();
+    // Meeting flyers cap their copy (and so show counters per template).
+    expect(document.querySelector("#headline")?.getAttribute("maxlength")).toBe("44");
+    // The footer phone is prefilled and formatted as it is typed.
+    expect(screen.getByDisplayValue("(877) 757-3263")).toBeInTheDocument();
+    // One Back button for the whole step, and it lives in that header.
+    const backButtons = screen.getAllByRole("button", { name: "Back" });
+    expect(backButtons).toHaveLength(1);
+    expect(stepperRow).toContainElement(backButtons[0]);
+
+    await user.click(backButtons[0]);
+    expect(screen.getByText("Select a template")).toBeInTheDocument();
   });
 
   it("hides the footer status and save until the topical editor step", async () => {
