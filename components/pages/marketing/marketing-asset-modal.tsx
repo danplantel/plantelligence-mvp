@@ -625,6 +625,8 @@ export default function MarketingAssetModal({
               ? [m.city, m.state].filter(Boolean).join(", ")
               : m.platform || m.hubLocation || m.format || "",
           date: m.date,
+          // Drives the flyer's benefit chips: only categories in play are shown.
+          category: m.customBenefitsCategory || m.benefitsCategory || "",
         })),
     [selectedMeetingIds, meetings, flyerLanguage],
   );

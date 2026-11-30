@@ -485,6 +485,11 @@ describe("MeetingTemplate2", () => {
         planLogo="https://cdn.example/plan.png"
         organizationLogo="https://cdn.example/advisor.png"
         additionalLogos={["https://cdn.example/carrier.png"]}
+        meetingSessions={[
+          { id: "a", category: "Retirement" },
+          { id: "b", category: "Group Health" },
+          { id: "c", category: "Group Life" },
+        ]}
       />,
     );
 
@@ -500,6 +505,38 @@ describe("MeetingTemplate2", () => {
     expect(container.textContent).toContain("Retirement");
     expect(container.textContent).toContain("Group Health");
     expect(container.textContent).toContain("Group Life");
+  });
+
+  it("shows only the benefit categories tied to the selected meetings", () => {
+    const { container } = render(
+      <MeetingTemplate2
+        {...baseProps}
+        flyerTemplate="MeetingTemplate2"
+        benefitsCategory="Group Life"
+        meetingSessions={[
+          { id: "a", time: "10:00 AM", location: "Main", date: "2027-05-10", category: "Retirement" },
+          { id: "b", time: "2:00 PM", location: "East", date: "2027-05-11", category: "Group Health" },
+        ]}
+      />,
+    );
+
+    expect(container.textContent).toContain("Retirement");
+    expect(container.textContent).toContain("Group Health");
+    // The flyer's own category is only a fallback; the sessions decide.
+    expect(container.textContent).not.toContain("Group Life");
+  });
+
+  it("falls back to the flyer's category when the session has none", () => {
+    const { container } = render(
+      <MeetingTemplate2
+        {...baseProps}
+        flyerTemplate="MeetingTemplate2"
+        benefitsCategory="Group Health"
+      />,
+    );
+
+    expect(container.textContent).toContain("Group Health");
+    expect(container.textContent).not.toContain("Retirement");
   });
 });
 

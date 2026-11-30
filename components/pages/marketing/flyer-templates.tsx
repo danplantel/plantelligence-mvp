@@ -21,6 +21,8 @@ export interface FlyerMeetingSession {
   location?: string;
   /** ISO date for the session. */
   date?: string;
+  /** Benefits category tied to this meeting (e.g. "Group Health"). */
+  category?: string;
 }
 
 export interface FlyerPreviewProps {
@@ -1798,17 +1800,38 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
   // With one date (or sessions without dates) the original large badge applies.
   const singleBadge = dateEntries[0] ?? dateBadge;
 
-  const chipSource: Array<{ kind: "retirement" | "health" | "life"; label: string }> = isEs
-    ? [
-        { kind: "retirement", label: "Jubilaci\u00f3n" },
-        { kind: "health", label: "Salud Grupal" },
-        { kind: "life", label: "Vida Grupal" },
-      ]
-    : [
-        { kind: "retirement", label: "Retirement" },
-        { kind: "health", label: "Group Health" },
-        { kind: "life", label: "Group Life" },
-      ];
+  /**
+   * Benefit chips, limited to the categories the selected meetings are tied to:
+   * the union of each session's category (falling back to the flyer's category
+   * for a single meeting). Known categories keep their localized label and
+   * glyph; a custom category is shown as typed. No categories, no chips.
+   */
+  const CATEGORY_CHIP_META: Record<
+    string,
+    { kind: "retirement" | "health" | "life"; en: string; es: string }
+  > = {
+    Retirement: { kind: "retirement", en: "Retirement", es: "Jubilaci\u00f3n" },
+    "Group Health": { kind: "health", en: "Group Health", es: "Salud Grupal" },
+    "Group Life": { kind: "life", en: "Group Life", es: "Vida Grupal" },
+  };
+  const sessionCategories = (meetingSessions ?? [])
+    .map((session) => (session.category || "").trim())
+    .filter((category) => category.length > 0);
+  const categoryNames = Array.from(
+    new Set(
+      sessionCategories.length > 0
+        ? sessionCategories
+        : [(benefitsCategory || "").trim()].filter((category) => category.length > 0),
+    ),
+  ).slice(0, 4);
+  const chipSource: Array<{ kind: "retirement" | "health" | "life"; label: string }> =
+    categoryNames.map((name) => {
+      const meta = CATEGORY_CHIP_META[name];
+      return {
+        kind: meta?.kind ?? "health",
+        label: meta ? (isEs ? meta.es : meta.en) : truncateText(name, 22),
+      };
+    });
   let chipCursor = 40;
   const chipItems = chipSource.map((chip) => {
     const width = 44 + chip.label.length * 8.2;
