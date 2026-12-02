@@ -54,6 +54,23 @@ describe("SaveStatusBadge", () => {
     expect(badge).toHaveTextContent("Complete the required fields to save");
   });
 
+  it("keeps a generic visible label while a longer title explains it", () => {
+    render(
+      <SaveStatusBadge
+        status="paused"
+        label="Not saved yet"
+        title="Add a company name to save a draft"
+      />,
+    );
+
+    const badge = screen.getByRole("status");
+    expect(badge).toHaveTextContent("Not saved yet");
+    expect(badge).toHaveAttribute(
+      "title",
+      "Add a company name to save a draft",
+    );
+  });
+
   it("appends a caller className so a surface can adjust the width", () => {
     render(
       <SaveStatusBadge status="saved" label="Saved" className="w-[200px]" />,

@@ -10,7 +10,7 @@ import { NewClientWizard } from "../new-client-wizard";
  * Create Plan wizard chrome (`components/wizard/new-client-wizard.tsx`).
  *
  * The page-level suite mocks this component, so these tests cover what it
- * actually owns: the Previous / Save Draft / Next / Complete bar, the step-3
+ * actually owns: the Previous / Next / Complete bar, the step-3
  * contact gates, the validation error UX (toasts + field focus), the
  * duplicate-name dialog, and the comment surface once a draft id exists.
  */
@@ -169,9 +169,6 @@ describe("NewClientWizard chrome", () => {
 
     expect(screen.getByTestId("step-content")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Previous/ })).toBeDisabled();
-    expect(
-      screen.queryByRole("button", { name: /Save Draft/ }),
-    ).not.toBeInTheDocument();
   });
 
   it("delegates Previous", async () => {
@@ -181,41 +178,6 @@ describe("NewClientWizard chrome", () => {
     await user.click(screen.getByRole("button", { name: /Previous/ }));
 
     expect(props.onPrevious).toHaveBeenCalledTimes(1);
-  });
-
-  it("gates Save Draft on canSaveDraft and explains why", async () => {
-    const user = userEvent.setup();
-    const onSaveDraft = vi.fn();
-    const { props, rerender } = renderWizard({
-      onSaveDraft,
-      canSaveDraft: false,
-    });
-
-    const button = screen.getByRole("button", { name: /Save Draft/ });
-    expect(button).toBeDisabled();
-    expect(button).toHaveAttribute(
-      "title",
-      "Add a company name to save a draft",
-    );
-
-    rerender(
-      <NewClientWizard
-        {...(props as any)}
-        onSaveDraft={onSaveDraft}
-        canSaveDraft={true}
-      />,
-    );
-    await user.click(screen.getByRole("button", { name: /Save Draft/ }));
-
-    expect(onSaveDraft).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows the Save Draft loading label while saving", () => {
-    renderWizard({ onSaveDraft: vi.fn(), isSavingDraft: true });
-
-    expect(
-      screen.getByRole("button", { name: /Saving draft\.\.\./ }),
-    ).toBeDisabled();
   });
 
   it("runs validation then advances through nextStep and onNext", async () => {

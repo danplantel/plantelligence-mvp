@@ -8,8 +8,14 @@ import {
   isWizardTransitionActive,
   enqueueDraftSave,
 } from "@/lib/new-client-wizard-store";
-import { useEffect, useState, useCallback, useRef, useMemo } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
+import { useAutosave } from "@/hooks/useAutosave";
+import {
+  SaveStatusBadge,
+  type SaveStatus,
+} from "@/components/layout/save-status-badge";
 import { toast } from "sonner";
 import {
   NewClientStep1,
@@ -26,7 +32,6 @@ import { ResumeOrNewPlanDialog } from "@/components/ui/resume-or-new-plan-dialog
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { consumePendingDraftSelection } from "@/lib/draft-utils";
-import { isDuplicatePlanNameError } from "@/lib/duplicate-plan-name-error";
 import {
   clearWizardBrowserState,
   formatSavedAt,
@@ -47,13 +52,23 @@ export default function NewClientPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [showSavingDialog, setShowSavingDialog] = useState(false);
-  // "Save Draft" in the wizard footer (does not advance a step).
-  const [isSavingDraft, setIsSavingDraft] = useState(false);
+  // The automatic write is in flight — drives the "Saving…" status badge.
+  const [isAutosaving, setIsAutosaving] = useState(false);
+  // The last automatic write failed. The draft is kept; the badge says so.
+  const [autosaveFailed, setAutosaveFailed] = useState(false);
+  // The automatic write met a plan-name clash. Advancing (Next / Complete Setup)
+  // raises the wizard's conflict dialog, so this is a paused state, not an error.
+  const [autosaveNameConflict, setAutosaveNameConflict] = useState(false);
   // Signature (JSON) of `stepData` as of the last load/save. The leave guard compares
   // against it so a state identical to what was last saved never prompts.
   const [savedSignature, setSavedSignature] = useState<string | null>(null);
   // Bumped by the store on every successful save; watched to re-baseline.
   const draftSaveCount = useNewClientWizardStore((s) => s.draftSaveCount);
+  // Portal target for the autosave status — the Header renders
+  // <div id="header-save-status-portal" /> at the left edge of its action cluster,
+  // the same node Edit Client uses.
+  const [headerSaveStatusTarget, setHeaderSaveStatusTarget] =
+    useState<HTMLElement | null>(null);
   const {
     currentStep,
     totalSteps,
@@ -75,47 +90,6 @@ export default function NewClientPage() {
     errorFields,
   } = useNewClientWizardStore();
 
-  // ── "Save Draft" (wizard footer) ────────────────────────────────────────
-  // Persists the current state as a Draft Client row without advancing a step. The
-  // page owns the toast and the button's busy state; the store owns the write, the
-  // serializer, and the duplicate-name conflict dialog.
-  const canSaveDraft = Boolean(
-    stepData.companyBasics?.companyName?.trim() ||
-      stepData.companyBasics?.planType?.trim(),
-  );
-
-  const handleSaveDraft = useCallback(async () => {
-    const state = useNewClientWizardStore.getState();
-    const companyName = state.stepData.companyBasics?.companyName?.trim();
-    const planType = state.stepData.companyBasics?.planType?.trim();
-    if (!companyName && !planType) {
-      toast.error("Add a company name to save a draft");
-      return;
-    }
-
-    setIsSavingDraft(true);
-    try {
-      await saveAsDraft({ showDuplicatePlanDialog: true });
-      toast.success("Draft saved", {
-        description: "Your draft is listed under All Plans.",
-      });
-      // Save-and-return: the draft now exists as a Client row, so take the advisor back to
-      // the All Plans list (View Plans), where they can resume it or start another plan.
-      // The toast is fired first and survives the client-side navigation — sonner's Toaster
-      // lives in the root layout, so it is still on screen once /clients renders.
-      router.push("/clients");
-    } catch (error) {
-      // A duplicate name opens the wizard's own DuplicatePlanNameDialog (driven by the
-      // store's `duplicatePlanNameConflict`), so it needs no toast of its own.
-      if (!isDuplicatePlanNameError(error)) {
-        toast.error("Could not save draft", {
-          description: error instanceof Error ? error.message : undefined,
-        });
-      }
-    } finally {
-      setIsSavingDraft(false);
-    }
-  }, [saveAsDraft]);
   // ── Resume-or-new-plan dialog state ───────────────────────────────────
   const [showResumeDialog, setShowResumeDialog] = useState(false);
   const [resumePlanName, setResumePlanName] = useState("");
@@ -154,6 +128,19 @@ export default function NewClientPage() {
   useEffect(() => {
     setTitle("Create Plan");
   }, [setTitle]);
+
+  useEffect(() => {
+    setHeaderSaveStatusTarget(
+      document.getElementById("header-save-status-portal"),
+    );
+  }, []);
+
+  /**
+   * One string that changes whenever anything the draft writes changes — the
+   * same signature shape Edit Client uses, so image/file edits are visible even
+   * though `JSON.stringify` would flatten a `File` to `{}`.
+   */
+  const draftSignature = useMemo(() => draftSignatureOf(stepData), [stepData]);
 
   // ── Initialization ─────────────────────────────────────────────────────
   // Whether to offer resuming a draft is decided by the SERVER, never by browser storage.
@@ -267,7 +254,7 @@ export default function NewClientPage() {
 
         // ── 3. No server draft ──
         // The snapshot may still hold unsaved typing (the user typed a company name but the
-        // 3s autosave had not fired). That is not a plan, so no dialog — and it must not be
+        // autosave had not fired yet). That is not a plan, so no dialog — and it must not be
         // wiped, because the server never saw it. Autosave creates the draft lazily on the
         // next edit, which is exactly what the store's missing-session path already handles.
         if (hasMeaningfulLocalWork(state.stepData)) {
@@ -437,100 +424,60 @@ export default function NewClientPage() {
     };
   }, [isInitialLoading]);
 
-  // ── Debounced server-side autosave ──────────────────────────────────────
-  // When the user has entered a company name (the minimum data for a draft),
-  // automatically create/update a client record with status "Draft" so it
-  // appears in the /clients (View Plans) list.  This runs independently
-  // of the per-input localStorage autosave in the step components.
-  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isAutosavingRef = useRef(false);
-  // On a reload/resume the draft is re-hydrated into the store, which flips the
-  // autosave effect's deps without any user edit — without a guard that would
-  // fire a redundant /save-draft ~3s after loading. Snapshot the loaded state
-  // once init finishes and skip autosave until the data actually differs.
-  const autosaveBaselineRef = useRef<string | null>(null);
-  const autosaveArmedRef = useRef(false);
+  // ── Autosave the draft (the Edit Client rhythm) ────────────────────────
+  // The page writes itself a beat after the last edit through the shared
+  // [`useAutosave`](hooks/useAutosave.ts:1) hook — one write per quiet period,
+  // one write in flight, a failure latched until the next edit, and a pending
+  // draft flushed on unmount. The draft is what /clients (View Plans) reads, so
+  // it is created on the first meaningful edit and updated from then on.
+  const autosavePauseReason = autosaveNameConflict
+    ? "Plan name already in use — save a draft to resolve"
+    : !(
+          stepData.companyBasics?.companyName?.trim() ||
+          stepData.companyBasics?.planType?.trim()
+        )
+      ? "Add a company name to save a draft"
+      : null;
 
-  // Capture the baseline the moment initialization finishes (before the user can
-  // type). Only a resumed draft (already has meaningful data) gets a baseline; a
-  // fresh plan is empty here, so autosave keeps its normal behavior and arms on
-  // the user's first input.
+  // A new edit is a new attempt: the previous failure or name clash no longer applies.
   useEffect(() => {
-    if (isInitialLoading || autosaveBaselineRef.current !== null) return;
-    const sd = useNewClientWizardStore.getState().stepData;
-    const hasResumedDraft =
-      !!sd.companyBasics?.companyName?.trim() ||
-      !!sd.companyBasics?.planType?.trim() ||
-      !!(sd.keyContacts?.contacts && sd.keyContacts.contacts.length > 0);
-    if (hasResumedDraft) {
-      autosaveBaselineRef.current = JSON.stringify(sd);
-    }
-  }, [isInitialLoading]);
+    setAutosaveFailed(false);
+    setAutosaveNameConflict(false);
+  }, [draftSignature]);
 
   // Re-baseline the leave guard once initialization finishes (so a resumed/rehydrated
   // draft counts as "saved"), and again after every successful save — the store bumps
-  // `draftSaveCount` for Next/Complete and the Save Draft button, and the autosave below
-  // bumps it too. Without this, a saved draft is treated as dirty forever because
-  // `hasUnsavedWizardWork` returns true whenever a `draftClientId` exists.
+  // `draftSaveCount` for Next/Complete and this autosave. Without this, a saved draft
+  // is treated as dirty forever because `hasUnsavedWizardWork` returns true whenever
+  // a `draftClientId` exists.
   useEffect(() => {
     if (isInitialLoading) return;
     setSavedSignature(
-      JSON.stringify(useNewClientWizardStore.getState().stepData),
+      draftSignatureOf(useNewClientWizardStore.getState().stepData),
     );
   }, [isInitialLoading, draftSaveCount]);
 
-  useEffect(() => {
-    // Do not autosave while the wizard is still initialising — the store may
-    // be in a transient state (resetWizard / createNewSession / seedDefaults) —
-    // or while it is processing a Next/Complete transition, which already
-    // persists the draft explicitly (an autosave would stack a duplicate,
-    // slow save-draft POST on top of the transition save).
-    if (isInitialLoading || isWizardTransitionActive()) return;
+  const autosaveDraft = useCallback(async (): Promise<boolean> => {
+    if (autosavePauseReason) return true;
 
-    const companyName = stepData.companyBasics?.companyName?.trim();
-    const planType = stepData.companyBasics?.planType?.trim();
+    // A Next/Complete transition already persists this draft explicitly, through
+    // the same `enqueueDraftSave` serializer. Skip the duplicate write — the
+    // transition's `draftSaveCount` bump re-baselines us when it finishes.
+    if (isWizardTransitionActive()) return false;
 
-    // Skip if no company name or plan type yet (nothing meaningful to save as a draft)
-    if (!companyName && !planType) return;
-
-    // Skip the redundant autosave that would fire right after reloading a draft:
-    // hydration re-populated stepData, but nothing has actually changed yet. Once
-    // the data differs from the loaded snapshot (a real edit, or a seed that
-    // filled empty fields), autosave arms and behaves normally from then on.
-    if (autosaveBaselineRef.current !== null && !autosaveArmedRef.current) {
-      if (JSON.stringify(stepData) === autosaveBaselineRef.current) {
-        return;
-      }
-      autosaveArmedRef.current = true;
-    }
-
-    // Skip if already saving to avoid stacking requests
-    if (isAutosavingRef.current) return;
-
-    // Clear any pending autosave timer
-    if (autosaveTimerRef.current) {
-      clearTimeout(autosaveTimerRef.current);
-    }
-
-    // Debounce 3 seconds after the last data change
-    autosaveTimerRef.current = setTimeout(async () => {
-      if (isAutosavingRef.current || isWizardTransitionActive()) return;
-      isAutosavingRef.current = true;
-
-      try {
-        // Enqueue through the shared serializer so the autosave never overlaps an
-        // explicit save-draft (Next/Complete) — concurrent writes to the same
-        // wizard-session records raise a MongoDB write-conflict 500. Reading the
-        // store inside the queue ensures the freshest state is sent.
-        await enqueueDraftSave(async () => {
+    const sentSignature = draftSignature;
+    setIsAutosaving(true);
+    try {
+      const outcome = await enqueueDraftSave(
+        async (): Promise<"ok" | "duplicate" | "failed"> => {
           const state = useNewClientWizardStore.getState();
 
-          // Double-check there's still meaningful data (may have been reset during debounce)
+          // The store may have been reset while this write waited in the queue.
           if (
             !state.stepData.companyBasics?.companyName?.trim() &&
             !state.stepData.companyBasics?.planType?.trim()
           ) {
-            return;
+            return "ok";
           }
 
           const response = await fetch("/api/new-client-wizard/save-draft", {
@@ -550,40 +497,60 @@ export default function NewClientPage() {
             code?: string;
           };
 
-          if (result.success && result.clientId) {
-            // Store the clientId so subsequent autosaves update the same record
-            const currentDraftId =
-              useNewClientWizardStore.getState().draftClientId;
-            if (!currentDraftId || currentDraftId !== result.clientId) {
-              useNewClientWizardStore.setState({
-                draftClientId: result.clientId,
-              });
+          if (result.success) {
+            // Remember the row so the next autosave updates the same draft.
+            if (result.clientId) {
+              const currentDraftId =
+                useNewClientWizardStore.getState().draftClientId;
+              if (!currentDraftId || currentDraftId !== result.clientId) {
+                useNewClientWizardStore.setState({
+                  draftClientId: result.clientId,
+                });
+              }
             }
-            // The state just persisted is the new "saved" baseline — leaving without
-            // further edits must not raise the "Leave this setup?" prompt.
+            // The state just persisted is the new "saved" baseline — leaving
+            // without further edits must not raise the leave prompt.
             useNewClientWizardStore.setState((s) => ({
               draftSaveCount: (s.draftSaveCount ?? 0) + 1,
             }));
-          } else if (result.code === "DUPLICATE_PLAN_NAME") {
-            // Duplicate name is expected when autosaving — the user will resolve
-            // via the explicit "Save as Draft" button dialog. Silently ignore.
-          } else if (result.error) {
+            return "ok";
+          }
+
+          if (result.code === "DUPLICATE_PLAN_NAME") {
+            // Expected while typing a name already in use. Advancing (Next / Complete
+            // Setup) raises the wizard's conflict dialog, so this is a paused state
+            // rather than an error.
+            return "duplicate";
+          }
+
+          if (result.error) {
             console.warn("[Autosave] Failed to save draft:", result.error);
           }
-        });
-      } catch (error) {
-        console.warn("[Autosave] Error saving draft:", error);
-      } finally {
-        isAutosavingRef.current = false;
-      }
-    }, 3000);
+          return "failed";
+        },
+      );
 
-    return () => {
-      if (autosaveTimerRef.current) {
-        clearTimeout(autosaveTimerRef.current);
+      if (outcome === "duplicate") {
+        setAutosaveNameConflict(true);
+        return false;
       }
-    };
-  }, [stepData, isInitialLoading]);
+      if (outcome === "failed") {
+        setAutosaveFailed(true);
+        return false;
+      }
+
+      // Only the state actually sent becomes the baseline, so an edit made while
+      // the request was in flight stays dirty and goes out on the next pass.
+      setSavedSignature(sentSignature);
+      return true;
+    } catch (error) {
+      console.warn("[Autosave] Error saving draft:", error);
+      setAutosaveFailed(true);
+      return false;
+    } finally {
+      setIsAutosaving(false);
+    }
+  }, [autosavePauseReason, draftSignature]);
 
   const onNext = async () => {
     // Complete the current step - validation is handled in new-client-wizard.tsx
@@ -648,8 +615,32 @@ export default function NewClientPage() {
   const hasUnsavedChanges = useMemo(() => {
     if (!hasUnsavedStoreWork) return false;
     if (savedSignature === null) return true;
-    return JSON.stringify(stepData) !== savedSignature;
-  }, [hasUnsavedStoreWork, savedSignature, stepData]);
+    return draftSignature !== savedSignature;
+  }, [hasUnsavedStoreWork, savedSignature, draftSignature]);
+
+  useAutosave({
+    isDirty: hasUnsavedChanges && !autosavePauseReason,
+    version: draftSignature,
+    save: autosaveDraft,
+  });
+
+  // The same status mapping Edit Client uses, so the header pill means the same
+  // thing in both flows. The paused label stays generic (the header has room for
+  // a few words, not a sentence); the specific reason rides in the tooltip.
+  const autosaveStatus: {
+    status: SaveStatus;
+    label: string;
+    title?: string;
+  } = autosavePauseReason
+    ? { status: "paused", label: "Not saved yet", title: autosavePauseReason }
+    : autosaveFailed
+      ? { status: "error", label: "Couldn’t save — your changes are kept" }
+      : isAutosaving || isLoading
+        ? { status: "saving", label: "Saving…" }
+        : hasUnsavedChanges
+          ? { status: "pending", label: "Saving automatically…" }
+          : { status: "saved", label: "All changes saved" };
+
   const leaveGuard = useNavigateAwayGuard({
     enabled: !isInitialLoading && !isLoading,
     hasUnsavedChanges,
@@ -728,6 +719,19 @@ export default function NewClientPage() {
         </div>
       ) : (
         <>
+          {/* The draft's state lives in the header's action cluster, the same
+              `#header-save-status-portal` Edit Client writes to. Nothing renders
+              while the wizard is still initialising. */}
+          {headerSaveStatusTarget &&
+            createPortal(
+              <SaveStatusBadge
+                status={autosaveStatus.status}
+                label={autosaveStatus.label}
+                title={autosaveStatus.title}
+              />,
+              headerSaveStatusTarget,
+            )}
+
           <NewClientWizard
             steps={newClientWizardSteps}
             currentStep={currentStep}
@@ -738,9 +742,6 @@ export default function NewClientPage() {
             isFirstStep={isFirstStep}
             isLastStep={isLastStep}
             isLoading={isLoading}
-            onSaveDraft={() => void handleSaveDraft()}
-            isSavingDraft={isSavingDraft}
-            canSaveDraft={canSaveDraft}
           >
             {renderStep()}
           </NewClientWizard>
@@ -779,6 +780,29 @@ export default function NewClientPage() {
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────
+
+/**
+ * One string that changes whenever anything the draft writes changes.
+ *
+ * `JSON.stringify(File)` is `{}`, so a replaced upload would otherwise look
+ * identical to the previous one; the data-URL guard keeps a long inline image
+ * from dominating the string. Mirrors Edit Client's signature exactly.
+ */
+function draftSignatureOf(value: unknown): string {
+  return JSON.stringify(value, (_key, entry) => {
+    if (typeof File !== "undefined" && entry instanceof File) {
+      return `file:${entry.name}:${entry.size}:${entry.lastModified}`;
+    }
+    if (
+      typeof entry === "string" &&
+      entry.length > 512 &&
+      entry.startsWith("data:")
+    ) {
+      return `data:${entry.length}:${entry.slice(0, 512)}`;
+    }
+    return entry;
+  });
+}
 
 /**
  * The server's own "last saved" timestamp for a draft, for the resume dialog.

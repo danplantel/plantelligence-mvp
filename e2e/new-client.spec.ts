@@ -75,9 +75,8 @@ test.describe("create plan", () => {
     await expect(page.getByPlaceholder("Enter company name")).toBeVisible();
     await expect(page.getByPlaceholder("example.com")).toBeVisible();
     await expect(page.locator("#portalUrl")).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: /Save Draft/i }),
-    ).toBeVisible();
+    // Saving is automatic; its state is reported by the header pill.
+    await expect(page.getByRole("status")).toBeVisible();
   });
 
   test("derives the portal URL from the company name", async ({ page }) => {
@@ -104,7 +103,7 @@ test.describe("create plan draft", () => {
     "Set E2E_ALLOW_CREATE=1 to run the journey that writes a draft",
   );
 
-  test("saves a draft and lands on All Plans", async ({ page }) => {
+  test("autosaves a draft and lists it under All Plans", async ({ page }) => {
     await signIn(page, email!, password!);
     await openCreatePlan(page);
 
@@ -113,9 +112,12 @@ test.describe("create plan draft", () => {
 
     await page.getByRole("radio", { name: "Prospect" }).click();
     await page.getByPlaceholder("Enter company name").fill(name);
-    await page.getByRole("button", { name: /Save Draft/i }).click();
+    // No Save Draft button any more: the header pill confirms the write landed.
+    await expect(page.getByRole("status")).toHaveText("All changes saved", {
+      timeout: 30_000,
+    });
 
-    await page.waitForURL(/\/clients/, { timeout: 30_000 });
+    await page.goto("/clients");
     await expect(page.getByPlaceholder("Search plans...")).toBeVisible();
 
     await page.getByPlaceholder("Search plans...").fill(name);

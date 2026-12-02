@@ -15,7 +15,7 @@ The suites are layered on purpose. The page suite mocks the store and the step s
 Create Plan-only commands:
 
 ```bash
-pnpm test:new-client           # all 13 suites (289 tests)
+pnpm test:new-client           # all 14 suites (288 tests)
 pnpm test:new-client:watch     # watch mode
 pnpm test:new-client:coverage  # suite + V8 coverage
 ```
@@ -48,8 +48,8 @@ pnpm test:e2e
 
 | #   | Suite                                                                               | Tests | Focus                                                                                                           |
 | --- | ----------------------------------------------------------------------------------- | ----: | --------------------------------------------------------------------------------------------------------------- |
-| 1   | `app/(dashboard)/new-client/__tests__/page.test.tsx`                                |    50 | Page orchestration: init/resume, Save Draft, Complete, autosave, leave guard, step wiring                       |
-| 2   | `components/wizard/__tests__/new-client-wizard.test.tsx`                            |    19 | Footer bar, step-3 gates, validation error UX, duplicate-name dialog, comment surface                           |
+| 1   | `app/(dashboard)/new-client/__tests__/page.test.tsx`                                |    48 | Page orchestration: init/resume, Complete, autosave + header status pill, leave guard, step wiring              |
+| 2   | `components/wizard/__tests__/new-client-wizard.test.tsx`                            |    17 | Footer bar, step-3 gates, validation error UX, duplicate-name dialog, comment surface                           |
 | 3   | `components/wizard/new-client-steps/__tests__/step-1-company-basics.test.tsx`       |     7 | Plan type, company-name → portal slug, manual-edit latch, website normalisation, pre-Next flush                 |
 | 4   | `components/wizard/new-client-steps/__tests__/step-3-key-contacts.test.tsx`         |    11 | Slide routing (prompt → form → categories → preview), persisted transitions, backward-only dots, invite refresh |
 | 5   | `components/wizard/new-client-steps/__tests__/step-4-compliance-documents.test.tsx` |    10 | Server document load, Skip for now, upload→list switch, the List tab's count, delete confirmation, category persistence |
@@ -61,23 +61,22 @@ pnpm test:e2e
 | 11  | `app/api/new-client-wizard/save-draft/__tests__/route.test.ts`                      |    20 | Draft persistence contract: sub-record upserts, client create/update, duplicate names, documents                |
 | 12  | `app/api/new-client-wizard/__tests__/session-lifecycle.test.ts`                     |    29 | Session GET/POST/PUT, `load-draft` transforms, `list-drafts`, `delete-draft`, `cleanup`                         |
 | 13  | `app/api/new-client-wizard/complete-v2/__tests__/route.test.ts`                     |     5 | Publish guards: auth, missing session/data, session reopen after a failed publish                               |
-| 14  | `e2e/new-client.spec.ts`                                                            |     4 | Step-1 shell, portal-slug derivation, opt-in Save Draft → All Plans, resume dialog                              |
+| 14  | `e2e/new-client.spec.ts`                                                            |     4 | Step-1 shell, portal-slug derivation, opt-in autosave → All Plans, resume dialog                                |
 
 ## Unit test inventory
 
-### 1. Page orchestration (50)
+### 1. Page orchestration (48)
 
 - **Shell / initialization:** title, loading spinner, session gate, foreign-snapshot discard, fresh-session path, local-typing preservation, init errors
 - **Draft detection:** hand-off pointer `missing`/`exists`/`unknown`, snapshot `exists`/`missing`/`unknown`
 - **Resume actions:** Continue honours `?step=` or the saved step, recovers a missing `draftClientId`, Create-a-new-plan keeps the server draft
-- **Save Draft:** missing name guard, success toast + `/clients`, busy state, duplicate silence, generic failure
 - **Complete Setup:** publish toast + navigation, **Saving Your Plan** overlay, failure handling
-- **Autosave:** 3 s debounce payload, `clientId` capture, transition skip, duplicate/error/throw handling, resumed-draft baseline
+- **Autosave:** shared `useAutosave` quiet-period payload, `clientId` capture, transition skip, duplicate/error/throw handling, resumed-draft baseline, and the header status pill (paused / saved / failed / name-clash)
 - **Leave guard:** clean/dirty, saved snapshot, Save-and-exit, Discard delete + reset, failed discard, 404 tolerance
 
-### 2. Wizard chrome (19)
+### 2. Wizard chrome (17)
 
-- Previous disabled on the first step; Save Draft hidden without a handler, disabled without data, busy label
+- Previous disabled on the first step; the footer offers only Previous / Next / Complete (saving is automatic)
 - Next runs validation → `nextStep` → `clearErrorFields` → `onNext`; step-1 pre-save marker and background save
 - Invalid validation: `setErrorFields`, mapped field labels in the toast, delayed field focus
 - Dedicated toasts for a missing primary contact and a Contact Form CTA without an email
@@ -187,7 +186,7 @@ pnpm dev
 The endpoints the page calls:
 
 ```bash
-POST /api/new-client-wizard/save-draft    # autosave + Save Draft (through the store)
+POST /api/new-client-wizard/save-draft    # autosave + store saves (Next/Complete, save-and-exit)
 GET  /api/new-client-wizard/session       # active session + sub-records
 POST /api/new-client-wizard/session       # open a session (retry path)
 PUT  /api/new-client-wizard/session       # persist currentStep
@@ -257,32 +256,26 @@ Prepare these before running the manual checklist:
 - [ ] Default/Custom mode and the footer background choice persist.
 - [ ] Finishing with every portal category hidden is refused during validation.
 
-### 7. Save Draft
-
-- [ ] With neither a company name nor a plan type, Save Draft explains what is missing.
-- [ ] Otherwise it saves, toasts **Draft saved**, and returns to All Plans with the draft listed.
-- [ ] The button shows its busy state and blocks a double submit.
-- [ ] A duplicate name opens the duplicate-plan dialog instead of an error toast.
-
-### 8. Complete Setup
+### 7. Complete Setup
 
 - [ ] Publishing shows the **Saving Your Plan** overlay and disables the leave guard.
 - [ ] Success toasts **Plan published** and lands on All Plans with the new plan visible.
 - [ ] A failure reopens the wizard session (retry is possible) and toasts the reason.
 
-### 9. Autosave
+### 8. Autosave
 
-- [ ] Typing a company name creates/updates a Draft row roughly 3 s after the last edit.
+- [ ] Typing a company name creates/updates a Draft row a beat after the last edit (the shared autosave delay), and the header pill moves from "Saving automatically…" to "All changes saved".
+- [ ] Before any name or plan type exists, the header pill reads the generic "Not saved yet" (the specific reason rides in its tooltip).
 - [ ] A resumed draft is not re-saved until it is edited.
-- [ ] Autosave never stacks a request on top of Save Draft / Next / Complete.
+- [ ] Autosave never stacks a request on top of a Next/Complete save.
 
-### 10. Leave guard
+### 9. Leave guard
 
 - [ ] Editing and leaving asks Save and exit / Discard / Stay.
 - [ ] **Discard without saving** deletes the draft row and starts a clean plan.
 - [ ] Resuming a draft and leaving without edits does not prompt.
 
-### 11. API contract checks
+### 10. API contract checks
 
 | Check                                    | Expected                                                                                           |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------- |

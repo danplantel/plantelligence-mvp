@@ -14,8 +14,8 @@ import NewClientPage from "../page";
  *
  *  - the ownership / draft verification gate before anything is shown;
  *  - the resume-or-new-plan dialog, including its two exit paths;
- *  - Save Draft and Complete Setup (toasts, navigation, busy states);
- *  - the 3 s server autosave and its skip/baseline rules;
+ *  - Complete Setup (toasts, navigation, busy states);
+ *  - the shared autosave, its skip/baseline rules and the header status pill;
  *  - which step renders and which footer flags the wizard receives.
  *
  * The real `hasUnsavedWizardWork` is used (not mocked) so the leave-guard
@@ -120,9 +120,6 @@ vi.mock("@/components/wizard/new-client-wizard", () => ({
     onNext,
     onPrevious,
     onComplete,
-    onSaveDraft,
-    isSavingDraft,
-    canSaveDraft,
     isFirstStep,
     isLastStep,
     isLoading,
@@ -132,17 +129,12 @@ vi.mock("@/components/wizard/new-client-wizard", () => ({
       <span data-testid="wizard-total">{totalSteps}</span>
       <span data-testid="is-first-step">{String(isFirstStep)}</span>
       <span data-testid="is-last-step">{String(isLastStep)}</span>
-      <span data-testid="can-save-draft">{String(canSaveDraft)}</span>
-      <span data-testid="is-saving-draft">{String(isSavingDraft)}</span>
       <span data-testid="is-wizard-loading">{String(isLoading)}</span>
       <button type="button" onClick={() => onNext?.()}>
         Wizard Next
       </button>
       <button type="button" onClick={() => onPrevious?.()}>
         Wizard Previous
-      </button>
-      <button type="button" onClick={() => onSaveDraft?.()}>
-        Wizard Save Draft
       </button>
       <button type="button" onClick={() => void onComplete?.()}>
         Wizard Complete
@@ -311,10 +303,18 @@ beforeEach(() => {
 
   window.history.replaceState({}, "", "/new-client");
   sessionStorage.clear();
+
+  // The header renders this node; the page portals its autosave pill into it.
+  if (!document.getElementById("header-save-status-portal")) {
+    const portal = document.createElement("div");
+    portal.id = "header-save-status-portal";
+    document.body.appendChild(portal);
+  }
 });
 
 afterEach(() => {
   vi.useRealTimers();
+  document.getElementById("header-save-status-portal")?.remove();
 });
 
 describe("NewClientPage shell and initialization", () => {
@@ -585,95 +585,6 @@ describe("NewClientPage resume actions", () => {
   });
 });
 
-describe("NewClientPage Save Draft", () => {
-  it("refuses to save before there is a name or plan type", async () => {
-    const user = userEvent.setup();
-    await renderReady();
-
-    await user.click(screen.getByRole("button", { name: "Wizard Save Draft" }));
-
-    expect(mocks.toastError).toHaveBeenCalledWith(
-      "Add a company name to save a draft",
-    );
-    expect(mocks.state.saveAsDraft).not.toHaveBeenCalled();
-  });
-
-  it("saves, toasts and returns to All Plans", async () => {
-    const user = userEvent.setup();
-    setCompanyName("Acme");
-    await renderReady();
-
-    await user.click(screen.getByRole("button", { name: "Wizard Save Draft" }));
-
-    await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith("Draft saved", {
-        description: "Your draft is listed under All Plans.",
-      }),
-    );
-    expect(mocks.state.saveAsDraft).toHaveBeenCalledWith({
-      showDuplicatePlanDialog: true,
-    });
-    expect(mocks.push).toHaveBeenCalledWith("/clients");
-  });
-
-  it("disables the button while the save is in flight", async () => {
-    const user = userEvent.setup();
-    setCompanyName("Acme");
-    await renderReady();
-    let resolveSave: () => void = () => {};
-    mocks.state.saveAsDraft.mockImplementation(
-      () =>
-        new Promise<void>((resolve) => {
-          resolveSave = resolve;
-        }),
-    );
-
-    await user.click(screen.getByRole("button", { name: "Wizard Save Draft" }));
-
-    expect(screen.getByTestId("is-saving-draft")).toHaveTextContent("true");
-    expect(mocks.push).not.toHaveBeenCalled();
-
-    resolveSave();
-    await waitFor(() =>
-      expect(screen.getByTestId("is-saving-draft")).toHaveTextContent("false"),
-    );
-    expect(mocks.push).toHaveBeenCalledWith("/clients");
-  });
-
-  it("stays silent when the failure is a duplicate plan name", async () => {
-    const user = userEvent.setup();
-    setCompanyName("Acme");
-    mocks.isDuplicatePlanNameError.mockReturnValue(true);
-    mocks.state.saveAsDraft.mockRejectedValue(new Error("duplicate"));
-    await renderReady();
-
-    await user.click(screen.getByRole("button", { name: "Wizard Save Draft" }));
-
-    await waitFor(() =>
-      expect(mocks.state.saveAsDraft).toHaveBeenCalledTimes(1),
-    );
-    expect(mocks.toastError).not.toHaveBeenCalled();
-    expect(mocks.toastSuccess).not.toHaveBeenCalled();
-    expect(mocks.push).not.toHaveBeenCalled();
-  });
-
-  it("reports a non-duplicate save failure with the API message", async () => {
-    const user = userEvent.setup();
-    setCompanyName("Acme");
-    mocks.state.saveAsDraft.mockRejectedValue(new Error("Save exploded"));
-    await renderReady();
-
-    await user.click(screen.getByRole("button", { name: "Wizard Save Draft" }));
-
-    await waitFor(() =>
-      expect(mocks.toastError).toHaveBeenCalledWith("Could not save draft", {
-        description: "Save exploded",
-      }),
-    );
-    expect(mocks.push).not.toHaveBeenCalled();
-  });
-});
-
 describe("NewClientPage Complete Setup", () => {
   it("publishes, toasts and lands on All Plans", async () => {
     const user = userEvent.setup();
@@ -811,16 +722,6 @@ describe("NewClientPage wizard wiring", () => {
     expect(screen.getByTestId("is-last-step")).toHaveTextContent("false");
   });
 
-  it("enables Save Draft once a name or plan type exists", async () => {
-    await renderReady();
-    expect(screen.getByTestId("can-save-draft")).toHaveTextContent("false");
-
-    mocks.resetState({ stepData: { companyBasics: { planType: "group" } } });
-    await renderReady();
-    expect(screen.getAllByTestId("can-save-draft").at(-1)).toHaveTextContent(
-      "true",
-    );
-  });
 });
 
 describe("NewClientPage autosave", () => {
@@ -840,7 +741,7 @@ describe("NewClientPage autosave", () => {
     expect(mocks.fetch).not.toHaveBeenCalled();
   });
 
-  it("posts the draft after the 3 s debounce and remembers the client id", async () => {
+  it("posts the draft after the quiet period and remembers the client id", async () => {
     const view = await renderReady();
     mocks.fetch.mockResolvedValue(
       jsonResponse({ success: true, clientId: "draft-9" }),
@@ -960,6 +861,70 @@ describe("NewClientPage autosave", () => {
         ([url]) => url === "/api/new-client-wizard/save-draft",
       ),
     ).toBe(true);
+  });
+
+  it("shows a short generic paused status in the header until there is something to save", async () => {
+    await renderReady();
+
+    const badge = screen.getByRole("status");
+    expect(badge).toHaveTextContent("Not saved yet");
+    // The specific instruction stays available on hover...
+    expect(badge).toHaveAttribute("title", "Add a company name to save a draft");
+    // ...so the visible pill never carries the long sentence.
+    expect(badge).not.toHaveTextContent("Add a company name to save a draft");
+  });
+
+  it("shows All changes saved in the header after the draft is written", async () => {
+    const view = await renderReady();
+    mocks.fetch.mockResolvedValue(
+      jsonResponse({ success: true, clientId: "draft-9" }),
+    );
+    vi.useFakeTimers();
+    setCompanyName("Acme");
+
+    view.rerender(<NewClientPage />);
+    await advanceAutosave();
+
+    expect(screen.getByRole("status")).toHaveTextContent("All changes saved");
+  });
+
+  it("shows a failed automatic write in the header", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const view = await renderReady();
+    mocks.fetch.mockResolvedValue(
+      jsonResponse({ success: false, error: "quota exceeded" }),
+    );
+    vi.useFakeTimers();
+    setCompanyName("Acme");
+
+    view.rerender(<NewClientPage />);
+    await advanceAutosave();
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Couldn’t save — your changes are kept",
+    );
+    warnSpy.mockRestore();
+  });
+
+  it("pauses generically after a duplicate response, with the reason in the tooltip", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const view = await renderReady();
+    mocks.fetch.mockResolvedValue(
+      jsonResponse({ success: false, code: "DUPLICATE_PLAN_NAME" }),
+    );
+    vi.useFakeTimers();
+    setCompanyName("Acme");
+
+    view.rerender(<NewClientPage />);
+    await advanceAutosave();
+
+    const badge = screen.getByRole("status");
+    expect(badge).toHaveTextContent("Not saved yet");
+    expect(badge).toHaveAttribute(
+      "title",
+      "Plan name already in use — save a draft to resolve",
+    );
+    warnSpy.mockRestore();
   });
 });
 

@@ -68,6 +68,12 @@ interface SaveStatusBadgeProps {
   status: SaveStatus;
   /** The sentence the badge shows, e.g. "All changes saved". */
   label: string;
+  /**
+   * Longer detail for the tooltip when the visible label is deliberately
+   * generic (e.g. "Not saved yet" over a specific missing-field reason).
+   * Defaults to the label.
+   */
+  title?: string;
   className?: string;
 }
 
@@ -83,13 +89,14 @@ interface SaveStatusBadgeProps {
 export function SaveStatusBadge({
   status,
   label,
+  title,
   className,
 }: SaveStatusBadgeProps) {
   return (
     <span
       role="status"
       aria-live="polite"
-      title={label}
+      title={title ?? label}
       className={cn(
         "inline-flex min-w-0 max-w-[11rem] items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium transition-colors xl:max-w-[17rem]",
         STATUS_STYLES[status],
