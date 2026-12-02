@@ -406,8 +406,11 @@ beforeEach(() => {
 
   window.history.replaceState({}, "", "/edit-client/plan-1");
 
-  // The tab bar is portaled into the header's target node.
-  document.body.innerHTML = '<div id="header-tabs-portal"></div>';
+  // The tab bar and the autosave status are portalled into the header's target
+  // nodes (`Header` renders both: the status sits left of the Comments button).
+  document.body.innerHTML =
+    '<div id="header-tabs-portal"></div>' +
+    '<div id="header-save-status-portal"></div>';
 });
 
 describe("EditClientPage states", () => {

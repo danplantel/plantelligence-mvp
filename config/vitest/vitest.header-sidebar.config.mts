@@ -11,6 +11,8 @@ import baseConfig from "./vitest.config.mts";
  */
 const headerSidebarTests = [
   "components/layout/__tests__/header.test.tsx",
+  // The coloured autosave pill portalled into the header beside the actions
+  "components/layout/__tests__/save-status-badge.test.tsx",
   // The bell's feed, folded by message type (Team / Meetings / Documents)
   "components/layout/__tests__/notifications-menu.test.tsx",
   "components/layout/__tests__/sidebar.test.tsx",

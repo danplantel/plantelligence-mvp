@@ -326,6 +326,16 @@ export default function Header({ stepper, stepTitle }: HeaderProps) {
               : "flex-none ml-auto shrink-0",
           )}
         >
+          {/* Pages portal their autosave status here (e.g. Edit Client's
+              "All changes saved" / "Saving…"), at the left edge of the action
+              cluster — left of the Messages and Comments buttons — so the state
+              of the draft lives in the header wherever the advisor has scrolled
+              to. `empty:hidden` keeps it out of the flex row (and its gap) on
+              every page that does not own it. */}
+          <div
+            id="header-save-status-portal"
+            className="flex min-w-0 items-center empty:hidden"
+          />
           <MessagesToggle />
           <CommentsToggle />
           <NotificationsMenu />

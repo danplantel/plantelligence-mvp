@@ -235,11 +235,17 @@ beforeEach(() => {
   const portal = document.createElement("div");
   portal.id = "header-tabs-portal";
   document.body.appendChild(portal);
+  // The autosave status is portalled into the header's own target node (the
+  // Header renders it at the left edge of the action cluster).
+  const saveStatusPortal = document.createElement("div");
+  saveStatusPortal.id = "header-save-status-portal";
+  document.body.appendChild(saveStatusPortal);
   window.history.replaceState({}, "", "/edit-benefit/plan-1/Retirement");
 });
 
 afterEach(() => {
   headerPortal()?.remove();
+  document.getElementById("header-save-status-portal")?.remove();
   vi.useRealTimers();
 });
 

@@ -28,6 +28,10 @@ import { persistPlanSelection } from "@/lib/plan-selector-storage";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
 import { useAutosave } from "@/hooks/useAutosave";
 import {
+  SaveStatusBadge,
+  type SaveStatus,
+} from "@/components/layout/save-status-badge";
+import {
   getBenefitPortalSegment,
   getBenefitsHubOpenPortalUrl,
 } from "@/lib/marketing/hub-url";
@@ -113,6 +117,12 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
   const [headerPortalTarget, setHeaderPortalTarget] = useState<HTMLElement | null>(
     null,
   );
+  // Portal target for the autosave status — the Header renders
+  // <div id="header-save-status-portal" /> at the left edge of its action cluster
+  // (left of the Messages and Comments buttons), so the draft's state lives in
+  // the header rather than the footer bar (same pattern as Edit Client).
+  const [headerSaveStatusTarget, setHeaderSaveStatusTarget] =
+    useState<HTMLElement | null>(null);
 
   const step1Data = useBenefitsWizardStore((s) => s.stepData.step1);
   const saveStepData = useBenefitsWizardStore((s) => s.saveStepData);
@@ -224,6 +234,9 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
 
   useEffect(() => {
     setHeaderPortalTarget(document.getElementById("header-tabs-portal"));
+    setHeaderSaveStatusTarget(
+      document.getElementById("header-save-status-portal"),
+    );
   }, []);
 
   // Load the persisted draft, then point Step 1 at this plan + category so its
@@ -461,6 +474,29 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
     version: draftSignature,
     save: autosaveBenefit,
   });
+
+  /**
+   * What this page is doing with the draft, so the advisor never has to wonder
+   * whether their edit was kept. Rendered in the header at the left edge of the
+   * action cluster (portalled into `#header-save-status-portal`); the footer bar
+   * keeps only the Cancel/Save actions.
+   */
+  const autosaveStatus: { status: SaveStatus; label: string } =
+    autosavePauseReason
+      ? { status: "paused", label: autosavePauseReason }
+      : autosaveFailed
+        ? { status: "error", label: "Couldn’t save — your changes are kept" }
+        : saving
+          ? { status: "saving", label: "Saving…" }
+          : hasUnsavedChanges
+            ? { status: "pending", label: "Saving automatically…" }
+            : { status: "saved", label: "All changes saved" };
+  const autosaveStatusNode = (
+    <SaveStatusBadge
+      status={autosaveStatus.status}
+      label={autosaveStatus.label}
+    />
+  );
 
   /**
    * Delete this category's Benefit page, then forget it locally.
@@ -779,34 +815,15 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
               : undefined
           }
         >
-          {/* What the page is doing with the draft, so the advisor never has to
-              wonder whether their edit was kept. */}
-          <p
-            className={cn(
-              "mr-auto min-w-0 truncate text-xs",
-              autosavePauseReason
-                ? "text-amber-600"
-                : autosaveFailed
-                  ? "text-red-500"
-                  : "text-muted-foreground",
-            )}
-            aria-live="polite"
-          >
-            {autosavePauseReason ? (
-              autosavePauseReason
-            ) : autosaveFailed ? (
-              "Couldn’t save — your changes are kept"
-            ) : saving ? (
-              <span className="inline-flex items-center gap-1.5">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Saving…
-              </span>
-            ) : hasUnsavedChanges ? (
-              "Saving automatically…"
-            ) : (
-              "All changes saved"
-            )}
-          </p>
+          {/* The draft's state lives in the header's action cluster (portalled
+              into `#header-save-status-portal`); only the actions stay in this
+              bar. The inline node is the fallback for a surface rendered without
+              the dashboard header. */}
+          {headerSaveStatusTarget ? (
+            createPortal(autosaveStatusNode, headerSaveStatusTarget)
+          ) : (
+            <div className="mr-auto min-w-0">{autosaveStatusNode}</div>
+          )}
           <Button
             variant="outline"
             onClick={() => router.push("/benefits")}
