@@ -27,7 +27,7 @@ inventories see [`onboarding-tests.md`](onboarding-tests.md),
 | `pnpm test:benefits`                | Browse Benefits suite (13 files, 176 tests)       |
 | `pnpm test:benefits:watch`          | Browse Benefits tests in watch mode               |
 | `pnpm test:benefits:coverage`       | Browse Benefits tests + coverage                  |
-| `pnpm test:create-benefit`          | Create Benefit suite (6 files, 214 tests)         |
+| `pnpm test:create-benefit`          | Create Benefit suite (9 files, 227 tests)         |
 | `pnpm test:create-benefit:watch`    | Create Benefit tests in watch mode                |
 | `pnpm test:create-benefit:coverage` | Create Benefit tests + coverage                   |
 | `pnpm test:edit-benefit`            | Edit Benefit suites (9 files, 206 tests)          |
@@ -323,7 +323,7 @@ The Benefits-only suites total **176 tests across 13 files**; [`e2e/benefits.spe
 | `components/wizard/benefits-steps/__tests__/step-5.test.tsx`              | Disclosure seed ladder, category mapping, debounced inline saves, apply-all, footer background, timer cleanup                                                                    |
 | `components/pages/benefits/__tests__/invite-collaborator-dialog.test.tsx` | Locked scope, submit payload, domain suggestion, existing-collaborator search, success/warning/error toasts                                                                      |
 
-The Create Benefit suites add **214 tests across 6 files**. See [`create-benefit-tests.md`](create-benefit-tests.md) for the itemized inventory and manual checklist.
+The Create Benefit suites add **227 tests across 9 files**. See [`create-benefit-tests.md`](create-benefit-tests.md) for the itemized inventory and manual checklist.
 
 ## Edit Benefit coverage
 

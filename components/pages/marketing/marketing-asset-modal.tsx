@@ -75,6 +75,12 @@ export interface QrCodeResult {
   name?: string;
 }
 
+/** Keep a data URL from dominating the dirty signature; its length still changes. */
+const shortenDataUrl = (value: string): string =>
+  typeof value === "string" && value.length > 512 && value.startsWith("data:")
+    ? `data:${value.length}:${value.slice(-48)}`
+    : value;
+
 export type MarketingAssetStatus =
   | "Draft"
   | "Ready for Review"
@@ -416,6 +422,8 @@ export default function MarketingAssetModal({
   const [qrGenerating, setQrGenerating] = useState(false);
   const [qrResult, setQrResult] = useState<QrCodeResult | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  /** "Discard unsaved changes?" — shown when a close would drop the editor. */
+  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   // Compliance attestation — required before a flyer can be saved/published.
   const [showAttestation, setShowAttestation] = useState(false);
   const [attestationChecked, setAttestationChecked] = useState({
@@ -866,6 +874,143 @@ export default function MarketingAssetModal({
       setPortalElement(null);
     }
   }, [open, assetType, editingAsset]);
+
+  /* ── Unsaved-close guard ───────────────────────────────────────────────
+     This editor has an explicit Save (the asset's status is chosen here), so
+     there is no autosave to fall back on. Closing the dialog — the X, Escape,
+     an outside click, Cancel, or a refresh — would otherwise drop every edit
+     silently. The signature is only the fields Save writes; preview toggles
+     and pending image loads are deliberately left out. */
+  const editorSignature = useMemo(
+    () =>
+      JSON.stringify({
+        type: resolvedType,
+        flyerStep,
+        flyerMode,
+        flyerTopic,
+        flyerTemplate,
+        flyerCategory,
+        flyerLanguage,
+        headline,
+        body,
+        flyerSubtitle,
+        startDate,
+        endDate,
+        bgColor,
+        ctaText,
+        assetStatus,
+        flyerQrUrl,
+        contactPhone,
+        disclaimerText,
+        meetingTime,
+        meetingPlatform,
+        meetingLocation,
+        meetingType,
+        selectedMeetingIds,
+        flyerImage: shortenDataUrl(flyerImage),
+        additionalLogos: additionalLogos.map(shortenDataUrl),
+        flyerImagePosition,
+        flyerImageWidth,
+        flyerImageHeight,
+        portalElement,
+        noticeType,
+        countdownTarget,
+        portalCtaUrl,
+        buttonColor,
+        showEveryVisit,
+        popupCtaUrl,
+        popupPages,
+        postCategory,
+        selectedBgImage,
+        newsPostCtaUrl,
+      }),
+    [
+      resolvedType,
+      flyerStep,
+      flyerMode,
+      flyerTopic,
+      flyerTemplate,
+      flyerCategory,
+      flyerLanguage,
+      headline,
+      body,
+      flyerSubtitle,
+      startDate,
+      endDate,
+      bgColor,
+      ctaText,
+      assetStatus,
+      flyerQrUrl,
+      contactPhone,
+      disclaimerText,
+      meetingTime,
+      meetingPlatform,
+      meetingLocation,
+      meetingType,
+      selectedMeetingIds,
+      flyerImage,
+      additionalLogos,
+      flyerImagePosition,
+      flyerImageWidth,
+      flyerImageHeight,
+      portalElement,
+      noticeType,
+      countdownTarget,
+      portalCtaUrl,
+      buttonColor,
+      showEveryVisit,
+      popupCtaUrl,
+      popupPages,
+      postCategory,
+      selectedBgImage,
+      newsPostCtaUrl,
+    ],
+  );
+  const editorSignatureRef = useRef(editorSignature);
+  editorSignatureRef.current = editorSignature;
+  const initialSignatureRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      initialSignatureRef.current = null;
+      setDiscardConfirmOpen(false);
+      return;
+    }
+    // Capture AFTER this commit's seeding effects land (the flyer template copy,
+    // the category disclaimer, a loaded post's fields), so their defaults are
+    // the baseline rather than a change the advisor made.
+    const timer = setTimeout(() => {
+      initialSignatureRef.current = editorSignatureRef.current;
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [open, editingAsset?.id]);
+
+  const isEditorDirty =
+    open &&
+    initialSignatureRef.current !== null &&
+    editorSignatureRef.current !== initialSignatureRef.current;
+
+  // A refresh or tab close is the one exit a dialog guard cannot see.
+  useEffect(() => {
+    if (!open || !isEditorDirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [open, isEditorDirty]);
+
+  /** Close for real, or ask first when the editor holds unwritten work. */
+  const requestClose = () => {
+    if (isSaving) return;
+    if (isEditorDirty) {
+      setDiscardConfirmOpen(true);
+      return;
+    }
+    initialSignatureRef.current = null;
+    onOpenChange(false);
+  };
 
   // Keep the flyer footer disclaimer synced to the benefit category.
   // Uses the explicit category selection, falling back to the selected
@@ -2585,7 +2730,15 @@ export default function MarketingAssetModal({
 
   return (
     <>
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        // The X, Escape and an outside click all land here; Cancel uses
+        // `requestClose` directly. Opening is passed straight through.
+        if (next) onOpenChange(true);
+        else requestClose();
+      }}
+    >
       <DialogContent
         overlayClassName={dialogZClass}
         className={cn(
@@ -2981,7 +3134,7 @@ export default function MarketingAssetModal({
         {/* Fixed footer */}
         <div className="flex items-center justify-end gap-3 border-t px-6 py-4 shrink-0">
           <div className="flex items-center gap-3">
-            <Button variant="outline" onClick={() => onOpenChange(false)}>{previewOnly ? "Close" : "Cancel"}</Button>
+            <Button variant="outline" onClick={requestClose}>{previewOnly ? "Close" : "Cancel"}</Button>
             {/* Only offer the PDF on the final (customize) step — earlier steps have no flyer yet. */}
             {resolvedType === "flyer" && !previewOnly && atEditorStep && !noFlyerTemplates && (
               <Button variant="outline" onClick={handleDownloadPdf} disabled={isFlyerLocked} className="gap-1.5">
@@ -3130,6 +3283,37 @@ export default function MarketingAssetModal({
             }
           >
             Approve & Publish
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+
+    {/* Unsaved-close guard — the editor has an explicit Save, so a close here
+        is the only moment the advisor can still lose the work. */}
+    <Dialog open={discardConfirmOpen} onOpenChange={setDiscardConfirmOpen}>
+      <DialogContent overlayClassName={dialogZClass} className="max-w-md">
+        <DialogTitle className="text-lg font-semibold">
+          Discard unsaved changes?
+        </DialogTitle>
+        <p className="text-sm text-muted-foreground mt-2">
+          This asset has edits that have not been saved. Closing now loses them.
+        </p>
+        <div className="flex items-center justify-end gap-3 mt-6">
+          <Button
+            variant="outline"
+            onClick={() => setDiscardConfirmOpen(false)}
+          >
+            Keep editing
+          </Button>
+          <Button
+            variant="destructive"
+            onClick={() => {
+              setDiscardConfirmOpen(false);
+              initialSignatureRef.current = null;
+              onOpenChange(false);
+            }}
+          >
+            Discard changes
           </Button>
         </div>
       </DialogContent>

@@ -26,6 +26,8 @@ const createBenefitTests = [
   "components/pages/benefits/__tests__/invite-collaborator-dialog.test.tsx",
   // Step 1 → Messaging's seed copy: the plan sponsor's headline, per-category message
   "lib/__tests__/benefit-messaging-defaults.test.ts",
+  // The step writes' shared status that drives the header pill
+  "lib/__tests__/benefits-save-status.test.ts",
 ];
 
 const baseTest = (baseConfig as { test?: Record<string, unknown> }).test ?? {};

@@ -9,13 +9,10 @@ import {
   enqueueDraftSave,
 } from "@/lib/new-client-wizard-store";
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
-import { createPortal } from "react-dom";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
 import { useAutosave } from "@/hooks/useAutosave";
-import {
-  SaveStatusBadge,
-  type SaveStatus,
-} from "@/components/layout/save-status-badge";
+import type { SaveStatus } from "@/components/layout/save-status-badge";
+import { HeaderSaveStatus } from "@/components/layout/header-save-status";
 import { toast } from "sonner";
 import {
   NewClientStep1,
@@ -64,11 +61,6 @@ export default function NewClientPage() {
   const [savedSignature, setSavedSignature] = useState<string | null>(null);
   // Bumped by the store on every successful save; watched to re-baseline.
   const draftSaveCount = useNewClientWizardStore((s) => s.draftSaveCount);
-  // Portal target for the autosave status — the Header renders
-  // <div id="header-save-status-portal" /> at the left edge of its action cluster,
-  // the same node Edit Client uses.
-  const [headerSaveStatusTarget, setHeaderSaveStatusTarget] =
-    useState<HTMLElement | null>(null);
   // True once initialization has loaded the draft row from the server (either the
   // View-Plans hand-off or a refresh whose snapshot still pointed at the row), so
   // the resume dialog does not fetch it twice.
@@ -132,12 +124,6 @@ export default function NewClientPage() {
   useEffect(() => {
     setTitle("Create Plan");
   }, [setTitle]);
-
-  useEffect(() => {
-    setHeaderSaveStatusTarget(
-      document.getElementById("header-save-status-portal"),
-    );
-  }, []);
 
   /**
    * One string that changes whenever anything the draft writes changes — the
@@ -814,17 +800,14 @@ export default function NewClientPage() {
       ) : (
         <>
           {/* The draft's state lives in the header's action cluster, the same
-              `#header-save-status-portal` Edit Client writes to. Nothing renders
-              while the wizard is still initialising. */}
-          {headerSaveStatusTarget &&
-            createPortal(
-              <SaveStatusBadge
-                status={autosaveStatus.status}
-                label={autosaveStatus.label}
-                title={autosaveStatus.title}
-              />,
-              headerSaveStatusTarget,
-            )}
+              `#header-save-status-portal` Edit Client writes to. `HeaderSaveStatus`
+              owns when it is visible: nothing on arrival, ten seconds after a
+              successful write. */}
+          <HeaderSaveStatus
+            status={autosaveStatus.status}
+            label={autosaveStatus.label}
+            title={autosaveStatus.title}
+          />
 
           <NewClientWizard
             steps={newClientWizardSteps}

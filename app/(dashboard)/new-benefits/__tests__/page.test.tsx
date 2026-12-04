@@ -12,6 +12,11 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import NewBenefitsPage from "../page";
+import {
+  beginBenefitsSave,
+  finishBenefitsSave,
+  resetBenefitsSave,
+} from "@/lib/benefits-save-status";
 
 /**
  * Create Benefit (`app/(dashboard)/new-benefits/page.tsx`).
@@ -75,6 +80,7 @@ const mocks = vi.hoisted(() => {
     toastError: vi.fn(),
     persistPlanSelection: vi.fn(),
     fetchProfileOnce: vi.fn(async (): Promise<any> => null),
+    fetchBenefitRowsOnce: vi.fn(async (): Promise<any[]> => []),
     saveBenefit: vi.fn(
       async (): Promise<{ success: boolean; error?: string }> => ({
         success: true,
@@ -148,6 +154,10 @@ vi.mock("@/lib/plan-selector-storage", () => ({
 
 vi.mock("@/lib/fetch-profile", () => ({
   fetchProfileOnce: mocks.fetchProfileOnce,
+}));
+
+vi.mock("@/lib/fetch-client", () => ({
+  fetchBenefitRowsOnce: mocks.fetchBenefitRowsOnce,
 }));
 
 vi.mock("@/lib/save-benefit", () => ({
@@ -325,7 +335,16 @@ function completeStep2(overrides: Record<string, any> = {}) {
   };
 }
 
+afterEach(() => {
+  document.getElementById("header-save-status-portal")?.remove();
+});
+
 beforeEach(() => {
+  if (!document.getElementById("header-save-status-portal")) {
+    const portal = document.createElement("div");
+    portal.id = "header-save-status-portal";
+    document.body.appendChild(portal);
+  }
   mocks.resetState();
   mocks.listeners.clear();
   mocks.guardOptions = null;
@@ -341,6 +360,7 @@ beforeEach(() => {
   mocks.toastError.mockReset();
   mocks.persistPlanSelection.mockReset();
   mocks.fetchProfileOnce.mockReset().mockResolvedValue(null);
+  mocks.fetchBenefitRowsOnce.mockReset().mockResolvedValue([]);
   mocks.saveBenefit.mockReset().mockResolvedValue({ success: true });
   mocks.purgeDraftBenefit.mockReset().mockResolvedValue(undefined);
   mocks.sessionCreatedBenefitRow.mockReset().mockReturnValue(true);
@@ -600,6 +620,45 @@ describe("NewBenefitsPage deep-link initialization", () => {
         benefitFieldsLoadedCategories: ["Retirement"],
       }),
     );
+  });
+
+  it("resumes from the saved Benefit row when the browser snapshot is gone", async () => {
+    setSearchParams({ planId: "plan-1", category: "Retirement" });
+    mocks.fetchBenefitRowsOnce.mockResolvedValue([
+      { id: "benefit-1", category: "Retirement", title: "Saved headline" },
+    ]);
+    await renderReady();
+
+    const step1Writes = mocks.state.saveStepData.mock.calls
+      .filter(([step]: [number]) => step === 1)
+      .map(([, data]: [number, any]) => data);
+    const written = step1Writes[step1Writes.length - 1];
+
+    expect(written).toEqual(
+      expect.objectContaining({
+        planId: "plan-1",
+        benefitCategory: "Retirement",
+      }),
+    );
+    // Not seeded with the category name, and NOT marked as already loaded —
+    // Step 1 has to fill the empty draft from the saved row.
+    expect(written.benefitTitle).toBe("");
+    expect(written).not.toHaveProperty("benefitFieldsLoadedCategories");
+  });
+
+  it("reports the benefit's save state in the header once a step writes", async () => {
+    await renderReady();
+
+    // Arriving on the page saved nothing, so there is no pill to show.
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    act(() => beginBenefitsSave());
+    expect(screen.getByRole("status")).toHaveTextContent("Saving…");
+
+    act(() => finishBenefitsSave());
+    expect(screen.getByRole("status")).toHaveTextContent("All changes saved");
+
+    act(() => resetBenefitsSave());
   });
 
   it("resets an empty wizard when there is no deep link", async () => {

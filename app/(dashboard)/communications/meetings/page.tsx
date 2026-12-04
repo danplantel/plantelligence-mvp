@@ -5,6 +5,8 @@ import { flushSync } from "react-dom";
 import useSWR from "swr";
 import { useRouter, useSearchParams } from "next/navigation";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
+import { HeaderSaveStatus } from "@/components/layout/header-save-status";
+import type { SaveStatus } from "@/components/layout/save-status-badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -582,6 +584,8 @@ export default function MeetingsPage() {
   const [viewMode, setViewMode] = useState<"cards" | "calendar" | "preview">("cards");
   const [isLoading, setIsLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // The last submit's server refusal, kept for the header pill's tooltip.
+  const [saveError, setSaveError] = useState<string | null>(null);
   const meetingFormRef = useRef<HTMLFormElement | null>(null);
   const isSubmittingRef = useRef(false);
   const { data: clientsData, isLoading: isLoadingClients } = useSWR("/api/clients", jsonFetcher, { keepPreviousData: true, dedupingInterval: 60_000, revalidateOnFocus: false });
@@ -645,6 +649,29 @@ export default function MeetingsPage() {
   const deleteCustomMeeting = useMeetingStore((state) => state.deleteCustomMeeting);
   const [allMeetingTypes, setAllMeetingTypes] = useState<MeetingType[]>([]);
   const hasUnsavedChanges = hasMeaningfulMeetingChanges(formData, editingMeetingId);
+  // A new edit is a new attempt: the previous refusal no longer describes it.
+  useEffect(() => {
+    setSaveError(null);
+  }, [formData]);
+  /**
+   * What the header reports. The form is an explicit save (no autosave), so a
+   * dirty form reads "Unsaved changes" rather than claiming a write is running.
+   */
+  const meetingSaveStatus: {
+    status: SaveStatus;
+    label: string;
+    title?: string;
+  } = isSubmitting
+    ? { status: "saving", label: "Saving…" }
+    : saveError
+      ? {
+          status: "error",
+          label: "Couldn’t save — your changes are kept",
+          title: saveError,
+        }
+      : hasUnsavedChanges
+        ? { status: "pending", label: "Unsaved changes" }
+        : { status: "saved", label: "All changes saved" };
   const hasUnsavedChangesRef = useRef(hasUnsavedChanges);
   useEffect(() => { hasUnsavedChangesRef.current = hasUnsavedChanges; }, [hasUnsavedChanges]);
   useEffect(() => { isSubmittingRef.current = isSubmitting; }, [isSubmitting]);
@@ -945,6 +972,7 @@ export default function MeetingsPage() {
     if (!formData.clientId) { toast.error("You must select a plan before scheduling a meeting"); return; }
     if (!validateForm()) { toast.error("Please fill in all required fields"); return; }
     setIsSubmitting(true);
+    setSaveError(null);
     try {
       const isEditing = editingMeetingId !== null;
       const url = isEditing ? `/api/meetings/${editingMeetingId}` : "/api/meetings";
@@ -955,8 +983,19 @@ export default function MeetingsPage() {
         if (isEditing) { setFormData({ ...DEFAULT_MEETING_FORM_DATA, meetingType: formData.meetingType, client: formData.client, clientId: formData.clientId }); setStartTimeText(""); setEndTimeText(""); setErrors({}); setTimeConflictWarning(""); setHasConfirmedConflict(false); setEditingMeetingId(null); setMeetingModalOpen(false); }
         else { createdMeetingData.current = { ...formData }; resetMeetingForm(); setMeetingModalOpen(false); setPostSaveView("created"); setPostSaveDialogOpen(true); }
         await fetchMeetings();
-      } else toast.error(result.error || `Failed to ${isEditing ? "update" : "create"} meeting`);
-    } catch (error) { toast.error(`An error occurred while ${editingMeetingId ? "updating" : "creating"} the meeting`); }
+      } else {
+        const message = result.error || `Failed to ${isEditing ? "update" : "create"} meeting`;
+        setSaveError(message);
+        toast.error(message);
+      }
+    } catch (error) {
+      setSaveError(
+        error instanceof Error
+          ? error.message
+          : "An unexpected error occurred.",
+      );
+      toast.error(`An error occurred while ${editingMeetingId ? "updating" : "creating"} the meeting`);
+    }
     finally { setIsSubmitting(false); }
   };
   const handleGenerateWithAI = () => { toast.info("AI generation feature coming soon!"); };
@@ -971,14 +1010,26 @@ export default function MeetingsPage() {
   };
   const handleSaveAsDraft = async () => {
     setIsSubmitting(true);
+    setSaveError(null);
     try {
       const today = new Date();
       const todayStr = format(today, "yyyy-MM-dd");
       const response = await fetch("/api/meetings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ meeting: formData.meetingType || "Draft Meeting", meetingType: formData.meetingType || "Open Enrollment", client: formData.client || "Draft", clientId: formData.clientId || selectedPlan, date: formData.date || todayStr, time: formData.time || "12:00", timezone: formData.timezone || "America/New_York", duration: formData.duration || "1 hour", format: formData.format || "Virtual", platform: formData.platform || "Zoom", meetingUrl: formData.meetingUrl || "", meetingLink: formData.meetingLink || "", maxAttendees: formData.maxAttendees || "50", description: formData.description || "", address: formData.address || "", city: formData.city || "", state: formData.state || "", zip: formData.zip || "", language: formData.language || "English", benefitsCategory: formData.benefitsCategory || "", status: "Draft" }) });
       const result = await response.json();
       if (response.ok) { toast.success("Draft meeting saved successfully!"); resetMeetingForm(); setMeetingModalOpen(false); await fetchMeetings(); }
-      else toast.error(result.error || "Failed to save draft meeting");
-    } catch { toast.error("An error occurred while saving the draft"); }
+      else {
+        const message = result.error || "Failed to save draft meeting";
+        setSaveError(message);
+        toast.error(message);
+      }
+    } catch (error) {
+      setSaveError(
+        error instanceof Error
+          ? error.message
+          : "An unexpected error occurred.",
+      );
+      toast.error("An error occurred while saving the draft");
+    }
     finally { setIsSubmitting(false); }
   };
   /** Clear the choice, so the next duplicate opens with Continue disabled. */
@@ -1320,6 +1371,11 @@ export default function MeetingsPage() {
 
   return (
     <div className="p-6 bg-background">
+      <HeaderSaveStatus
+        status={meetingSaveStatus.status}
+        label={meetingSaveStatus.label}
+        title={meetingSaveStatus.title}
+      />
       <div className="w-full space-y-6 max-w-4xl mx-auto">
         <Card className="shadow-sm">
           <CardContent className="p-6">

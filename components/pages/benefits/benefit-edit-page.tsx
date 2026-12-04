@@ -27,10 +27,8 @@ import {
 import { persistPlanSelection } from "@/lib/plan-selector-storage";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
 import { useAutosave } from "@/hooks/useAutosave";
-import {
-  SaveStatusBadge,
-  type SaveStatus,
-} from "@/components/layout/save-status-badge";
+import type { SaveStatus } from "@/components/layout/save-status-badge";
+import { HeaderSaveStatus } from "@/components/layout/header-save-status";
 import {
   getBenefitPortalSegment,
   getBenefitsHubOpenPortalUrl,
@@ -117,12 +115,6 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
   const [headerPortalTarget, setHeaderPortalTarget] = useState<HTMLElement | null>(
     null,
   );
-  // Portal target for the autosave status — the Header renders
-  // <div id="header-save-status-portal" /> at the left edge of its action cluster
-  // (left of the Messages and Comments buttons), so the draft's state lives in
-  // the header rather than the footer bar (same pattern as Edit Client).
-  const [headerSaveStatusTarget, setHeaderSaveStatusTarget] =
-    useState<HTMLElement | null>(null);
 
   const step1Data = useBenefitsWizardStore((s) => s.stepData.step1);
   const saveStepData = useBenefitsWizardStore((s) => s.saveStepData);
@@ -234,9 +226,6 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
 
   useEffect(() => {
     setHeaderPortalTarget(document.getElementById("header-tabs-portal"));
-    setHeaderSaveStatusTarget(
-      document.getElementById("header-save-status-portal"),
-    );
   }, []);
 
   // Load the persisted draft, then point Step 1 at this plan + category so its
@@ -491,12 +480,6 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
           : hasUnsavedChanges
             ? { status: "pending", label: "Saving automatically…" }
             : { status: "saved", label: "All changes saved" };
-  const autosaveStatusNode = (
-    <SaveStatusBadge
-      status={autosaveStatus.status}
-      label={autosaveStatus.label}
-    />
-  );
 
   /**
    * Delete this category's Benefit page, then forget it locally.
@@ -815,15 +798,13 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
               : undefined
           }
         >
-          {/* The draft's state lives in the header's action cluster (portalled
-              into `#header-save-status-portal`); only the actions stay in this
-              bar. The inline node is the fallback for a surface rendered without
-              the dashboard header. */}
-          {headerSaveStatusTarget ? (
-            createPortal(autosaveStatusNode, headerSaveStatusTarget)
-          ) : (
-            <div className="mr-auto min-w-0">{autosaveStatusNode}</div>
-          )}
+          {/* The draft's state lives in the header's action cluster; only the
+              actions stay in this bar. `HeaderSaveStatus` owns when the pill is
+              visible (nothing on arrival, ten seconds after a save). */}
+          <HeaderSaveStatus
+            status={autosaveStatus.status}
+            label={autosaveStatus.label}
+          />
           <Button
             variant="outline"
             onClick={() => router.push("/benefits")}

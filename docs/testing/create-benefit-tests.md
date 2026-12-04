@@ -6,12 +6,14 @@ It covers the page's orchestration around the wizard: deep-link hydration, step 
 
 ## Summary
 
-- **Unit tests:** 219 passing across 7 files.
-  - page shell/validation/publish: 103
-  - shared Step 1 (plan, category, messaging, contact): 20
+- **Unit tests:** 227 passing across 9 files.
+  - page shell/validation/publish: 104
+  - shared Step 1 (plan, category, messaging, contact): 21
   - shared Step 3 (contacts, collaborators): 23
-  - shared Step 4 (documents): 23
+  - shared Step 4 (documents): 24
   - shared Step 5 (footer disclosures): 19
+  - shared Step 5 disclosure editor (Edit/Create): 4
+  - mobile preview frame: 2
   - `InviteCollaboratorDialog`: 19
   - Messaging seed copy (`lib/benefit-messaging-defaults.ts`): 11
 - **Scoped scripts:** `pnpm test:create-benefit`, `pnpm test:create-benefit:watch`, `pnpm test:create-benefit:coverage`.
@@ -23,7 +25,7 @@ The page suite is mostly orchestration, so it mocks the wizard store, the five s
 ## Running these tests
 
 ```bash
-pnpm test:create-benefit           # the Create Benefit suite (219 tests)
+pnpm test:create-benefit           # the Create Benefit suite (227 tests)
 pnpm test:create-benefit:watch     # watch mode
 pnpm test:create-benefit:coverage  # suite + V8 coverage
 ```
@@ -44,7 +46,7 @@ pnpm test:e2e             # Playwright E2E
 | #   | Group                     | Tests | Focus                                                                                                   |
 | --- | ------------------------- | ----: | ------------------------------------------------------------------------------------------------------- |
 | 1   | Shell                     |    17 | Title, step rendering, picker visibility, footer flags, subtitle, comment surface, scroll reset         |
-| 2   | Deep-link initialization  |     8 | Rehydrate-first, URL plan/category, Custom blank name, plan-only clear, resume, empty reset, guard gate |
+| 2   | Deep-link initialization  |     9 | Rehydrate-first, URL plan/category, Custom blank name, plan-only clear, snapshot/server resume, empty reset, guard gate |
 | 3   | Step validation           |     8 | Step 1/2 field lists and editor events, Step 3 contact requirement, unconditional Steps 4–5             |
 | 4   | Previous and leave prompt |     5 | In-wizard back, clean exit, dirty prompt, save-and-exit, discard draft                                  |
 | 5   | Cancel                    |     5 | Confirm dialog, session-created purge, pre-existing benefit, failed purge, no-target skip               |
@@ -63,7 +65,7 @@ Shared step and dialog suites (the real components, with presentation children s
 
 | #   | Suite                                                                     | Tests | Focus                                                                                          |
 | --- | ------------------------------------------------------------------------- | ----: | ---------------------------------------------------------------------------------------------- |
-| 16  | `components/wizard/benefits-steps/__tests__/step-1.test.tsx`              |    20 | Plan gate, picker/custom name, messaging seeds, signature, primary contact, section/mode gating |
+| 16  | `components/wizard/benefits-steps/__tests__/step-1.test.tsx`              |    21 | Plan gate, picker/custom name, messaging seeds + saved-row title healing, signature, primary contact, section/mode gating |
 | 17  | `components/wizard/benefits-steps/__tests__/step-3.test.tsx`              |    23 | Contact roster/fallback, selection + cap, plan writes, collaborators and the contacts preview |
 | 18  | `components/wizard/benefits-steps/__tests__/step-4.test.tsx`              |    24 | Load + merge, the List tab's count, category-implied documents (no per-document category), language filters, upload, delete branches, inline edit, reorder, sort |
 | 19  | `components/wizard/benefits-steps/__tests__/step-5.test.tsx`              |    19 | Seed ladder, category mapping, inline debounce, apply-all, footer background, timer cleanup    |
@@ -117,6 +119,7 @@ and the suite above pins its two rules:
 - starts a `Company / Plan Sponsor` deep link with a blank custom name
 - clears category, title, contact and logo for a plan-only deep link
 - resumes a matching draft without overwriting its title or logo, and marks the category as loaded
+- resumes from the saved Benefit row when the browser snapshot is gone, leaving the category un-loaded so Step 1 pre-fills it
 - resets the wizard only when the rehydrated store is empty
 - keeps a persisted draft when there is no deep link
 - keeps the leave guard disabled until hydration completes
@@ -248,6 +251,7 @@ and the suite above pins its two rules:
 - [ ] `?planId=…&category=Custom` starts with a blank Custom Category Name.
 - [ ] `?planId=…&category=Company / Plan Sponsor` also starts blank.
 - [ ] A matching draft is resumed without losing a custom title or logo.
+- [ ] With browser storage cleared, reopening `?planId=…&category=…` still restores the saved benefit from its Benefit row (title, description, logo, header, landing card) instead of showing a blank form.
 - [ ] The header subtitle reads `Plan - Category`, `Plan - Custom Name`, or just `Plan` for an unnamed Custom hub.
 - [ ] The comment surface follows the live Step 1 selection, not only the URL.
 

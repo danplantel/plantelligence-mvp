@@ -568,10 +568,11 @@ describe("EditClientPage save bar", () => {
     expect(save).toHaveAttribute("data-saving", "false");
   });
 
-  it("has nothing but the status to show when the plan can save itself", () => {
+  it("shows no status at all when the plan can save itself", () => {
     renderPage();
 
-    expect(screen.getByText("All changes saved")).toBeInTheDocument();
+    // A page that has saved nothing yet must not claim "All changes saved".
+    expect(screen.queryByText("All changes saved")).not.toBeInTheDocument();
     expect(screen.queryByTestId("save-button")).not.toBeInTheDocument();
   });
 

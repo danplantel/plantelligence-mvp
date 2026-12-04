@@ -41,7 +41,6 @@ export interface VideoWizardState {
   goToStep: (step: number) => void;
   completeStep: (stepId: number) => void;
   completeWizard: () => Promise<void>;
-  saveAsDraft: () => Promise<void>;
   saveStepData: (stepType: string, data: any) => Promise<void>;
   saveStepDataLocally: (stepType: string, data: any) => void;
   resetWizard: () => void;
@@ -497,12 +496,9 @@ export const useVideoWizardStore = create<VideoWizardState>()(
         set({ isCompleted: true });
       },
 
-      saveAsDraft: async () => {
-        // Save draft logic here
-        const { stepData } = get();
-        // You can add API call here to save draft
-      },
-
+      // No `saveAsDraft`: a video has no server-side draft. Every step change is
+      // already written to `localStorage` by zustand's `persist` middleware
+      // below, so a save button would only pretend to do work.
       saveStepData: async (stepType: string, data: any) => {
         set((state) => ({
           stepData: {

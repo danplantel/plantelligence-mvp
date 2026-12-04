@@ -621,6 +621,26 @@ describe("BenefitsStep1", () => {
       );
     });
 
+    it("adopts the saved Benefit row's headline when the draft has none", async () => {
+      mocks.reset(baseStep1({ benefitTitle: "" }));
+      mocks.fetchBenefitRowsOnce.mockResolvedValue([
+        {
+          id: "b1",
+          category: "Retirement",
+          title: "Saved retirement headline",
+        },
+      ]);
+      installFetch();
+
+      await renderReady({ sections: ["messaging"] });
+
+      await waitFor(() =>
+        expect(lastStep1Save()).toEqual(
+          expect.objectContaining({ benefitTitle: "Saved retirement headline" }),
+        ),
+      );
+    });
+
     it("seeds the message for THIS category, not the retirement paragraph", async () => {
       mocks.reset(baseStep1({ benefitCategory: "Group Health" }));
       installFetch();

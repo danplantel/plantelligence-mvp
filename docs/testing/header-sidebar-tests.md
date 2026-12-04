@@ -4,10 +4,15 @@ This document is the test inventory for [`components/layout/header.tsx`](../../c
 
 ## Summary
 
-- **Unit tests:** 58 passing across 3 files
+- **Unit tests:** 91 passing across 8 files
 - **Header:** 21 tests
-- **Sidebar:** 31 tests
+- **Sidebar:** 34 tests
 - **Layout client:** 6 tests
+- **Notifications menu:** 5 tests
+- **Save-status badge:** 8 tests
+- **Header save-status portal wrapper:** 7 tests
+- **Portal save-status mapping:** 6 tests
+- **Video wizard save-status mapping:** 4 tests
 - **Runner:** Vitest + React Testing Library + jsdom
 - **E2E:** 4 Playwright journeys in `e2e/header-sidebar.spec.ts` (skipped unless configured)
 
@@ -16,7 +21,7 @@ This document is the test inventory for [`components/layout/header.tsx`](../../c
 Chrome-only commands:
 
 ```bash
-pnpm test:header-sidebar           # Header + Sidebar + layout suites (58 tests)
+pnpm test:header-sidebar           # Header + Sidebar + layout + save-status suites (91 tests)
 pnpm test:header-sidebar:watch     # watch mode
 pnpm test:header-sidebar:coverage  # suites + V8 coverage
 ```
@@ -56,8 +61,13 @@ Still worth adding: a Viewer-specific nav journey and a real Edit Plan/Edit Bene
 | #   | Suite                                                | Tests | Focus                                                                                                                                                                                                        |
 | --- | ---------------------------------------------------- | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 1   | `components/layout/__tests__/header.test.tsx`        |    21 | Title/subtitle/company split, stepper/editor modes, header tab portal detection and mode switching, theme toggle, scroll chrome, listener cleanup                                                            |
-| 2   | `components/layout/__tests__/sidebar.test.tsx`       |    31 | Persisted rail state (including storage failures), responsive widths, `--sidebar-width`, access skeleton, reactive access/media changes, collaborator filtering, logos, editor collapse, wizard step-2 width |
+| 2   | `components/layout/__tests__/sidebar.test.tsx`       |    34 | Persisted rail state (including storage failures), responsive widths, `--sidebar-width`, access skeleton, reactive access/media changes, collaborator filtering, logos, editor collapse, wizard step-2 width |
 | 3   | `components/layout/__tests__/layout-client.test.tsx` |     6 | Standalone onboarding/auth chrome, wizard steppers, path refusal, and the onboarding → dashboard hook-order transition                                                                                       |
+| 4   | `components/layout/__tests__/notifications-menu.test.tsx` | 5 | The bell's feed, folded by message type (Team / Meetings / Documents)                                                                                                                                     |
+| 5   | `components/layout/__tests__/save-status-badge.test.tsx`  | 8 | The autosave pill's palettes, spinner vs. pulsing dot, status role/tooltip, and the generic-label override                                                                                               |
+| 6   | `components/layout/__tests__/header-save-status.test.tsx` | 7 | Quiet on arrival, the 10s "saved" confirmation window (and no restart while it stays saved), failures staying put, tooltips, `confirmationKey` re-arming, and no target                                              |
+| 7   | `lib/__tests__/portal-save-status.test.ts`                | 6 | The Employee Resources page's provider `saveState` → header pill mapping (idle / saving / pending / error / publish)                                                                                      |
+| 8   | `lib/__tests__/video-wizard-save-status.test.ts`          | 4 | The Video wizard's local-only draft → header pill mapping (resting / draft kept in this browser / finishing)                                                                                              |
 
 ## Unit test inventory
 
@@ -133,6 +143,37 @@ Still worth adding: a Viewer-specific nav journey and a real Edit Plan/Edit Bene
 - moves from sign-in to the new-client wizard without changing hook order
 - shows no stepper outside the wizard routes
 - renders the refusal instead of the page when the path is not allowed
+
+### `components/layout/__tests__/header-save-status.test.tsx`
+
+**HeaderSaveStatus**
+
+- stays quiet when a page opens already saved
+- confirms a save, then clears itself after ten seconds (`SAVED_CONFIRMATION_MS`)
+- does not restart the window while the status simply stays saved
+- keeps a failure on screen instead of timing it out
+- carries the generic-label tooltip through
+- re-arms the confirmation when a new local write lands (`confirmationKey`)
+- renders nothing when the dashboard header is absent
+
+The wrapper is the one place that decides *when* the pill is visible. `saved` is
+a confirmation, not a resting state: an untouched page has saved nothing, so it
+shows no pill at all; a successful write shows one for ten seconds. `saving`,
+`pending`, `paused` and `error` stay on screen until they resolve.
+
+### `lib/__tests__/video-wizard-save-status.test.ts`
+
+**describeVideoWizardSaveStatus**
+
+- rests at "All changes saved" before the advisor starts
+- names the local draft instead of claiming the plan already has the video
+- says "Saving…" while the wizard finishes
+- keeps "Saving…" on screen even with no draft content left
+
+The mapping is what makes the Video page honest: a video has no server-side
+draft, so an in-progress wizard reports the copy kept in this browser
+(`video-wizard-storage`) and its tooltip says the plan only gets the video once
+the wizard finishes.
 
 ## Source changes required by the tests
 

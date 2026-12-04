@@ -158,6 +158,17 @@ an anchor. And each region on the page sits in a `relative` wrapper, because
 The buttons render nothing for a participant (no editing provider ⇒ no button), and
 the anchors live in [`lib/portal-editor-sections.ts`](../../lib/portal-editor-sections.ts:33)
 so the page and the panel cannot spell one differently.
+
+The dashboard route (`/employee-resources/[planId]`) also mirrors the other editing
+surfaces' save feedback: the panel editors autosave through `usePortalAutosave`, and
+the page lifts the provider's `saveState` / `isDirty` into the header's
+`SaveStatusBadge` via [`lib/portal-save-status.ts`](../../lib/portal-save-status.ts:1)
+(covered by `lib/__tests__/portal-save-status.test.ts`). The pill reads *Saving… /
+Saving automatically… / All changes saved / Couldn't save*, so an advisor who scrolls
+the preview away from the panel still sees whether the edit was kept. The *saved*
+state is a ten-second confirmation from the shared
+[`HeaderSaveStatus`](../../components/layout/header-save-status.tsx:65): arriving on
+the page with nothing written shows no pill, and the confirmation clears itself.
 [`page-edit-affordances.test.tsx`](<../../app/(portal)/[id]/employee-resources/__tests__/page-edit-affordances.test.tsx:1>)
 pins all three: one button per region in page order, each asking for its own anchor.
 

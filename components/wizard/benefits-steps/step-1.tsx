@@ -12,6 +12,11 @@ import {
   invalidateBenefitRowsCache,
 } from "@/lib/fetch-client";
 import { getBenefitsHubOpenPortalUrl } from "@/lib/marketing/hub-url";
+import {
+  beginBenefitsSave,
+  failBenefitsSave,
+  finishBenefitsSave,
+} from "@/lib/benefits-save-status";
 import { withCommentsRail } from "@/lib/comments/portal-surface";
 import {
   BenefitsStep1Data,
@@ -855,20 +860,34 @@ export function BenefitsStep1({
         // opening this page would re-create Benefit rows the user deleted from the
         // database. New rows are created only by explicit actions (publish/hide
         // toggle, FAQ save, editor save).
-        await fetch(
-          `/api/clients/${currentStepData.planId}/benefits/${encodeURIComponent(
-            category,
-          )}?updateOnly=1`,
-          {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          },
-        );
-        // This PUT writes the Benefit row and dual-writes
-        // `employeePortalPreview.benefits`, so both shared caches are stale from here.
-        invalidateClientCache(currentStepData.planId);
-        invalidateBenefitRowsCache(currentStepData.planId);
+        beginBenefitsSave();
+        try {
+          const response = await fetch(
+            `/api/clients/${currentStepData.planId}/benefits/${encodeURIComponent(
+              category,
+            )}?updateOnly=1`,
+            {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+            },
+          );
+          if (!response.ok) {
+            throw new Error(`Could not save this benefit (${response.status})`);
+          }
+          // This PUT writes the Benefit row and dual-writes
+          // `employeePortalPreview.benefits`, so both shared caches are stale from here.
+          invalidateClientCache(currentStepData.planId);
+          invalidateBenefitRowsCache(currentStepData.planId);
+          finishBenefitsSave();
+        } catch (error) {
+          failBenefitsSave(
+            error instanceof Error
+              ? error.message
+              : "Could not save this benefit.",
+          );
+          console.error("Auto-save error:", error);
+        }
       } catch (error) {
         console.error("Auto-save error:", error);
       }
@@ -1468,6 +1487,22 @@ export function BenefitsStep1({
       (!draftHasLandingCardBody && !!rowLandingCardBody) ||
       needsDefaultLandingCardBody;
 
+    // The row's `title` is the advisor's Intro Headline — or, for the Custom
+    // hub, the benefit's own name. A refresh whose browser snapshot was lost
+    // starts from an empty draft, so adopt the saved title (the same healing the
+    // assets below get) instead of leaving the field blank. Scoped to a category
+    // whose fields have never been adopted: once the draft's own values are in
+    // place, clearing the input is the advisor's choice and must not be undone.
+    const rowTitle = (benefit?.title || "").trim();
+    const currentTitle = (currentStepData.benefitTitle || "").trim();
+    const titleIsWizardGenerated =
+      !currentTitle ||
+      currentTitle === cat ||
+      isNonTitleCustomValue(currentTitle, cat) ||
+      currentTitle === getDefaultIntroHeadline();
+    const healingTitle =
+      !loadedCats.includes(cat) && !!rowTitle && titleIsWizardGenerated;
+
     // User-profile defaults for the advisor's primary service categories.
     const profile = (profileData as any) || {};
     const primaryCats: string[] = Array.isArray(
@@ -1543,7 +1578,8 @@ export function BenefitsStep1({
       loadedCats.includes(cat) &&
       !healingRowAssets &&
       !healingContactLogo &&
-      !healingLandingCard
+      !healingLandingCard &&
+      !healingTitle
     ) {
       return;
     }
@@ -1688,6 +1724,10 @@ export function BenefitsStep1({
     // Provider / recordkeeper for THIS category — read from its own Benefit row so
     // the editor shows the saved provider and a later save cannot clear it.
     next.providerContact = benefit?.providerContact ?? null;
+
+    if (healingTitle) {
+      next.benefitTitle = rowTitle;
+    }
 
     saveStepData(1, next);
   }, [

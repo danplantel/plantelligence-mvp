@@ -7,6 +7,13 @@ import {
 } from "@/lib/benefits-wizard-store";
 import { persistPlanSelection } from "@/lib/plan-selector-storage";
 import { fetchProfileOnce } from "@/lib/fetch-profile";
+import { fetchBenefitRowsOnce } from "@/lib/fetch-client";
+import { HeaderSaveStatus } from "@/components/layout/header-save-status";
+import type { SaveStatus } from "@/components/layout/save-status-badge";
+import {
+  resetBenefitsSave,
+  useBenefitsSaveStatus,
+} from "@/lib/benefits-save-status";
 import { useEffect, useRef, useState, Suspense } from "react";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
 import { toast } from "sonner";
@@ -120,6 +127,36 @@ function NewBenefitsPageInner() {
     saveStepData,
     stepData,
   } = useBenefitsWizardStore();
+
+  /**
+   * What the header reports.
+   *
+   * The steps write to the Benefit row on their own debounce and report through
+   * `lib/benefits-save-status`; this page is the one place that knows there is a
+   * header to show it in. "Saved" is the resting state — the hub on screen is
+   * what the server holds — and the steps flip it to saving/error around THEIR
+   * write, so the pill never claims work the page has not sent yet.
+   */
+  const benefitsSave = useBenefitsSaveStatus();
+  const benefitsSaveStatus: {
+    status: SaveStatus;
+    label: string;
+    title?: string;
+  } =
+    benefitsSave.status === "error"
+      ? {
+          status: "error",
+          label: "Couldn’t save — your changes are kept",
+          title: benefitsSave.error ?? undefined,
+        }
+      : benefitsSave.status === "saving"
+        ? { status: "saving", label: "Saving…" }
+        : { status: "saved", label: "All changes saved" };
+
+  useEffect(() => {
+    // A fresh entry starts clean; the previous benefit's result must not linger.
+    resetBenefitsSave();
+  }, []);
   // Selected plan's company name (set by Step 1 when a plan is chosen), shown
   // in the page header next to the "Create Benefits" title.
   const selectedPlanName = useBenefitsWizardStore(
@@ -356,7 +393,13 @@ function NewBenefitsPageInner() {
       normalizeForMatch(step1.benefitCategory) ===
         normalizeForMatch(categoryParam);
 
-    const applyFromUrl = (resumedDraft: boolean) => {
+    const applyFromUrl = ({
+      resumedDraft,
+      snapshotDraft,
+    }: {
+      resumedDraft: boolean;
+      snapshotDraft: boolean;
+    }) => {
       if (!planIdParam) return;
       const step1Data = useBenefitsWizardStore.getState().stepData.step1 || {
         planId: "",
@@ -376,17 +419,20 @@ function NewBenefitsPageInner() {
           // headline they rewrote) — seeding it with the category name, as a fresh start
           // does, would throw that work away.
           //
-          // The category is also marked as already loaded, so Step 1's pre-fill does not
-          // run its "no Benefit row → clear stale content" branch over the draft it has
-          // just been asked to resume. That branch cannot tell a resumed draft from
-          // another category's leftover; on this path we can, because the draft's identity
-          // was read before the URL overwrote it.
-          next.benefitFieldsLoadedCategories = Array.from(
-            new Set([
-              ...(step1Data.benefitFieldsLoadedCategories ?? []),
-              categoryParam,
-            ]),
-          );
+          // Mark the category as already loaded ONLY when the browser snapshot actually
+          // held this draft. Step 1's pre-fill then leaves those fields alone. A
+          // server-only resume — a refresh whose local snapshot was lost or evicted —
+          // has an EMPTY draft, and Step 1 must load it from the saved Benefit row;
+          // marking it loaded here would suppress exactly that fill and leave the form
+          // blank.
+          if (snapshotDraft) {
+            next.benefitFieldsLoadedCategories = Array.from(
+              new Set([
+                ...(step1Data.benefitFieldsLoadedCategories ?? []),
+                categoryParam,
+              ]),
+            );
+          }
         } else {
           // A Custom category's name is the advisor's to choose, so it starts BLANK rather
           // than inheriting the category. The storage label is checked too: the portal's
@@ -429,7 +475,50 @@ function NewBenefitsPageInner() {
       // field it does not name intact — which is everything except the plan and category
       // the draft identifies itself by.
       let cancelled = false;
-      let resumedDraft = false;
+      // Two separate questions, now that a draft can be restored from the row:
+      //  - `snapshotDraft`: the persisted wizard snapshot IS this plan + category,
+      //    so its fields are the advisor's work and Step 1 must not overwrite them.
+      //  - `serverDraft`: no usable snapshot, but the saved Benefit row exists, so
+      //    this is still a RESUME — one Step 1 must be allowed to pre-fill from.
+      let snapshotDraft = false;
+      let serverDraft = false;
+      let draftStateDerivation: Promise<void> | null = null;
+
+      /**
+       * Decide whether this deep link resumes an existing benefit.
+       *
+       * The snapshot is read first because only it can say the browser was
+       * working on this draft. When it is missing (cleared storage, another tab,
+       * quota eviction), the Benefit row is the remaining evidence — and the row
+       * also carries the advisor's saved content, so a refresh can restore it
+       * instead of presenting a blank "new benefit" form.
+       */
+      const deriveDraftState = (): Promise<void> => {
+        if (!draftStateDerivation) {
+          draftStateDerivation = (async () => {
+            // Read BEFORE the URL is written — afterwards the store's own
+            // plan/category ARE the URL's and the comparison could no longer
+            // tell a resume from a fresh start.
+            snapshotDraft = isResumeOf(
+              useBenefitsWizardStore.getState().stepData.step1,
+            );
+            if (!snapshotDraft && planIdParam && categoryParam) {
+              const rows = await fetchBenefitRowsOnce(planIdParam).catch(
+                () => null,
+              );
+              const wanted = normalizeForMatch(
+                toApiBenefitCategory(categoryParam),
+              );
+              serverDraft = !!rows?.some(
+                (row: any) =>
+                  normalizeForMatch(String(row?.category ?? "")) === wanted,
+              );
+            }
+          })();
+        }
+        return draftStateDerivation;
+      };
+
       // Typed as a Promise explicitly: zustand declares `rehydrate()` as
       // `void | Promise<void>`, and every apply below is gated on it.
       const hydration: Promise<void> = (async () => {
@@ -444,14 +533,15 @@ function NewBenefitsPageInner() {
         }
       })();
       const applyOnceHydrated = () =>
-        void hydration.then(() => {
-          if (cancelled) return;
-          // Sticky: only the first apply can see the draft's own identity.
-          resumedDraft =
-            resumedDraft ||
-            isResumeOf(useBenefitsWizardStore.getState().stepData.step1);
-          applyFromUrl(resumedDraft);
-        });
+        void hydration
+          .then(() => deriveDraftState())
+          .then(() => {
+            if (cancelled) return;
+            applyFromUrl({
+              resumedDraft: snapshotDraft || serverDraft,
+              snapshotDraft,
+            });
+          });
 
       applyOnceHydrated();
       void hydration.then(() => {
@@ -872,6 +962,11 @@ function NewBenefitsPageInner() {
 
   return (
     <>
+      <HeaderSaveStatus
+        status={benefitsSaveStatus.status}
+        label={benefitsSaveStatus.label}
+        title={benefitsSaveStatus.title}
+      />
       <BenefitsWizard
         steps={steps}
         currentStep={currentStep}

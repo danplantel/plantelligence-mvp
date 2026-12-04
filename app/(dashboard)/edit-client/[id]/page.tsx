@@ -5,10 +5,8 @@ import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
-import {
-  SaveStatusBadge,
-  type SaveStatus,
-} from "@/components/layout/save-status-badge";
+import type { SaveStatus } from "@/components/layout/save-status-badge";
+import { HeaderSaveStatus } from "@/components/layout/header-save-status";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -3593,17 +3591,8 @@ export default function EditClientPage() {
   // staying within the <Tabs> React context.
   const [headerPortalTarget, setHeaderPortalTarget] =
     useState<HTMLElement | null>(null);
-  // Portal target for the autosave status – the Header renders
-  // <div id="header-save-status-portal" /> at the left edge of its action cluster
-  // (left of the Messages and Comments buttons), so the draft's state lives in
-  // the header rather than the footer bar.
-  const [headerSaveStatusTarget, setHeaderSaveStatusTarget] =
-    useState<HTMLElement | null>(null);
   useEffect(() => {
     setHeaderPortalTarget(document.getElementById("header-tabs-portal"));
-    setHeaderSaveStatusTarget(
-      document.getElementById("header-save-status-portal"),
-    );
   }, []);
 
   // ── Footer background color state ──
@@ -4020,12 +4009,6 @@ export default function EditClientPage() {
           : hasUnsavedChanges
             ? { status: "pending", label: "Saving automatically…" }
             : { status: "saved", label: "All changes saved" };
-  const autosaveStatusNode = (
-    <SaveStatusBadge
-      status={autosaveStatus.status}
-      label={autosaveStatus.label}
-    />
-  );
 
   const headlineRef = useRef<HTMLInputElement>(null);
   const bodyTextRef = useRef<HTMLTextAreaElement>(null);
@@ -5963,15 +5946,13 @@ export default function EditClientPage() {
               : undefined
           }
         >
-          {/* The draft's state lives in the header's action cluster (portalled
-              into `#header-save-status-portal`); only the actions stay in this
-              bar. The inline node is the fallback for a surface rendered without
-              the dashboard header. */}
-          {headerSaveStatusTarget ? (
-            createPortal(autosaveStatusNode, headerSaveStatusTarget)
-          ) : (
-            <div className="mr-auto min-w-0">{autosaveStatusNode}</div>
-          )}
+          {/* The draft's state lives in the header's action cluster; only the
+              actions stay in this bar. `HeaderSaveStatus` owns when the pill is
+              visible (nothing on arrival, ten seconds after a save). */}
+          <HeaderSaveStatus
+            status={autosaveStatus.status}
+            label={autosaveStatus.label}
+          />
           <Button
             variant="outline"
             onClick={() => router.push("/clients")}

@@ -8,6 +8,11 @@ import { useBenefitsEditorState } from "./hooks/use-benefits-editor-state";
 import { useBenefitsLenisScroll } from "./hooks/use-benefits-lenis-scroll";
 import { useBenefitsWizardStore } from "@/lib/benefits-wizard-store";
 import {
+  beginBenefitsSave,
+  failBenefitsSave,
+  finishBenefitsSave,
+} from "@/lib/benefits-save-status";
+import {
     applyTypographyToElement,
     getPortalShapeCssVars,
 } from "@/lib/typography-themes";
@@ -516,12 +521,13 @@ export function BenefitsStep2() {
             return;
 
         const timer = setTimeout(async () => {
+            const category =
+                categoryRaw === "Custom"
+                    ? "Company / Plan Sponsor"
+                    : categoryRaw;
+            beginBenefitsSave();
             try {
-                const category =
-                    categoryRaw === "Custom"
-                        ? "Company / Plan Sponsor"
-                        : categoryRaw;
-                await fetch(
+                const response = await fetch(
                     `/api/clients/${planId}/benefits/${encodeURIComponent(category)}?updateOnly=1`,
                     {
                         method: "PUT",
@@ -529,7 +535,16 @@ export function BenefitsStep2() {
                         body: JSON.stringify({ helpCards }),
                     },
                 );
+                if (!response.ok) {
+                    throw new Error(`Could not save these cards (${response.status})`);
+                }
+                finishBenefitsSave();
             } catch (error) {
+                failBenefitsSave(
+                    error instanceof Error
+                        ? error.message
+                        : "Could not save these cards.",
+                );
                 console.error("Help cards auto-save error:", error);
             }
         }, 600);

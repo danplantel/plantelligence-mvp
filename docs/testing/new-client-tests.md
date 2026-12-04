@@ -266,7 +266,7 @@ Prepare these before running the manual checklist:
 
 ### 8. Autosave
 
-- [ ] Typing a company name creates/updates a Draft row a beat after the last edit (the shared autosave delay), and the header pill moves from "Saving automatically…" to "All changes saved".
+- [ ] Typing a company name creates/updates a Draft row a beat after the last edit (the shared autosave delay), and the header pill moves from "Saving automatically…" to "All changes saved" — a confirmation that clears itself after about ten seconds, so arriving on the page with nothing saved shows no pill at all.
 - [ ] Before any name or plan type exists, the header pill reads the generic "Not saved yet" (the specific reason rides in its tooltip).
 - [ ] A resumed draft is not re-saved until it is edited.
 - [ ] Refreshing while a saved draft exists offers to resume it, and Continue restores every saved input (loading the row from the server even if the browser snapshot is missing or partial).

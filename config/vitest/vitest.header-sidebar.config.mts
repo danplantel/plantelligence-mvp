@@ -13,6 +13,12 @@ const headerSidebarTests = [
   "components/layout/__tests__/header.test.tsx",
   // The coloured autosave pill portalled into the header beside the actions
   "components/layout/__tests__/save-status-badge.test.tsx",
+  // The shared "portal a status into the header node" wrapper
+  "components/layout/__tests__/header-save-status.test.tsx",
+  // The Employee Resources page's provider saveState → header pill mapping
+  "lib/__tests__/portal-save-status.test.ts",
+  // The Video wizard's local-draft state → header pill mapping
+  "lib/__tests__/video-wizard-save-status.test.ts",
   // The bell's feed, folded by message type (Team / Meetings / Documents)
   "components/layout/__tests__/notifications-menu.test.tsx",
   "components/layout/__tests__/sidebar.test.tsx",

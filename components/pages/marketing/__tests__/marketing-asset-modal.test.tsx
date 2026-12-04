@@ -1,5 +1,11 @@
 import React from "react";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -454,6 +460,47 @@ describe("MarketingAssetModal", () => {
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
 
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("asks before discarding unsaved edits", async () => {
+    const user = userEvent.setup();
+    const { onOpenChange } = renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-1",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Headline",
+        body: "Body",
+        data: {
+          flyerTemplate: "MeetingTemplate1",
+          flyerCategory: "Retirement",
+          flyerSubtitle: "Subtitle",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+    // The dirty baseline is captured a tick after the seeding effects land.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    fireEvent.change(document.getElementById("headline")!, {
+      target: { value: "Edited headline" },
+    });
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(screen.getByText("Discard unsaved changes?")).toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(
+      screen.queryByText("Discard unsaved changes?"),
+    ).not.toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Discard changes" }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 

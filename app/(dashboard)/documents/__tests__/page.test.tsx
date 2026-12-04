@@ -1,7 +1,7 @@
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { scheduleDayKeyToDate, todayScheduleDayKey } from "@/lib/date";
 
@@ -369,9 +369,18 @@ async function renderReady(
 // Imported after the mocks so the page picks up every module mock.
 import DocumentsPage from "../page";
 
+afterEach(() => {
+  document.getElementById("header-save-status-portal")?.remove();
+});
+
 beforeEach(() => {
   localStorage.clear();
   window.history.replaceState({}, "", "/documents");
+  if (!document.getElementById("header-save-status-portal")) {
+    const portal = document.createElement("div");
+    portal.id = "header-save-status-portal";
+    document.body.appendChild(portal);
+  }
   mocks.searchParams = new URLSearchParams();
   mocks.clientsData = { data: CLIENTS };
   mocks.documents = [];
@@ -1366,6 +1375,22 @@ describe("Upload tab and leave guard", () => {
 
     await user.click(screen.getByRole("button", { name: "View Documents" }));
     await waitFor(() => expect(mocks.guardOptions.hasUnsavedChanges).toBe(false));
+  });
+
+  it("reports unsaved staged uploads in the header pill", async () => {
+    const user = userEvent.setup();
+    await renderReady([makeDoc()]);
+    await screen.findByText("SPD 2025");
+    await user.click(screen.getByRole("button", { name: "Upload Documents" }));
+
+    // Nothing has been saved on arrival, so the header stays quiet.
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    await user.click(screen.getByText("mark-unsaved"));
+
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent("Unsaved changes"),
+    );
   });
 
   it("refuses to save and exit until the upload tab registers a save handler", async () => {

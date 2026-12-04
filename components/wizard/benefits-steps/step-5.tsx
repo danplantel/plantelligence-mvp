@@ -17,6 +17,11 @@ import {
 } from "@/components/ui/select";
 import { useBenefitsWizardStore } from "@/lib/benefits-wizard-store";
 import {
+  beginBenefitsSave,
+  failBenefitsSave,
+  finishBenefitsSave,
+} from "@/lib/benefits-save-status";
+import {
   Disclaimer,
   DisclaimersData,
   PortalDisclaimerCategory,
@@ -628,7 +633,8 @@ export function BenefitsStep5() {
       const step1Data = stepData.step1;
       const brandImages = step1Data?.brandImages;
       try {
-        await fetch(`/api/clients/${planId}`, {
+        beginBenefitsSave();
+        const response = await fetch(`/api/clients/${planId}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -638,6 +644,9 @@ export function BenefitsStep5() {
             ...(brandImages ? { brandImages } : {}),
           }),
         });
+        if (!response.ok) {
+          throw new Error(`Could not save the disclosure (${response.status})`);
+        }
         // The record just changed — drop the cached row so a later reader can't be
         // handed the pre-write copy.
         invalidateClientCache(planId);
@@ -649,7 +658,11 @@ export function BenefitsStep5() {
             }),
           );
         }
+        finishBenefitsSave();
       } catch (err) {
+        failBenefitsSave(
+          err instanceof Error ? err.message : "Could not save the disclosure.",
+        );
         console.error("Failed to persist disclaimer to plan:", err);
       }
     },
@@ -816,13 +829,23 @@ export function BenefitsStep5() {
         footerBackground: { mode, customColor },
       };
       try {
-        await fetch(`/api/clients/${planId}`, {
+        beginBenefitsSave();
+        const response = await fetch(`/api/clients/${planId}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ disclaimers: disclaimersData }),
         });
+        if (!response.ok) {
+          throw new Error(`Could not save the footer colour (${response.status})`);
+        }
         invalidateClientCache(planId);
+        finishBenefitsSave();
       } catch (err) {
+        failBenefitsSave(
+          err instanceof Error
+            ? err.message
+            : "Could not save the footer colour.",
+        );
         console.error("Failed to persist footer background:", err);
       }
     },
