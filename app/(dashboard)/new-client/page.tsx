@@ -8,7 +8,7 @@ import {
   isWizardTransitionActive,
   enqueueDraftSave,
 } from "@/lib/new-client-wizard-store";
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
 import { useAutosave } from "@/hooks/useAutosave";
@@ -69,6 +69,10 @@ export default function NewClientPage() {
   // the same node Edit Client uses.
   const [headerSaveStatusTarget, setHeaderSaveStatusTarget] =
     useState<HTMLElement | null>(null);
+  // True once initialization has loaded the draft row from the server (either the
+  // View-Plans hand-off or a refresh whose snapshot still pointed at the row), so
+  // the resume dialog does not fetch it twice.
+  const resumedFromServerRef = useRef(false);
   const {
     currentStep,
     totalSteps,
@@ -207,6 +211,7 @@ export default function NewClientPage() {
 
           if (lookup === "exists") {
             await loadDraftById(pendingDraftId);
+            resumedFromServerRef.current = true;
             if (cancelled) return;
 
             const planName =
@@ -244,7 +249,36 @@ export default function NewClientPage() {
           }
 
           if (lookup === "exists") {
-            setResumePlanName(state.stepData.companyBasics?.companyName || "");
+            // The row is the source of truth for a saved draft. The browser
+            // snapshot is only a cache of typing and can be missing or stripped
+            // (quota eviction, another tab, a refresh before the first write
+            // landed) — which is exactly how a refresh used to offer a resume
+            // that then rendered an empty form. Load the row here, under the
+            // snapshot, so the dialog names the plan and Continue cannot land
+            // on blank inputs.
+            const localSnapshot = state.stepData;
+            try {
+              const loaded = await loadDraftById(localDraftId);
+              if (loaded?.success) {
+                resumedFromServerRef.current = true;
+                const serverSnapshot =
+                  useNewClientWizardStore.getState().stepData;
+                useNewClientWizardStore.setState({
+                  stepData: mergeResumeStepData(
+                    localSnapshot,
+                    serverSnapshot,
+                  ),
+                });
+              }
+            } catch {
+              // Keep whatever the snapshot holds; the dialog still offers it.
+            }
+            if (cancelled) return;
+
+            const resumedState = useNewClientWizardStore.getState();
+            setResumePlanName(
+              resumedState.stepData.companyBasics?.companyName || "",
+            );
             setResumeSavedAt(readLocalSavedAt());
             setShowResumeDialog(true);
             return;
@@ -252,7 +286,43 @@ export default function NewClientPage() {
           // "unknown" — keep the snapshot and continue without prompting.
         }
 
-        // ── 3. No server draft ──
+        // ── 3. The newest server draft ──
+        // The snapshot can be gone entirely (cleared storage, a different browser,
+        // quota eviction) while the plan still exists. A draft is a row, not a blob:
+        // ask the server for the user's most recently touched Draft and offer THAT.
+        // Without this, refreshing after the snapshot was lost silently started a
+        // new plan and left the saved one stranded in View Plans.
+        const newestDraftId = await fetchLatestDraftId();
+        if (cancelled) return;
+
+        if (newestDraftId) {
+          const localSnapshot = useNewClientWizardStore.getState().stepData;
+          try {
+            const loaded = await loadDraftById(newestDraftId);
+            if (loaded?.success) {
+              resumedFromServerRef.current = true;
+              const serverSnapshot =
+                useNewClientWizardStore.getState().stepData;
+              useNewClientWizardStore.setState({
+                stepData: mergeResumeStepData(localSnapshot, serverSnapshot),
+              });
+            }
+          } catch {
+            // The row could not be re-read; the dialog still offers its id.
+          }
+          if (cancelled) return;
+
+          const resumedState = useNewClientWizardStore.getState();
+          setResumePlanName(
+            resumedState.stepData.companyBasics?.companyName || "",
+          );
+          setResumeSavedAt(await fetchDraftSavedAt(newestDraftId));
+          setShowResumeDialog(true);
+          // isInitialLoading stays true — a dialog callback finalises.
+          return;
+        }
+
+        // ── 4. No server draft ──
         // The snapshot may still hold unsaved typing (the user typed a company name but the
         // autosave had not fired yet). That is not a plan, so no dialog — and it must not be
         // wiped, because the server never saw it. Autosave creates the draft lazily on the
@@ -347,6 +417,25 @@ export default function NewClientPage() {
       }
     }
 
+    // If initialization could not load the row (a snapshot resume whose load
+    // failed, or an id just recovered by company name), fetch it now and merge
+    // it under any local typing so the saved values cannot be missing.
+    const draftToRehydrate = useNewClientWizardStore.getState().draftClientId;
+    if (draftToRehydrate && !resumedFromServerRef.current) {
+      const localSnapshot = useNewClientWizardStore.getState().stepData;
+      try {
+        const loaded = await loadDraftById(draftToRehydrate);
+        if (loaded?.success) {
+          const serverSnapshot = useNewClientWizardStore.getState().stepData;
+          useNewClientWizardStore.setState({
+            stepData: mergeResumeStepData(localSnapshot, serverSnapshot),
+          });
+        }
+      } catch {
+        // Server unreachable — the local snapshot (if any) still renders.
+      }
+    }
+
     // Navigate to the correct step based on URL param or the saved currentStep.
     const params = new URLSearchParams(
       typeof window !== "undefined" ? window.location.search : "",
@@ -366,7 +455,12 @@ export default function NewClientPage() {
     }
 
     setIsInitialLoading(false);
-  }, [seedAdvisorDefaultsFromProfile, goToStep, updateCurrentStep]);
+  }, [
+    seedAdvisorDefaultsFromProfile,
+    loadDraftById,
+    goToStep,
+    updateCurrentStep,
+  ]);
 
   const handleResumeNewPlan = useCallback(async () => {
     setShowResumeDialog(false);
@@ -802,6 +896,71 @@ function draftSignatureOf(value: unknown): string {
     }
     return entry;
   });
+}
+
+/**
+ * Merge the saved draft (the server's copy) under the browser snapshot.
+ *
+ * The row supplies every value that was written; the snapshot supplies anything
+ * typed after the last write. Objects merge recursively, arrays prefer a
+ * non-empty local list, and an empty local field never blanks a saved one — so a
+ * refresh shows the saved draft in full without discarding unsaved typing.
+ */
+function mergeResumeStepData(local: unknown, server: unknown): any {
+  const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+    !!value && typeof value === "object" && !Array.isArray(value);
+
+  if (!isPlainObject(server)) return local ?? server;
+  if (!isPlainObject(local)) return server;
+
+  const merged: Record<string, unknown> = { ...server };
+  for (const [key, localValue] of Object.entries(local)) {
+    const serverValue = merged[key];
+
+    if (isPlainObject(localValue) && isPlainObject(serverValue)) {
+      merged[key] = mergeResumeStepData(localValue, serverValue);
+      continue;
+    }
+
+    if (Array.isArray(localValue)) {
+      merged[key] = localValue.length > 0 ? localValue : serverValue;
+      continue;
+    }
+
+    if (localValue === undefined || localValue === null) continue;
+    if (typeof localValue === "string" && localValue.trim() === "") {
+      // An empty local field must not overwrite the saved value.
+      if (serverValue !== undefined && serverValue !== null) continue;
+    }
+
+    merged[key] = localValue;
+  }
+
+  return merged;
+}
+
+/**
+ * The user's most recently touched Draft plan, or null.
+ *
+ * Used only when the browser has no verified draft pointer — the row is the
+ * source of truth for a saved draft, so a refresh whose snapshot was cleared or
+ * evicted can still offer the plan the advisor was just working on.
+ */
+async function fetchLatestDraftId(): Promise<string | null> {
+  try {
+    const response = await fetch(
+      "/api/clients?status=Draft&sortColumn=updatedAt&sortDirection=desc&limit=1&summary=1",
+      { cache: "no-store" },
+    );
+    if (!response.ok) return null;
+    const json = (await response.json().catch(() => ({}))) as {
+      data?: Array<{ id?: string }>;
+    };
+    const newest = Array.isArray(json.data) ? json.data[0] : undefined;
+    return typeof newest?.id === "string" && newest.id ? newest.id : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

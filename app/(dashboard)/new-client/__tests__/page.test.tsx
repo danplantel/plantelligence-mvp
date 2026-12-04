@@ -37,9 +37,10 @@ const mocks = vi.hoisted(() => {
       completeStep: vi.fn(),
       completeWizard: vi.fn(async () => {}),
       loadAllWizardData: vi.fn(async () => {}),
-      loadDraftById: vi.fn(async () => {
+      loadDraftById: vi.fn(async (clientId: string) => {
         state.stepData = { companyBasics: { companyName: "Pending Co" } };
-        state.draftClientId = "draft-pending";
+        state.draftClientId = clientId;
+        return { success: true };
       }),
       createNewSession: vi.fn(async () => {}),
       seedAdvisorDefaultsFromProfile: vi.fn(async () => {}),
@@ -487,6 +488,30 @@ describe("NewClientPage draft detection", () => {
     expect(mocks.state.createNewSession).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+
+  it("offers the newest server draft when the browser has no pointer", async () => {
+    mocks.resetState();
+    mocks.hasMeaningfulLocalWork.mockReturnValue(false);
+    mocks.fetch.mockImplementation(async (url: string) => {
+      if (url.startsWith("/api/clients?status=Draft")) {
+        return jsonResponse({ success: true, data: [{ id: "draft-newest" }] });
+      }
+      if (url === "/api/clients/draft-newest") {
+        return jsonResponse({ data: { updatedAt: "2026-03-01T10:00:00.000Z" } });
+      }
+      return jsonResponse({ success: true });
+    });
+
+    render(<NewClientPage />);
+
+    const dialog = await screen.findByRole("dialog");
+    expect(mocks.state.loadDraftById).toHaveBeenCalledWith("draft-newest");
+    expect(within(dialog).getByTestId("resume-plan-name")).toHaveTextContent(
+      "Pending Co",
+    );
+    // The saved row is offered, not discarded.
+    expect(mocks.state.resetWizard).not.toHaveBeenCalled();
+  });
 });
 
 describe("NewClientPage resume actions", () => {
@@ -564,6 +589,71 @@ describe("NewClientPage resume actions", () => {
           url.includes(encodeURIComponent("Snapshot Co")),
       ),
     ).toBe(true);
+  });
+
+  it("rehydrates the saved row when the local snapshot is empty", async () => {
+    const user = userEvent.setup();
+    mocks.resetState({
+      draftClientId: "draft-2",
+      currentStep: 2,
+      stepData: {},
+    });
+    mocks.lookupDraft.mockResolvedValue("exists");
+    mocks.readLocalSavedAt.mockReturnValue("local-saved");
+    render(<NewClientPage />);
+    const dialog = await screen.findByRole("dialog");
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Continue this plan" }),
+    );
+
+    await screen.findByTestId("wizard");
+    expect(mocks.state.loadDraftById).toHaveBeenCalledWith("draft-2");
+    expect(mocks.state.stepData).toEqual({
+      companyBasics: { companyName: "Pending Co" },
+    });
+  });
+
+  it("keeps unsaved local typing over the saved row, filling gaps from it", async () => {
+    const user = userEvent.setup();
+    mocks.resetState({
+      draftClientId: "draft-2",
+      currentStep: 2,
+      stepData: {
+        companyBasics: {
+          companyName: "Snapshot Co",
+          companyWebsite: "local.example.com",
+        },
+      },
+    });
+    mocks.lookupDraft.mockResolvedValue("exists");
+    mocks.readLocalSavedAt.mockReturnValue("local-saved");
+    mocks.state.loadDraftById.mockImplementation(async (clientId: string) => {
+      mocks.state.stepData = {
+        companyBasics: {
+          companyName: "Server Co",
+          companyWebsite: "saved.example.com",
+          planType: "group",
+        },
+      };
+      mocks.state.draftClientId = clientId;
+      return { success: true };
+    });
+    render(<NewClientPage />);
+    const dialog = await screen.findByRole("dialog");
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Continue this plan" }),
+    );
+
+    await screen.findByTestId("wizard");
+    // Typed locally, not yet written: local wins.
+    expect(mocks.state.stepData.companyBasics.companyWebsite).toBe(
+      "local.example.com",
+    );
+    expect(mocks.state.stepData.companyBasics.companyName).toBe("Snapshot Co");
+    // Saved on the server but missing locally: the row fills the gap.
+    expect(mocks.state.stepData.companyBasics.planType).toBe("group");
   });
 
   it("starts a new plan without deleting the server draft", async () => {
@@ -731,6 +821,13 @@ describe("NewClientPage autosave", () => {
     });
   }
 
+  /** The autosave's own write — excludes the init-time draft discovery GET. */
+  function saveDraftCalls() {
+    return mocks.fetch.mock.calls.filter(
+      ([url]) => url === "/api/new-client-wizard/save-draft",
+    );
+  }
+
   it("does nothing while there is no company name or plan type", async () => {
     const view = await renderReady();
     vi.useFakeTimers();
@@ -738,7 +835,7 @@ describe("NewClientPage autosave", () => {
     view.rerender(<NewClientPage />);
     await advanceAutosave();
 
-    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(saveDraftCalls()).toHaveLength(0);
   });
 
   it("posts the draft after the quiet period and remembers the client id", async () => {
@@ -777,7 +874,7 @@ describe("NewClientPage autosave", () => {
     view.rerender(<NewClientPage />);
     await advanceAutosave();
 
-    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(saveDraftCalls()).toHaveLength(0);
   });
 
   it("ignores a duplicate-name response without warning", async () => {
@@ -850,7 +947,7 @@ describe("NewClientPage autosave", () => {
 
     view.rerender(<NewClientPage />);
     await advanceAutosave();
-    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(saveDraftCalls()).toHaveLength(0);
 
     setCompanyName("Resumed Co Edited");
     view.rerender(<NewClientPage />);
