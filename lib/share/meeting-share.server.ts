@@ -139,16 +139,16 @@ export async function loadMeetingSharePayload(input: {
         pagePlacement: true,
       },
     }),
-    prisma.marketingFlyer.findMany({
-      where: { clientId: client.id },
+    // Flyers live on `MarketingAsset` (the Marketing page's library), not on the
+    // legacy `MarketingFlyer` render table, so the share list must read them here.
+    prisma.marketingAsset.findMany({
+      where: { clientId: client.id, type: "flyer" },
       orderBy: { createdAt: "desc" },
       select: {
         id: true,
-        title: true,
         headline: true,
-        pdfStorageKey: true,
-        pngStorageKey: true,
-        archivedAt: true,
+        status: true,
+        data: true,
       },
     }),
   ]);
@@ -206,17 +206,22 @@ export async function loadMeetingSharePayload(input: {
   let flyerCount = 0;
   for (const flyer of flyerRows) {
     if (flyerCount >= MAX_FLYERS) break;
-    if (flyer.archivedAt != null) continue;
-    if (!trimOrEmpty(flyer.pdfStorageKey) && !trimOrEmpty(flyer.pngStorageKey)) {
-      continue;
-    }
+    if (flyer.status === "Archived") continue;
+    const flyerData =
+      flyer.data && typeof flyer.data === "object"
+        ? (flyer.data as Record<string, unknown>)
+        : {};
+    const subtitle =
+      typeof flyerData.flyerSubtitle === "string"
+        ? trimOrEmpty(flyerData.flyerSubtitle)
+        : "";
     flyerCount += 1;
-    // The public flyer route resolves the plan from the slug and then forwards
-    // to a short-lived inline R2 URL, so recipients open the PDF/PNG directly.
+    // The public flyer page resolves the plan from the slug and re-renders the
+    // saved template for the recipient.
     resources.push({
       id: `flyer:${flyer.id}`,
       kind: "flyer",
-      title: trimOrEmpty(flyer.title) || trimOrEmpty(flyer.headline) || "Flyer",
+      title: trimOrEmpty(flyer.headline) || subtitle || "Flyer",
       url: `${portalUrl}/flyers/${flyer.id}`,
       ctaLabel: "View Flyer",
     });

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/components/ui/dialog", () => ({
   Dialog: ({ open, children }: any) => (open ? <div>{children}</div> : null),
-  DialogContent: ({ children }: any) => <div>{children}</div>,
+  DialogContent: ({ children, ...props }: any) => <div {...props}>{children}</div>,
   DialogHeader: ({ children }: any) => <div>{children}</div>,
   DialogTitle: ({ children }: any) => <h2>{children}</h2>,
   DialogDescription: ({ children }: any) => <p>{children}</p>,
@@ -105,10 +105,25 @@ const payload: MeetingSharePayload = {
   icsPath: "/api/meetings/meeting-1/ics",
 };
 
-const fetchMock = vi.fn(async () => ({
-  ok: true,
-  json: async () => ({ success: true, data: payload }),
-}));
+const flyerPreviewPayload = {
+  headline: "2027 Benefits Flyer",
+  body: "Open enrollment details.",
+  ctaText: "",
+  bgColor: "#1F3A60",
+  startDate: "2027-01-05",
+  planName: "Precision Optical",
+  flyerTemplate: "MeetingTemplate1",
+};
+
+const fetchMock = vi.fn(async (url?: string) => {
+  if (typeof url === "string" && url.includes("/flyer-preview")) {
+    return {
+      ok: true,
+      json: async () => ({ success: true, data: flyerPreviewPayload }),
+    };
+  }
+  return { ok: true, json: async () => ({ success: true, data: payload }) };
+});
 
 function renderDialog() {
   return render(
@@ -158,7 +173,7 @@ describe("ShareMeetingDialog", () => {
       await screen.findByText("2027 Open Enrollment Meeting"),
     ).toBeInTheDocument();
     expect(screen.getByTestId("share-copy-primary")).toHaveTextContent(
-      "Copy for Email",
+      "Copy email",
     );
 
     const flyer = screen.getByTestId(
@@ -231,6 +246,22 @@ describe("ShareMeetingDialog", () => {
     ).toHaveAttribute("data-state", "checked");
   });
 
+  it("previews a flyer from the resource list", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+
+    await screen.findByText("2027 Open Enrollment Meeting");
+    await user.click(
+      screen.getByTestId("share-resource-preview-flyer:flyer-1"),
+    );
+
+    expect(await screen.findByTestId("share-flyer-preview")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/marketing/assets/flyer-1/flyer-preview",
+      expect.objectContaining({ credentials: "same-origin" }),
+    );
+  });
+
   it("has no format chooser and always copies the branded email", async () => {
     renderDialog();
 
@@ -242,7 +273,7 @@ describe("ShareMeetingDialog", () => {
       screen.queryByTestId("share-format-calendar"),
     ).not.toBeInTheDocument();
     expect(screen.getByTestId("share-copy-primary")).toHaveTextContent(
-      "Copy for Email",
+      "Copy email",
     );
   });
 

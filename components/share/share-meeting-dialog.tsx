@@ -8,6 +8,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  Eye,
   FileText,
   Image as ImageIcon,
   Link as LinkIcon,
@@ -35,6 +36,10 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ScaledPreviewFrame } from "@/components/ui/scaled-preview-frame";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  FlyerPreview,
+  type FlyerPreviewProps,
+} from "@/components/pages/marketing/flyer-templates";
 import { cn } from "@/lib/utils";
 import {
   buildComposeText,
@@ -137,6 +142,11 @@ export function ShareMeetingDialog({
   const [selectedContactIds, setSelectedContactIds] = useState<string[] | null>(
     null,
   );
+  /** The flyer whose template is open in the preview dialog. */
+  const [flyerPreviewOpen, setFlyerPreviewOpen] = useState(false);
+  const [flyerPreviewLoading, setFlyerPreviewLoading] = useState(false);
+  const [flyerPreviewProps, setFlyerPreviewProps] =
+    useState<FlyerPreviewProps | null>(null);
   const previewRef = useRef<HTMLIFrameElement | null>(null);
   /**
    * The preview is a real document, so its own `scrollHeight` is the only way to
@@ -173,6 +183,8 @@ export function ShareMeetingDialog({
     setSelectedContactIds(null);
     setComposeCopyState("idle");
     setCreatingDraft(null);
+    setFlyerPreviewOpen(false);
+    setFlyerPreviewProps(null);
   }, [meetingId]);
 
   // Let the "Copied" state fall back to the normal label on its own.
@@ -284,6 +296,35 @@ export function ShareMeetingDialog({
         body: composeBody,
       })
     : "#";
+  /** Load one saved flyer's template props and show them in a dialog. */
+  const openFlyerPreview = useCallback(async (resourceId: string) => {
+    const assetId = resourceId.replace(/^flyer:/, "");
+    setFlyerPreviewOpen(true);
+    setFlyerPreviewProps(null);
+    setFlyerPreviewLoading(true);
+    try {
+      const response = await fetch(
+        `/api/marketing/assets/${assetId}/flyer-preview`,
+        { credentials: "same-origin" },
+      );
+      const body = (await response.json().catch(() => ({}))) as {
+        data?: FlyerPreviewProps;
+        error?: string;
+      };
+      if (!response.ok || !body.data) {
+        toast.error(body.error || "Couldn't load the flyer preview");
+        setFlyerPreviewOpen(false);
+        return;
+      }
+      setFlyerPreviewProps(body.data);
+    } catch {
+      toast.error("Couldn't load the flyer preview");
+      setFlyerPreviewOpen(false);
+    } finally {
+      setFlyerPreviewLoading(false);
+    }
+  }, []);
+
   /** Read the rendered document's height after every (re)load of the srcdoc. */
   const measurePreview = useCallback(() => {
     try {
@@ -432,7 +473,7 @@ export function ShareMeetingDialog({
           key={provider}
           type="button"
           size="sm"
-          className="w-48 justify-center gap-1.5 whitespace-nowrap"
+          className="w-44 justify-center gap-1.5 whitespace-nowrap"
           onClick={() => void handleCreateDraft(provider)}
           disabled={busy}
           data-testid={`share-create-draft-${provider}`}
@@ -455,7 +496,7 @@ export function ShareMeetingDialog({
         asChild
         size="sm"
         variant="outline"
-        className="w-48 justify-center gap-1.5 whitespace-nowrap"
+        className="w-44 justify-center gap-1.5 whitespace-nowrap"
       >
         <a
           href={`/api/mailbox/connect/${provider}?returnTo=/communications/meetings`}
@@ -468,7 +509,7 @@ export function ShareMeetingDialog({
     );
   };
 
-  const primaryLabel = "Copy for Email";
+  const primaryLabel = "Copy email";
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -686,10 +727,11 @@ export function ShareMeetingDialog({
                     const checked = selectedSet.has(resource.id);
                     return (
                       <li key={resource.id}>
+                        <div className="flex items-start gap-1.5">
                         <label
                           htmlFor={`share-resource-${resource.id}`}
                           className={cn(
-                            "flex cursor-pointer items-start gap-3 rounded-lg border p-2.5 transition-colors",
+                            "flex flex-1 cursor-pointer items-start gap-3 rounded-lg border p-2.5 transition-colors",
                             checked
                               ? "border-accent-blue/40 bg-accent-blue/5"
                               : "border-border/60 hover:border-accent-blue/30",
@@ -716,6 +758,19 @@ export function ShareMeetingDialog({
                             </span>
                           </span>
                         </label>
+                        {resource.kind === "flyer" && (
+                          <button
+                            type="button"
+                            onClick={() => void openFlyerPreview(resource.id)}
+                            data-testid={`share-resource-preview-${resource.id}`}
+                            title="Preview flyer"
+                            className="mt-1 inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-border/60 px-2 text-xs font-medium text-muted-foreground transition-colors hover:border-accent-blue/40 hover:text-foreground"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            Preview
+                          </button>
+                        )}
+                        </div>
                       </li>
                     );
                   })}
@@ -777,14 +832,15 @@ export function ShareMeetingDialog({
             >
               {composeCopyState === "copied"
                 ? "Design copied. Paste it into the open draft with Ctrl+A, Ctrl+V."
-                : "Clipboard blocked. Use Copy for Email instead."}
+                : "Clipboard blocked. Use Copy email instead."}
             </p>
           )}
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 sm:flex-nowrap">
             <Button
               type="button"
               size="sm"
-              className="w-48 justify-center gap-1.5 whitespace-nowrap"
+              variant="outline"
+              className="w-44 justify-center gap-1.5 whitespace-nowrap"
               onClick={() => void handleCopy()}
               disabled={!content}
               data-testid="share-copy-primary"
@@ -803,7 +859,7 @@ export function ShareMeetingDialog({
                 asChild
                 size="sm"
                 variant="outline"
-                className="w-48 justify-center gap-1.5 whitespace-nowrap"
+                className="w-44 justify-center gap-1.5 whitespace-nowrap"
               >
                 <a
                   href={outlookWebUrl}
@@ -814,7 +870,7 @@ export function ShareMeetingDialog({
                   data-testid="share-open-outlook-web"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
-                  Outlook on the web
+                  Outlook web draft
                 </a>
               </Button>
             )}
@@ -822,6 +878,32 @@ export function ShareMeetingDialog({
         </DialogFooter>
         )}
       </DialogContent>
+
+      <Dialog open={flyerPreviewOpen} onOpenChange={setFlyerPreviewOpen}>
+        <DialogContent
+          className="max-h-[92vh] max-w-2xl overflow-y-auto"
+          data-testid="share-flyer-preview"
+        >
+          <DialogHeader>
+            <DialogTitle>Flyer preview</DialogTitle>
+            <DialogDescription>
+              The flyer recipients open from the email.
+            </DialogDescription>
+          </DialogHeader>
+          {flyerPreviewLoading || !flyerPreviewProps ? (
+            <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Loading the flyer…
+            </div>
+          ) : (
+            <FlyerPreview
+              {...flyerPreviewProps}
+              flyerTemplate={flyerPreviewProps.flyerTemplate}
+              className="mx-auto h-auto w-full max-w-[560px] rounded-lg shadow-lg"
+            />
+          )}
+        </DialogContent>
+      </Dialog>
     </Dialog>
   );
 }

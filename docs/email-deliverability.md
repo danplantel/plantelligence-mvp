@@ -103,8 +103,9 @@ Rules of thumb:
 The dialog does not send mail itself. It only ever produces content for the
 advisor's own mailbox:
 
-- **Copy for Email** — the branded email HTML and its plain-text twin go to the
-  clipboard; the button lives in the dialog footer next to the draft actions.
+- **Copy email** — the branded email HTML and its plain-text twin go to the
+  clipboard; the button is the outlined fallback in the dialog footer, next to the
+  draft actions.
 - **Plain draft: Outlook / Gmail** — a `mailto:` / Gmail compose deep link with a
   short text summary, while the designed email is copied to the clipboard for
   Ctrl+A, Ctrl+V in the draft body.
