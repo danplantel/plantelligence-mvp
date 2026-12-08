@@ -1,0 +1,355 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  buildComposeText,
+  buildShareContent,
+  buildSubject,
+  escapeHtml,
+  normalizeHexColor,
+  readableTextColor,
+  selectResources,
+} from "../content";
+import type { MeetingSharePayload, ShareResource } from "../types";
+
+const resources: ShareResource[] = [
+  {
+    id: "document:doc-1",
+    kind: "document",
+    title: "Open Enrollment Flyer",
+    description: "Important dates and enrollment details.",
+    url: "https://portal.example/acme/api/documents/doc-1/view?clientSlug=acme",
+    ctaLabel: "View PDF",
+  },
+  {
+    id: "video:vid-1",
+    kind: "video",
+    title: "Your 401(k) Retirement Plan",
+    url: "https://portal.example/acme/retirement",
+    ctaLabel: "Watch Video",
+  },
+];
+
+function buildPayload(
+  overrides: Partial<MeetingSharePayload> = {},
+): MeetingSharePayload {
+  return {
+    meeting: {
+      id: "meeting-1",
+      title: "2027 Open Enrollment Meeting",
+      meetingType: "Open Enrollment",
+      dateLabel: "Thursday, December 10, 2026",
+      dateIso: "2026-12-10",
+      timeLabel: "12:00 PM PT",
+      duration: "30 minutes",
+      durationMinutes: 30,
+      format: "Virtual",
+      platform: "Microsoft Teams",
+      joinUrl: "https://teams.example/join/123",
+      audience: "Precision Optical Employees",
+      description: "Please join us for our upcoming benefits education meeting.",
+      timezone: "America/Los_Angeles",
+      startAtUtcIso: "2026-12-10T20:00:00.000Z",
+    },
+    branding: {
+      organizationName: "Waypoint Financial Advisors",
+      companyName: "Precision Optical",
+      brandColor: "#1F3A60",
+      secondaryColor: "#C9A961",
+    },
+    resources,
+    portalUrl: "https://portal.example/acme",
+    portalResourcesUrl: "https://portal.example/acme/news-events",
+    icsPath: "/api/meetings/meeting-1/ics",
+    ...overrides,
+  };
+}
+
+// Assembled from a unicode-escaped ampersand so this source contains no
+// literal entity sequences (some tools normalise those on write).
+const AMP = "\u0026";
+
+describe("escapeHtml", () => {
+  it("escapes markup so a meeting title cannot break out of the email", () => {
+    expect(escapeHtml("<script>alert(1)</script> & 'quoted'")).toBe(
+      `${AMP}lt;script${AMP}gt;alert(1)${AMP}lt;/script${AMP}gt; ${AMP}amp; ${AMP}#39;quoted${AMP}#39;`,
+    );
+  });
+
+  it("leaves plain text untouched", () => {
+    expect(escapeHtml("Open Enrollment")).toBe("Open Enrollment");
+  });
+});
+
+describe("normalizeHexColor / readableTextColor", () => {
+  it("accepts 3- and 6-digit hex and rejects anything else", () => {
+    expect(normalizeHexColor("#abc", "#000000")).toBe("#abc");
+    expect(normalizeHexColor("#1F3A60", "#000000")).toBe("#1F3A60");
+    expect(normalizeHexColor("red", "#000000")).toBe("#000000");
+    expect(normalizeHexColor("url(javascript:1)", "#000000")).toBe("#000000");
+    expect(normalizeHexColor(null, "#123456")).toBe("#123456");
+  });
+
+  it("switches ink on pale brand colours", () => {
+    expect(readableTextColor("#1F3A60")).toBe("#FFFFFF");
+    expect(readableTextColor("#FFF8DC")).toBe("#111827");
+  });
+});
+
+describe("selectResources", () => {
+  it("means 'all' when no selection is supplied", () => {
+    expect(selectResources(resources, undefined)).toHaveLength(2);
+  });
+
+  it("keeps only the ticked resources", () => {
+    expect(selectResources(resources, ["video:vid-1"])).toEqual([resources[1]]);
+    expect(selectResources(resources, [])).toEqual([]);
+  });
+});
+
+describe("buildSubject", () => {
+  it("names the employer on an email but keeps the invite subject pure", () => {
+    const payload = buildPayload();
+    expect(buildSubject(payload, "email")).toBe(
+      "2027 Open Enrollment Meeting — Precision Optical",
+    );
+    expect(buildSubject(payload, "calendar")).toBe("2027 Open Enrollment Meeting");
+  });
+});
+
+describe("brand ink", () => {
+  // The tinted band belongs to the calendar invitation; the email is plain.
+  it("puts brand-coloured type on a light brand tint in the calendar invite", () => {
+    const { html } = buildShareContent(buildPayload(), {
+      channel: "calendar",
+    });
+
+    // 10%-brand tint of #1F3A60.
+    expect(html).toContain('bgcolor="#E9EBEF"');
+    // Brand ink declared on the div and the legacy <font>.
+    expect(html).toContain('<font color="#1F3A60" style="color:#1F3A60;">');
+    // Solid brand rule keeps the brand visible under the tinted band.
+    expect(html).toContain("background-color:#1F3A60");
+    // Nothing depends on white-on-dark any more, so no client can strand white
+    // text on a lightened band.
+    expect(html).not.toContain("color:#FFFFFF");
+  });
+
+  it("uses near-black lettering on a pale brand", () => {
+    const payload = buildPayload({
+      branding: {
+        ...buildPayload().branding,
+        brandColor: "#FFF8DC",
+        secondaryColor: "#C9A961",
+      },
+    });
+    const { html } = buildShareContent(payload, { channel: "calendar" });
+
+    expect(html).toContain('<font color="#111827" style="color:#111827;">');
+    expect(html).not.toContain('<font color="#FFF8DC"');
+  });
+
+  it("falls back to the standard navy when the stored colour is not a hex value", () => {
+    const payload = buildPayload({
+      branding: {
+        ...buildPayload().branding,
+        brandColor: "hsl(210 52% 25%)",
+      },
+    });
+    const { html } = buildShareContent(payload, { channel: "calendar" });
+
+    expect(html).toContain('bgcolor="#E9EBEF"');
+    expect(html).toContain('<font color="#1F3A60"');
+  });
+
+  it("never leaves white text anywhere in either format", () => {
+    for (const channel of ["email", "calendar"] as const) {
+      const { html } = buildShareContent(buildPayload(), { channel });
+      expect(html).not.toContain('<font color="#FFFFFF"');
+      // `background-color:#FFFFFF` is fine; white TEXT colour is not.
+      expect(html).not.toContain(";color:#FFFFFF");
+    }
+  });
+});
+
+describe("buildShareContent — email", () => {
+  it("renders a plain, personal email with brand-coloured accents", () => {
+    const { subject, html } = buildShareContent(buildPayload(), {
+      channel: "email",
+    });
+
+    expect(subject).toContain("Precision Optical");
+    expect(html).toContain("<!DOCTYPE html>");
+    expect(html).toContain("Waypoint Financial Advisors");
+    expect(html).toContain("2027 Open Enrollment Meeting");
+    expect(html).toContain("Precision Optical");
+    expect(html).toContain("Thursday, December 10, 2026");
+    // Brand colour is carried by type and links, not by a template shell.
+    expect(html).toContain("color:#1F3A60");
+    // Deliberately no table layout, background blocks, images or hidden text —
+    // that template shape is what providers file as bulk/promotional mail.
+    expect(html).not.toContain("<table");
+    expect(html).not.toContain("bgcolor");
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("display:none");
+  });
+
+  it("always says something, even when the meeting has no description", () => {
+    const payload = buildPayload({
+      meeting: { ...buildPayload().meeting, description: undefined },
+    });
+    const { html, text } = buildShareContent(payload, { channel: "email" });
+
+    expect(html).toContain("Please join us for our upcoming benefits education meeting.");
+    expect(text).toContain("Please join us for our upcoming benefits education meeting.");
+  });
+
+  it("links each resource by name and points at the portal", () => {
+    const { html } = buildShareContent(buildPayload(), { channel: "email" });
+
+    expect(html).toContain("Open Enrollment Flyer");
+    expect(html).toContain("Your 401(k) Retirement Plan");
+    expect(html).toContain(
+      'href="https://portal.example/acme/api/documents/doc-1/view?clientSlug=acme"',
+    );
+    expect(html).toContain("https://portal.example/acme/news-events");
+  });
+
+  it("drops unticked resources and hides the section when none remain", () => {
+    const onlyVideo = buildShareContent(buildPayload(), {
+      channel: "email",
+      resourceIds: ["video:vid-1"],
+    });
+    expect(onlyVideo.html).toContain("Your 401(k) Retirement Plan");
+    expect(onlyVideo.html).not.toContain("Open Enrollment Flyer");
+
+    const none = buildShareContent(buildPayload(), {
+      channel: "email",
+      resourceIds: [],
+    });
+    expect(none.html).not.toContain("Meeting Resources");
+    expect(none.text).not.toContain("Meeting Resources");
+  });
+
+  it("adds a join link for virtual meetings and escapes it", () => {
+    const { html } = buildShareContent(buildPayload(), { channel: "email" });
+    expect(html).toContain('href="https://teams.example/join/123"');
+    // Short label, not the raw URL — Teams links are too long to display.
+    expect(html).toContain(">Join the meeting</a>");
+  });
+
+  it("escapes user-controlled fields", () => {
+    const payload = buildPayload({
+      meeting: {
+        ...buildPayload().meeting,
+        title: 'Open <img src=x onerror="alert(1)"> Enrollment',
+        description: "A & B",
+      },
+    });
+    const { html, text } = buildShareContent(payload, { channel: "email" });
+
+    expect(html).not.toContain("<img src=x");
+    expect(html).toContain(`${AMP}lt;img src=x`);
+    expect(html).toContain(`${AMP}amp; B`);
+    expect(text).toContain("A & B");
+  });
+
+  it("produces a plain-text twin that needs no HTML client", () => {
+    const { text } = buildShareContent(buildPayload(), { channel: "email" });
+
+    expect(text).toContain("2027 Open Enrollment Meeting");
+    expect(text).toContain("Precision Optical · Thursday, December 10, 2026");
+    expect(text).toContain("- Open Enrollment Flyer");
+    expect(text).toContain(
+      "View PDF: https://portal.example/acme/api/documents/doc-1/view?clientSlug=acme",
+    );
+    expect(text).toContain("View all meeting resources:");
+    expect(text).toContain("Powered by PlanTelligence");
+    expect(text).not.toContain("<");
+  });
+});
+
+describe("buildComposeText", () => {
+  it("stays small enough for a mail compose URL and keeps both links", () => {
+    const text = buildComposeText(buildPayload());
+
+    expect(text.length).toBeLessThan(700);
+    expect(text).toContain(
+      "Open the portal: https://portal.example/acme/news-events",
+    );
+    expect(text).toContain("Join: https://teams.example/join/123");
+    expect(text).not.toContain("Open Enrollment Flyer");
+  });
+
+  it("shortens a long description instead of blowing the URL limit", () => {
+    const payload = buildPayload({
+      meeting: {
+        ...buildPayload().meeting,
+        description: "word ".repeat(100),
+      },
+    });
+    const text = buildComposeText(payload);
+
+    expect(text.length).toBeLessThan(800);
+    expect(text).toContain("…");
+  });
+});
+
+describe("buildShareContent — plain text", () => {
+  it("keeps only the join and portal URLs and names the resources", () => {
+    const { subject, html, text } = buildShareContent(buildPayload(), {
+      channel: "plain",
+    });
+
+    expect(subject).toContain("Precision Optical");
+    expect(text).toContain("When: Thursday, December 10, 2026");
+    expect(text).toContain("Where: Microsoft Teams");
+    expect(text).toContain("Join the meeting: https://teams.example/join/123");
+    expect(text).toContain("- Open Enrollment Flyer");
+    expect(text).toContain(
+      "Open the portal: https://portal.example/acme/news-events",
+    );
+    // Text-only mode deliberately omits per-resource links.
+    expect(text).not.toContain("/api/documents/");
+    expect(text).not.toContain("<");
+    // The preview is escaped text, not a second HTML email.
+    expect(html).toContain("Open the portal");
+    expect(html).not.toContain("<table");
+    expect(html).not.toContain("<img");
+  });
+});
+
+describe("buildShareContent — calendar invitation", () => {
+  it("leads with the logistics rather than the marketing copy", () => {
+    const { html, text } = buildShareContent(buildPayload(), {
+      channel: "calendar",
+    });
+
+    expect(html).toContain("When");
+    expect(html).toContain("Where");
+    expect(html).toContain("Audience");
+    expect(html).toContain("Microsoft Teams");
+    expect(text).toContain("Meeting details");
+    expect(text).toContain("Where: Microsoft Teams");
+  });
+
+  it("uses the meeting title as the subject", () => {
+    const { subject } = buildShareContent(buildPayload(), {
+      channel: "calendar",
+    });
+    expect(subject).toBe("2027 Open Enrollment Meeting");
+  });
+
+  it("falls back to the format when no location or platform is set", () => {
+    const payload = buildPayload({
+      meeting: {
+        ...buildPayload().meeting,
+        platform: undefined,
+        joinUrl: undefined,
+        format: "In-Person",
+        location: "1 Main St, Austin, TX, 78701",
+      },
+    });
+    const { text } = buildShareContent(payload, { channel: "calendar" });
+    expect(text).toContain("Where: 1 Main St, Austin, TX, 78701");
+  });
+});

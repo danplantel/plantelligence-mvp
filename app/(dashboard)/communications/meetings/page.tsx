@@ -62,6 +62,7 @@ import {
   Loader2,
   Eye,
   LayoutGrid,
+  Share2,
 } from "lucide-react";
 import { format, addDays, startOfDay, isBefore } from "date-fns";
 import {
@@ -104,6 +105,7 @@ import { VideosCardSection } from "@/components/pages/client-portal/sections/vid
 import { resolveRsvpUrl } from "@/lib/meetings/meeting-schedule-shared";
 import { PlanChangeLoadingDialog } from "@/components/ui/plan-change-loading-dialog";
 import { ScaledPreviewFrame } from "@/components/ui/scaled-preview-frame";
+import { ShareMeetingDialog } from "@/components/share/share-meeting-dialog";
 
 interface Meeting {
   id: string;
@@ -616,6 +618,10 @@ export default function MeetingsPage() {
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [meetingToDelete, setMeetingToDelete] = useState<{ id: string; title: string } | null>(null);
   const [postSaveDialogOpen, setPostSaveDialogOpen] = useState(false);
+  /** Meeting whose "Share Meeting & Resources" dialog is open, if any. */
+  const [shareMeetingId, setShareMeetingId] = useState<string | null>(null);
+  /** Id of the meeting just created, so the success dialog can offer Share. */
+  const [createdMeetingId, setCreatedMeetingId] = useState<string | null>(null);
   /**
    * The post-save dialog walks three steps: the meeting was created → pick what
    * the duplicate may change → fill in those changes. "created" and "choose" are
@@ -712,6 +718,23 @@ export default function MeetingsPage() {
     }
   }, [searchParams, clients]);
   const meetingsStickyInit = useRef(false);
+  /** One-shot toast for the mailbox OAuth return (?mailbox=google / ?mailbox_error=…). */
+  const mailboxToastHandled = useRef(false);
+  useEffect(() => {
+    if (mailboxToastHandled.current) return;
+    const connected = searchParams.get("mailbox");
+    const error = searchParams.get("mailbox_error");
+    if (!connected && !error) return;
+    mailboxToastHandled.current = true;
+    if (connected) {
+      toast.success(
+        `${connected === "google" ? "Gmail" : "Outlook"} connected`,
+      );
+    }
+    if (error) {
+      toast.error(`Mailbox connection failed: ${error.replace(/_/g, " ")}`);
+    }
+  }, [searchParams]);
   useEffect(() => {
     if (clients.length === 0 || meetingsStickyInit.current) return;
     const idFromUrl = searchParams.get("planId")?.trim() || searchParams.get("clientId")?.trim();
@@ -981,7 +1004,7 @@ export default function MeetingsPage() {
       if (response.ok) {
         toast.success(isEditing ? "Meeting updated successfully!" : "Meeting created successfully!");
         if (isEditing) { setFormData({ ...DEFAULT_MEETING_FORM_DATA, meetingType: formData.meetingType, client: formData.client, clientId: formData.clientId }); setStartTimeText(""); setEndTimeText(""); setErrors({}); setTimeConflictWarning(""); setHasConfirmedConflict(false); setEditingMeetingId(null); setMeetingModalOpen(false); }
-        else { createdMeetingData.current = { ...formData }; resetMeetingForm(); setMeetingModalOpen(false); setPostSaveView("created"); setPostSaveDialogOpen(true); }
+        else { createdMeetingData.current = { ...formData }; setCreatedMeetingId(result?.data?.id ?? null); resetMeetingForm(); setMeetingModalOpen(false); setPostSaveView("created"); setPostSaveDialogOpen(true); }
         await fetchMeetings();
       } else {
         const message = result.error || `Failed to ${isEditing ? "update" : "create"} meeting`;
@@ -1464,7 +1487,7 @@ export default function MeetingsPage() {
                               </div>
                             )}
                           </div>
-                          <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="h-7 w-7 p-0 shrink-0 opacity-50"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onClick={() => handleEditMeeting(meeting)}><Edit className="mr-2 h-4 w-4" />Edit</DropdownMenuItem><DropdownMenuItem onClick={() => handleDuplicateMeeting(meeting)}><Copy className="mr-2 h-4 w-4" />Duplicate</DropdownMenuItem><DropdownMenuItem onClick={() => handleDeleteMeeting(meeting)} className="text-destructive dark:text-red-500"><Trash2 className="mr-2 h-4 w-4" />Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu>
+                          <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="h-7 w-7 p-0 shrink-0 opacity-50"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onClick={() => setShareMeetingId(meeting.id)}><Share2 className="mr-2 h-4 w-4" />Share</DropdownMenuItem><DropdownMenuItem onClick={() => handleEditMeeting(meeting)}><Edit className="mr-2 h-4 w-4" />Edit</DropdownMenuItem><DropdownMenuItem onClick={() => handleDuplicateMeeting(meeting)}><Copy className="mr-2 h-4 w-4" />Duplicate</DropdownMenuItem><DropdownMenuItem onClick={() => handleDeleteMeeting(meeting)} className="text-destructive dark:text-red-500"><Trash2 className="mr-2 h-4 w-4" />Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu>
                         </div>
                         <div className="grid grid-cols-2 gap-x-4 gap-y-3 mb-3 pl-1">
                           <div className="space-y-1"><div className="flex items-center gap-1.5 text-[11px] text-muted-foreground"><Calendar className="h-3 w-3 shrink-0" /><span className="font-medium uppercase tracking-wider">Date</span></div><div className="text-xs font-semibold pl-[18px]">{meetingDate}</div><div className="text-[11px] text-muted-foreground pl-[18px]">{formatTime12h(meeting.time)}{meeting.timezone && <span className="text-[10px] ml-1 opacity-75">({getTimezoneAbbr(meeting.timezone)})</span>}</div></div>
@@ -1838,10 +1861,23 @@ export default function MeetingsPage() {
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter className="gap-2">
+                {createdMeetingId && (
+                  <Button
+                    variant="outline"
+                    className="gap-1.5"
+                    onClick={() => {
+                      setShareMeetingId(createdMeetingId);
+                      setPostSaveDialogOpen(false);
+                    }}
+                  >
+                    <Share2 className="h-4 w-4" />
+                    Share meeting
+                  </Button>
+                )}
                 <Button variant="outline" onClick={startDuplicate}>
                   Yes, duplicate
                 </Button>
-                <Button onClick={() => { resetMeetingForm(); setPostSaveDialogOpen(false); }}>
+                <Button onClick={() => { resetMeetingForm(); setPostSaveDialogOpen(false); setCreatedMeetingId(null); }}>
                   No
                 </Button>
               </DialogFooter>
@@ -2274,6 +2310,7 @@ export default function MeetingsPage() {
         onEdit={handleDrawerEdit}
         onDuplicate={handleDrawerDuplicate}
         onDelete={handleDrawerDelete}
+        onShare={(meeting) => setShareMeetingId(meeting.id)}
       />
 
       {/* Delete Confirmation Dialog */}
@@ -2287,6 +2324,15 @@ export default function MeetingsPage() {
         cancelText="Cancel"
         variant="destructive"
         isLoading={!!deletingMeetingId}
+      />
+
+      {/* Share Meeting & Resources — the Copy for Email / Calendar Invite flow */}
+      <ShareMeetingDialog
+        open={Boolean(shareMeetingId)}
+        onOpenChange={(open) => {
+          if (!open) setShareMeetingId(null);
+        }}
+        meetingId={shareMeetingId}
       />
 
       {/* Loading dialog shown while the selected plan's data is loading */}

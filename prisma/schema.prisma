@@ -146,6 +146,34 @@ model User {
   // canonical order (see `DirectThread`).
   directThreadsAsA DirectThread[] @relation("DirectThreadParticipantA")
   directThreadsAsB DirectThread[] @relation("DirectThreadParticipantB")
+  /// Mailbox OAuth connections used to create branded drafts (Gmail / Microsoft 365).
+  mailboxConnections MailboxConnection[]
+}
+
+// Per-advisor OAuth connection to a mail provider, used ONLY to create a draft in
+// that advisor's own mailbox (Gmail drafts / Microsoft Graph messages). Login
+// sessions stay credential/JWT based; these tokens are separate, scoped to the
+// mail-compose permission, and encrypted at rest (see lib/mailbox/crypto.ts).
+model MailboxConnection {
+  id           String   @id @default(cuid())
+  userId       String
+  /// "google" | "microsoft"
+  provider     String
+  /// The mailbox address reported by the provider (shown in the UI).
+  email        String
+  /// AES-256-GCM encrypted access token.
+  accessToken  String
+  /// AES-256-GCM encrypted refresh token (null when the provider only issued a code-flow token).
+  refreshToken String?
+  expiresAt    DateTime
+  scope        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, provider])
+  @@index([userId])
 }
 
 // Advisor-authored dashboard tasks. System-generated tasks are derived from plan state at

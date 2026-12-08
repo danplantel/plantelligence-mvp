@@ -13,6 +13,7 @@ import {
   Link as LinkIcon,
   MapPin,
   Plus,
+  Share2,
   Trash2,
   Users,
   Video,
@@ -75,6 +76,8 @@ interface MeetingDayDrawerProps {
   onEdit?: (meeting: DayDrawerMeeting) => void;
   onDuplicate?: (meeting: DayDrawerMeeting) => void;
   onDelete?: (meeting: DayDrawerMeeting) => void;
+  /** Open the "Share Meeting & Resources" dialog (Copy for Email). */
+  onShare?: (meeting: DayDrawerMeeting) => void;
 }
 
 const STATUS_BADGE: Record<string, string> = {
@@ -129,6 +132,7 @@ export function MeetingDayDrawer({
   onEdit,
   onDuplicate,
   onDelete,
+  onShare,
 }: MeetingDayDrawerProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
@@ -334,7 +338,21 @@ export function MeetingDayDrawer({
                           </div>
                         )}
 
-                        <div className="flex items-center gap-2 border-t border-border/60 pt-3">
+                        <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
+                          {onShare && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="gap-1.5 flex-1"
+                              onClick={() => {
+                                setExpandedId(null);
+                                onShare(m);
+                              }}
+                            >
+                              <Share2 className="h-3.5 w-3.5" />
+                              Share
+                            </Button>
+                          )}
                           {onEdit && (
                             <Button
                               variant="outline"

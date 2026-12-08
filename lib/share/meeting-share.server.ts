@@ -1,0 +1,301 @@
+import { format } from "date-fns";
+
+import { toScheduleDayKey } from "@/lib/date";
+import {
+  getBenefitPortalSegment,
+  getBenefitsHubAbsoluteUrl,
+} from "@/lib/marketing/hub-url";
+import { getRequestOrigin } from "@/lib/marketing/host";
+import { computeStartAtUtc } from "@/lib/meeting-start-at";
+import {
+  formatTime12h,
+  getTimezoneAbbr,
+} from "@/lib/meetings/meeting-schedule-shared";
+import prisma from "@/lib/prisma";
+import { resolvePlanAccess } from "@/lib/teammates/access.server";
+
+import { buildShareContacts } from "./contacts";
+import { durationMinutesFromLabel } from "./ics";
+import type {
+  MeetingSharePayload,
+  ShareResource,
+} from "./types";
+
+/**
+ * How many of each resource kind one share offers.
+ *
+ * Kept small on purpose: a pasted email with a handful of outbound links is far
+ * more likely to be filtered as bulk mail, and the design's own mock lists three
+ * resources. Anything beyond this stays one click away on the plan's
+ * "View all meeting resources" page.
+ */
+const MAX_DOCUMENTS = 3;
+const MAX_VIDEOS = 2;
+const MAX_FLYERS = 3;
+
+/** `Video.pagePlacement` values that are already portal route segments. */
+const PORTAL_PLACEMENT_SEGMENTS = new Set([
+  "retirement",
+  "health-insurance",
+  "life-insurance",
+  "wellness-programs",
+]);
+
+export type MeetingShareLoadResult =
+  | { ok: true; payload: MeetingSharePayload }
+  | { ok: false; status: 401 | 404 };
+
+function trimOrEmpty(value: string | null | undefined): string {
+  return (value || "").trim();
+}
+
+function isHttpUrl(value: string | null | undefined): boolean {
+  const trimmed = trimOrEmpty(value);
+  return /^https?:\/\//i.test(trimmed);
+}
+
+/** Absolute plan hub URL, falling back to the request origin in local/dev. */
+function resolvePortalUrl(slug: string, origin: string): string {
+  try {
+    return getBenefitsHubAbsoluteUrl(slug);
+  } catch {
+    return `${origin.replace(/\/$/, "")}/${encodeURIComponent(slug)}`;
+  }
+}
+
+/**
+ * Everything the share dialog needs about ONE meeting.
+ *
+ * Authorization mirrors `GET /api/clients/[id]/meetings`: the caller must be the
+ * plan owner or an assigned teammate with `meetings` view access. A denial is
+ * reported as 404 so the route never confirms that an unassigned meeting exists.
+ */
+export async function loadMeetingSharePayload(input: {
+  meetingId: string;
+  userId: string;
+  /** Request headers, used to derive the public origin when no root domain is set. */
+  headers: { get(name: string): string | null };
+  /** Fallback origin (the request URL's origin). */
+  fallbackOrigin: string;
+}): Promise<MeetingShareLoadResult> {
+  const meeting = await prisma.meeting.findUnique({
+    where: { id: input.meetingId },
+    include: { clientRecord: true },
+  });
+  if (!meeting) return { ok: false, status: 404 };
+
+  // Legacy rows created before plan-scoped meetings stored only the company name.
+  let client = meeting.clientRecord;
+  if (!client) {
+    if (meeting.clientId) return { ok: false, status: 404 };
+    if (meeting.userId !== input.userId) return { ok: false, status: 404 };
+    client = await prisma.client.findFirst({
+      where: { userId: input.userId, companyName: meeting.client },
+    });
+  }
+  if (!client) return { ok: false, status: 404 };
+
+  const access = await resolvePlanAccess({
+    userId: input.userId,
+    clientIdOrSlug: client.id,
+    permission: "meetings",
+    level: "view",
+  });
+  if (!access.allowed) return { ok: false, status: 404 };
+
+  const origin = (
+    getRequestOrigin(input.headers) || input.fallbackOrigin
+  ).replace(/\/$/, "");
+  const slug = trimOrEmpty(client.slug) || client.id;
+  const portalUrl = resolvePortalUrl(slug, origin);
+  const portalResourcesUrl = `${portalUrl}/news-events`;
+
+  const [owner, documentRows, videoRows, flyerRows] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: client.userId },
+      select: { organizationName: true },
+    }),
+    prisma.document.findMany({
+      where: { clientId: client.id },
+      orderBy: [{ sortOrder: "asc" }, { uploadedAt: "desc" }],
+      select: {
+        id: true,
+        title: true,
+        fileName: true,
+        fileUrl: true,
+        storageKey: true,
+        shortDescription: true,
+        archivedAt: true,
+      },
+    }),
+    prisma.video.findMany({
+      where: { clientId: client.id },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        videoUrl: true,
+        pagePlacement: true,
+      },
+    }),
+    prisma.marketingFlyer.findMany({
+      where: { clientId: client.id },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        title: true,
+        headline: true,
+        pdfStorageKey: true,
+        pngStorageKey: true,
+        archivedAt: true,
+      },
+    }),
+  ]);
+
+  const resources: ShareResource[] = [];
+
+  for (const document of documentRows) {
+    if (resources.length >= MAX_DOCUMENTS) break;
+    if (document.archivedAt != null) continue;
+    const hasFile =
+      trimOrEmpty(document.fileUrl) || trimOrEmpty(document.storageKey);
+    if (!hasFile) continue;
+
+    const title =
+      trimOrEmpty(document.title) || trimOrEmpty(document.fileName) || "Document";
+    const description = trimOrEmpty(document.shortDescription);
+    resources.push({
+      id: `document:${document.id}`,
+      kind: "document",
+      title,
+      ...(description ? { description } : {}),
+      // A clean, branded portal path rather than the `/api/…?clientSlug=…`
+      // viewer URL: recipients (and spam filters) see a link that belongs to the
+      // plan's own portal. The route forwards to the viewer.
+      url: `${portalUrl}/resources/${document.id}`,
+      ctaLabel: "View PDF",
+    });
+  }
+
+  let videoCount = 0;
+  for (const video of videoRows) {
+    if (videoCount >= MAX_VIDEOS) break;
+    const videoUrl = trimOrEmpty(video.videoUrl);
+    if (!videoUrl) continue;
+    videoCount += 1;
+
+    // Plan videos play inside the branded portal, so point at the page that hosts
+    // them. `pagePlacement` usually already IS a portal segment ("retirement",
+    // "health-insurance", …); the helper only handles benefit-category spellings.
+    const placement = trimOrEmpty(video.pagePlacement);
+    const segment = PORTAL_PLACEMENT_SEGMENTS.has(placement)
+      ? placement
+      : getBenefitPortalSegment(placement, null);
+    const description = trimOrEmpty(video.description);
+    resources.push({
+      id: `video:${video.id}`,
+      kind: "video",
+      title: trimOrEmpty(video.title) || "Video",
+      ...(description ? { description } : {}),
+      url: segment ? `${portalUrl}/${segment}` : portalResourcesUrl,
+      ctaLabel: "Watch Video",
+    });
+  }
+
+  let flyerCount = 0;
+  for (const flyer of flyerRows) {
+    if (flyerCount >= MAX_FLYERS) break;
+    if (flyer.archivedAt != null) continue;
+    if (!trimOrEmpty(flyer.pdfStorageKey) && !trimOrEmpty(flyer.pngStorageKey)) {
+      continue;
+    }
+    flyerCount += 1;
+    // The public flyer route resolves the plan from the slug and then forwards
+    // to a short-lived inline R2 URL, so recipients open the PDF/PNG directly.
+    resources.push({
+      id: `flyer:${flyer.id}`,
+      kind: "flyer",
+      title: trimOrEmpty(flyer.title) || trimOrEmpty(flyer.headline) || "Flyer",
+      url: `${portalUrl}/flyers/${flyer.id}`,
+      ctaLabel: "View Flyer",
+    });
+  }
+
+  const dateKey = toScheduleDayKey(meeting.date);
+  const dateLabel = dateKey
+    ? format(new Date(`${dateKey}T12:00:00`), "EEEE, MMMM d, yyyy")
+    : format(new Date(meeting.date), "EEEE, MMMM d, yyyy");
+
+  const timezoneAbbr = meeting.timezone
+    ? getTimezoneAbbr(meeting.timezone)
+    : "";
+  const timeOfDay = formatTime12h(meeting.time);
+  const timeLabel = [timeOfDay, timezoneAbbr].filter(Boolean).join(" ");
+
+  const startAtUtc =
+    meeting.startAtUtc ??
+    computeStartAtUtc(dateKey, meeting.time, meeting.timezone);
+
+  const isVirtual = trimOrEmpty(meeting.format) !== "In-Person";
+  const joinCandidate = [
+    meeting.registrationUrl,
+    meeting.meetingLink,
+    isHttpUrl(meeting.hubLocation) ? meeting.hubLocation : "",
+  ]
+    .map((value) => trimOrEmpty(value))
+    .find((value) => value.length > 0);
+  const joinUrl = isVirtual ? joinCandidate : undefined;
+
+  const addressParts = [
+    trimOrEmpty(meeting.address),
+    [trimOrEmpty(meeting.city), trimOrEmpty(meeting.state)]
+      .filter(Boolean)
+      .join(", "),
+    trimOrEmpty(meeting.zip),
+  ].filter(Boolean);
+  const location = addressParts.join(", ");
+
+  const payload: MeetingSharePayload = {
+    meeting: {
+      id: meeting.id,
+      title: trimOrEmpty(meeting.meeting) || trimOrEmpty(meeting.meetingType),
+      meetingType: trimOrEmpty(meeting.meetingType),
+      dateLabel,
+      dateIso: dateKey,
+      timeLabel,
+      duration: trimOrEmpty(meeting.duration) || "1 hour",
+      durationMinutes: durationMinutesFromLabel(meeting.duration),
+      format: trimOrEmpty(meeting.format) || "Virtual",
+      ...(trimOrEmpty(meeting.platform)
+        ? { platform: trimOrEmpty(meeting.platform) }
+        : {}),
+      ...(joinUrl ? { joinUrl } : {}),
+      ...(location ? { location } : {}),
+      audience: `${client.companyName} Employees`,
+      ...(trimOrEmpty(meeting.description)
+        ? { description: trimOrEmpty(meeting.description) }
+        : {}),
+      ...(trimOrEmpty(meeting.timezone)
+        ? { timezone: trimOrEmpty(meeting.timezone) }
+        : {}),
+      ...(startAtUtc ? { startAtUtcIso: startAtUtc.toISOString() } : {}),
+    },
+    branding: {
+      organizationName:
+        trimOrEmpty(owner?.organizationName) || client.companyName,
+      companyName: client.companyName,
+      brandColor: client.brandColor,
+      secondaryColor: client.secondaryColor,
+    },
+    resources,
+    // The plan's Key Contacts, main contact first — the dialog starts with only
+    // the main contact ticked and offers the rest as opt-in recipients.
+    contacts: buildShareContacts(client.keyContacts),
+    portalUrl,
+    portalResourcesUrl,
+    icsPath: `/api/meetings/${meeting.id}/ics`,
+  };
+
+  return { ok: true, payload };
+}
