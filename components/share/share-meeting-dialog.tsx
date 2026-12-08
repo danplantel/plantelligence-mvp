@@ -131,8 +131,8 @@ export function ShareMeetingDialog({
     { revalidateOnFocus: false, shouldRetryOnError: false },
   );
 
-  /** `null` = every resource ticked, which is how the dialog opens. */
-  const [selectedIds, setSelectedIds] = useState<string[] | null>(null);
+  /** Nothing is included until the advisor ticks it — the dialog opens empty. */
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [copyState, setCopyState] = useState<CopyState>("idle");
   /** Which resource library the checklist shows — Flyers first, like the tabs. */
   const [resourceTab, setResourceTab] = useState<ShareResourceKind>("flyer");
@@ -176,7 +176,7 @@ export function ShareMeetingDialog({
 
   // A different meeting starts fresh: email format, all resources, no stale toast.
   useEffect(() => {
-    setSelectedIds(null);
+    setSelectedIds([]);
     setResourceTab("flyer");
     setCopyState("idle");
     setRecipientsText("");
@@ -195,10 +195,7 @@ export function ShareMeetingDialog({
   }, [copyState]);
 
   const resources = data?.resources ?? [];
-  const selectedSet = useMemo(
-    () => new Set(selectedIds ?? resources.map((resource) => resource.id)),
-    [selectedIds, resources],
-  );
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const resourceCounts = useMemo(() => {
     const counts: Record<ShareResourceKind, number> = {
       document: 0,
@@ -265,7 +262,7 @@ export function ShareMeetingDialog({
     if (!data) return null;
     return buildShareContent(data, {
       channel: "email",
-      resourceIds: selectedIds === null ? undefined : selectedIds,
+      resourceIds: selectedIds,
     });
   }, [data, selectedIds]);
 
@@ -276,7 +273,7 @@ export function ShareMeetingDialog({
     if (!data) return null;
     return buildShareContent(data, {
       channel: "plain",
-      resourceIds: selectedIds === null ? undefined : selectedIds,
+      resourceIds: selectedIds,
     });
   }, [data, selectedIds]);
 
@@ -352,9 +349,7 @@ export function ShareMeetingDialog({
   };
 
   const toggleResource = (id: string) => {
-    const next = new Set(
-      selectedIds ?? resources.map((resource) => resource.id),
-    );
+    const next = new Set(selectedIds);
     if (next.has(id)) next.delete(id);
     else next.add(id);
     setSelectedIds(Array.from(next));
@@ -427,7 +422,7 @@ export function ShareMeetingDialog({
               provider,
               recipients: composeRecipients,
               channel: "email",
-              resourceIds: selectedIds ?? undefined,
+              resourceIds: selectedIds,
             }),
           },
         );

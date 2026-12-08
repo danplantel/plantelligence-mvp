@@ -11,6 +11,7 @@ import {
   formatTime12h,
   getTimezoneAbbr,
 } from "@/lib/meetings/meeting-schedule-shared";
+import { loadPlanPortalContacts } from "@/lib/plan-portal-contacts.server";
 import prisma from "@/lib/prisma";
 import { resolvePlanAccess } from "@/lib/teammates/access.server";
 
@@ -261,6 +262,27 @@ export async function loadMeetingSharePayload(input: {
   ].filter(Boolean);
   const location = addressParts.join(", ");
 
+  // Same list (and order) the public hub renders, so the "Main contact" ticking
+  // by default is the person My Benefits Team features — not whoever the stored
+  // `keyContacts` blob happens to list first.
+  //
+  // The signed-in advisor's own card is dropped: they are sending the share, so
+  // they are never a recipient of it. Their addresses come from the account
+  // (login + organization email), which is what the seeded row stores.
+  const [portalContacts, sharer] = await Promise.all([
+    loadPlanPortalContacts(client.id),
+    prisma.user.findUnique({
+      where: { id: input.userId },
+      select: { email: true, organizationEmail: true },
+    }),
+  ]);
+  const selfEmails = [sharer?.email, sharer?.organizationEmail]
+    .filter(
+      (value): value is string => typeof value === "string" && !!value.trim(),
+    )
+    .map((value) => value.trim());
+  const portalMainContact = portalContacts[0];
+
   const payload: MeetingSharePayload = {
     meeting: {
       id: meeting.id,
@@ -296,7 +318,29 @@ export async function loadMeetingSharePayload(input: {
     resources,
     // The plan's Key Contacts, main contact first — the dialog starts with only
     // the main contact ticked and offers the rest as opt-in recipients.
-    contacts: buildShareContacts(client.keyContacts),
+    // `mainIsFirst`: the portal's Main Contact is the first card of its list, so
+    // a primary flag left on a stale row must not outrank that ordering. The
+    // explicit `mainContact` identity keeps the badge off anyone else when that
+    // first card is the advisor's own (and therefore excluded).
+    contacts: buildShareContacts(portalContacts, {
+      mainIsFirst: true,
+      excludeEmails: selfEmails,
+      ...(portalMainContact
+        ? {
+            mainContact: {
+              id:
+                portalMainContact.id === undefined ||
+                portalMainContact.id === null
+                  ? ""
+                  : String(portalMainContact.id),
+              email:
+                typeof portalMainContact.email === "string"
+                  ? portalMainContact.email
+                  : "",
+            },
+          }
+        : {}),
+    }),
     portalUrl,
     portalResourcesUrl,
     icsPath: `/api/meetings/${meeting.id}/ics`,

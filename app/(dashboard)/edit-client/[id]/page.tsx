@@ -1786,6 +1786,26 @@ function EditKeyContactsSection({
   })();
 
   /**
+   * The plan's contacts in the SAME order the public hub renders them.
+   *
+   * "Main Contact" is not a stored flag — My Benefits Team features the FIRST card
+   * of the rebuilt list (teammate profile + plan assignment, oldest first). This
+   * editor used to guess from `isPrimaryOverall` on the authoring blob, which is
+   * why it could name a different person than the portal. Reading the portal's own
+   * order keeps the two surfaces in step.
+   */
+  const { data: portalContactsResponse } = useSWR(
+    planId ? `/api/clients/${planId}/portal-contacts` : null,
+    (url: string) => fetch(url, { cache: "no-store" }).then((r) => r.json()),
+    { revalidateOnFocus: false },
+  );
+  const portalMainContact = (
+    portalContactsResponse as
+      | { contacts?: { id?: string; email?: string }[] }
+      | undefined
+  )?.contacts?.[0];
+
+  /**
    * What a category row is called.
    *
    * Every category names itself except "Other Benefits", which is the Custom benefit's
@@ -1978,7 +1998,19 @@ function EditKeyContactsSection({
   // let an advisor Retirement row shadow the Company / Plan Sponsor the user
   // actually promoted as primary. Fall back to the first contact so the section
   // always has something to show.
+  // Match the portal's Main Contact first (by id, then by email — a mirrored card
+  // keeps the contact id, but an older row may only share its address). The flag
+  // and first-row fallbacks stay for plans the portal list has not answered for
+  // yet.
+  const portalMainMatches = (c: KeyContact): boolean => {
+    if (!portalMainContact) return false;
+    const id = portalMainContact.id ? String(portalMainContact.id) : "";
+    if (id && String(c.id) === id) return true;
+    const email = contactEmailKey(portalMainContact.email);
+    return !!email && contactEmailKey(c.email) === email;
+  };
   const primaryContact =
+    contacts.find(portalMainMatches) ||
     contacts.find((c) => c.isPrimaryOverall) ||
     contacts.find((c) => c.isPrimary) ||
     contacts[0] ||

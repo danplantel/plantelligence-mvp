@@ -166,7 +166,7 @@ describe("ShareMeetingDialog", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("loads the meeting and opens on the email format with all resources ticked", async () => {
+  it("loads the meeting with no resources included by default", async () => {
     renderDialog();
 
     expect(
@@ -179,12 +179,14 @@ describe("ShareMeetingDialog", () => {
     const flyer = screen.getByTestId(
       "share-resource-flyer:flyer-1",
     ) as HTMLElement;
-    expect(flyer).toHaveAttribute("data-state", "checked");
+    expect(flyer).toHaveAttribute("data-state", "unchecked");
+    // Nothing ticked yet, so the copy offers "Select all", not "Clear all".
+    expect(screen.getByText("Select all")).toBeInTheDocument();
 
     const preview = screen.getByTestId("share-preview") as HTMLIFrameElement;
-    expect(preview.srcdoc).toContain("Open Enrollment Flyer");
-    expect(preview.srcdoc).toContain("Your 401(k) Retirement Plan");
-    expect(preview.srcdoc).toContain("2027 Benefits Flyer");
+    expect(preview.srcdoc).not.toContain("Open Enrollment Flyer");
+    expect(preview.srcdoc).not.toContain("Your 401(k) Retirement Plan");
+    expect(preview.srcdoc).not.toContain("2027 Benefits Flyer");
 
     // The checklist opens on Flyers (the first tab), so the other rows are hidden.
     expect(
@@ -220,12 +222,12 @@ describe("ShareMeetingDialog", () => {
 
     await user.click(screen.getByTestId("share-resource-tab-flyer"));
     const flyer = screen.getByTestId("share-resource-flyer:flyer-1");
-    // Everything is ticked by default, whichever segment is shown.
-    expect(flyer).toHaveAttribute("data-state", "checked");
+    // Nothing is pre-selected in any segment.
+    expect(flyer).toHaveAttribute("data-state", "unchecked");
 
     await user.click(flyer);
     const preview = screen.getByTestId("share-preview") as HTMLIFrameElement;
-    expect(preview.srcdoc).not.toContain("2027 Benefits Flyer");
+    expect(preview.srcdoc).toContain("2027 Benefits Flyer");
   });
 
   it("select-all only affects the visible resource segment", async () => {
@@ -234,16 +236,16 @@ describe("ShareMeetingDialog", () => {
 
     await screen.findByText("2027 Open Enrollment Meeting");
 
-    // Flyers is the opening segment.
-    await user.click(screen.getByText("Clear all"));
+    // Flyers is the opening segment, with nothing ticked.
+    await user.click(screen.getByText("Select all"));
     expect(
       screen.getByTestId("share-resource-flyer:flyer-1"),
-    ).toHaveAttribute("data-state", "unchecked");
+    ).toHaveAttribute("data-state", "checked");
 
     await user.click(screen.getByTestId("share-resource-tab-document"));
     expect(
       screen.getByTestId("share-resource-document:doc-1"),
-    ).toHaveAttribute("data-state", "checked");
+    ).toHaveAttribute("data-state", "unchecked");
   });
 
   it("previews a flyer from the resource list", async () => {
@@ -282,6 +284,8 @@ describe("ShareMeetingDialog", () => {
     renderDialog();
 
     await screen.findByText("2027 Open Enrollment Meeting");
+    // Include one resource so the copy carries a link.
+    await user.click(screen.getByTestId("share-resource-flyer:flyer-1"));
     await user.click(screen.getByTestId("share-copy-primary"));
 
     await waitFor(() =>
@@ -290,7 +294,7 @@ describe("ShareMeetingDialog", () => {
     const [content] = clipboardMocks.copyRichTextToClipboard.mock.calls[0] as [
       { html: string; text: string },
     ];
-    expect(content.html).toContain("Open Enrollment Flyer");
+    expect(content.html).toContain("2027 Benefits Flyer");
     expect(content.html).toContain("<!DOCTYPE html>");
     expect(content.text).toContain("View all meeting resources");
 
@@ -301,17 +305,20 @@ describe("ShareMeetingDialog", () => {
     );
   });
 
-  it("drops an unticked resource from the preview", async () => {
+  it("adds a ticked resource to the preview and leaves others out", async () => {
     const user = userEvent.setup();
     renderDialog();
 
     await screen.findByText("2027 Open Enrollment Meeting");
     await user.click(screen.getByTestId("share-resource-tab-document"));
-    await user.click(screen.getByTestId("share-resource-document:doc-1"));
 
     const preview = screen.getByTestId("share-preview") as HTMLIFrameElement;
     expect(preview.srcdoc).not.toContain("Open Enrollment Flyer");
-    expect(preview.srcdoc).toContain("Your 401(k) Retirement Plan");
+
+    await user.click(screen.getByTestId("share-resource-document:doc-1"));
+    expect(preview.srcdoc).toContain("Open Enrollment Flyer");
+    // The flyer was never ticked, so it stays out.
+    expect(preview.srcdoc).not.toContain("2027 Benefits Flyer");
   });
 
   it("ticks the plan's main contact by default", async () => {
@@ -405,6 +412,7 @@ describe("ShareMeetingDialog", () => {
     renderDialog();
 
     await screen.findByText("2027 Open Enrollment Meeting");
+    await user.click(screen.getByTestId("share-resource-flyer:flyer-1"));
     await user.click(screen.getByTestId("share-open-outlook-web"));
 
     await waitFor(() =>
@@ -414,7 +422,7 @@ describe("ShareMeetingDialog", () => {
       { html: string; text: string },
     ];
     expect(content.html).toContain("<!DOCTYPE html>");
-    expect(content.text).toContain("Open Enrollment Flyer");
+    expect(content.text).toContain("2027 Benefits Flyer");
   });
 
 });

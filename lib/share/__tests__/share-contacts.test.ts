@@ -77,6 +77,71 @@ describe("buildShareContacts", () => {
     expect(contacts[1].id).toBe("c1");
   });
 
+  it("never lists the signed-in advisor's own contact", () => {
+    const contacts = buildShareContacts(
+      [
+        { id: "self", name: "Advisor", email: "advisor@firm.example" },
+        {
+          id: "c2",
+          name: "Plan Sponsor",
+          email: "sponsor@precision.example",
+        },
+      ],
+      {
+        excludeEmails: [" ADVISOR@firm.example "],
+        mainContact: { id: "self", email: "advisor@firm.example" },
+      },
+    );
+
+    expect(contacts.map((contact) => contact.id)).toEqual(["c2"]);
+    // The excluded row WAS the portal's main card, so nobody else is badged.
+    expect(contacts.some((contact) => contact.isMain)).toBe(false);
+  });
+
+  it("badges the portal's main contact when they are listed", () => {
+    const contacts = buildShareContacts(
+      [
+        { id: "c1", name: "Sponsor", email: "sponsor@precision.example" },
+        { id: "c2", name: "Second", email: "second@precision.example" },
+      ],
+      { mainContact: { id: "c1", email: "sponsor@precision.example" } },
+    );
+    expect(contacts[0].id).toBe("c1");
+    expect(contacts[0].isMain).toBe(true);
+    expect(contacts.filter((contact) => contact.isMain)).toHaveLength(1);
+  });
+
+  it("treats the first row as main when the caller passes portal order", () => {
+    const contacts = buildShareContacts(
+      [
+        { id: "c1", name: "First", email: "first@precision.example" },
+        {
+          id: "c2",
+          name: "Flagged",
+          email: "flagged@precision.example",
+          isPrimaryOverall: true,
+        },
+      ],
+      { mainIsFirst: true },
+    );
+    // A stale flag on the second row must not outrank the portal's first card.
+    expect(contacts.map((contact) => contact.id)).toEqual(["c1", "c2"]);
+    expect(contacts.find((contact) => contact.isMain)?.id).toBe("c1");
+  });
+
+  it("prefers the job title over the seat role", () => {
+    const contacts = buildShareContacts([
+      {
+        id: "c1",
+        name: "Dana Reyes",
+        title: "HR Director",
+        role: "Collaborator",
+        email: "dana@precision.example",
+      },
+    ]);
+    expect(contacts[0].role).toBe("HR Director");
+  });
+
   it("carries the headshot, falling back to the legacy team image", () => {
     const contacts = buildShareContacts([
       {

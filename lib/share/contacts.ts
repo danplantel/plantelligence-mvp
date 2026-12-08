@@ -1,17 +1,18 @@
 /**
- * Turn a plan's `keyContacts` blob into the short list of people the Share
+ * Turn the plan's portal contacts into the short list of people the Share
  * dialog can pre-fill as recipients.
  *
- * `Client.keyContacts` has lived in two shapes (a bare array and
- * `{ contacts: [...] }`) and its entries carry several overlapping name/role
- * fields, so the normalisation lives here rather than in the server loader:
+ * The caller passes the list My Benefits Team renders (portal order, visibility
+ * already applied). This module then:
  *
- *  - the name comes from `name`, `displayName`, or `firstName` + `lastName`;
- *  - the role comes from `role`, `title`, `roleOther` or `departmentLabel`;
- *  - entries without a usable email are skipped, because the dialog is only a
+ *  - normalises each row — name from `name` / `displayName` / first+last, role
+ *    from the job title (falling back to the seat role);
+ *  - skips entries without a usable email, because the dialog is only a
  *    delivery surface;
- *  - the main contact (the `isPrimaryOverall` entry, else the first one, which
- *    is where the wizard pins "Main Contact") is flagged so it starts ticked.
+ *  - drops `excludeEmails` — the signed-in advisor's own contact, so they are
+ *    never offered as a recipient of their own share;
+ *  - flags the main contact so it starts ticked: the row named by
+ *    `mainContact` (the portal's first card) when given, else the first row.
  *
  * Pure — no Prisma, no React.
  */
@@ -33,12 +34,20 @@ function contactName(row: Record<string, any>): string {
   return [text(row.firstName), text(row.lastName)].filter(Boolean).join(" ");
 }
 
+/**
+ * The line under a contact's name.
+ *
+ * The job title wins: hub cards carry both a job title and the SEAT role
+ * ("Collaborator", "Viewer"), and the seat role is not something the recipient
+ * needs to read next to the plan sponsor's name.
+ */
 function contactRole(row: Record<string, any>): string {
   return (
-    text(row.role) ||
     text(row.title) ||
     text(row.roleOther) ||
-    text(row.departmentLabel)
+    text(row.departmentLabel) ||
+    text(row.role) ||
+    text(row.customRole)
   );
 }
 
@@ -47,10 +56,44 @@ function contactHeadshot(row: Record<string, any>): string {
   return text(row.headshot) || text(row.teamImage);
 }
 
-export function buildShareContacts(rawKeyContacts: unknown): ShareContact[] {
+export interface BuildShareContactsOptions {
+  /**
+   * Treat the FIRST remaining row as the main contact, ignoring primary flags.
+   *
+   * The portal decides its Main Contact by ordering (the first card of the
+   * rebuilt list), not by a stored flag — and the rebuilt list still carries
+   * whatever `isPrimaryOverall` the authoring blob had, so honouring a flag
+   * would let a stale row outrank the person My Benefits Team features.
+   */
+  mainIsFirst?: boolean;
+  /**
+   * Addresses that must never appear in the list — the signed-in advisor's own
+   * contact, so they are not offered as a recipient of their own share.
+   */
+  excludeEmails?: string[];
+  /**
+   * The portal's first card, by id or email. When given, the "Main contact"
+   * badge is applied ONLY to that person: if they were excluded above, nobody
+   * is badged (rather than promoting a colleague to a title they do not hold).
+   */
+  mainContact?: { id?: string; email?: string };
+}
+
+export function buildShareContacts(
+  rawKeyContacts: unknown,
+  options: BuildShareContactsOptions = {},
+): ShareContact[] {
   const rows = readPortalContacts(rawKeyContacts);
   const contacts: ShareContact[] = [];
   const seenEmails = new Set<string>();
+  const excluded = new Set(
+    (options.excludeEmails ?? [])
+      .map((value) => text(value).toLowerCase())
+      .filter(Boolean),
+  );
+  const mainId = text(options.mainContact?.id);
+  const mainEmail = text(options.mainContact?.email).toLowerCase();
+  const hasExplicitMain = Boolean(mainId || mainEmail);
   let mainIndex = -1;
 
   for (const row of rows) {
@@ -58,11 +101,22 @@ export function buildShareContacts(rawKeyContacts: unknown): ShareContact[] {
     if (!EMAIL_PATTERN.test(email)) continue;
 
     const emailKey = email.toLowerCase();
+    if (excluded.has(emailKey)) continue;
     if (seenEmails.has(emailKey)) continue;
     seenEmails.add(emailKey);
 
-    if (mainIndex === -1 && row.isPrimaryOverall === true) {
-      mainIndex = contacts.length;
+    if (mainIndex === -1) {
+      if (hasExplicitMain) {
+        const rowId = text(row.id);
+        if (
+          (mainId && rowId === mainId) ||
+          (mainEmail && emailKey === mainEmail)
+        ) {
+          mainIndex = contacts.length;
+        }
+      } else if (!options.mainIsFirst && row.isPrimaryOverall === true) {
+        mainIndex = contacts.length;
+      }
     }
 
     const name = contactName(row) || email;
@@ -80,7 +134,13 @@ export function buildShareContacts(rawKeyContacts: unknown): ShareContact[] {
 
   if (contacts.length === 0) return contacts;
 
-  // No explicit flag: the wizard pins the main contact to the leading slot.
+  if (hasExplicitMain && mainIndex === -1) {
+    // The main contact was filtered out (typically the advisor's own card):
+    // leave every row unbadged instead of naming somebody else "Main contact".
+    return contacts;
+  }
+
+  // Otherwise the flag/first row stands; move it to the leading slot.
   const mainAt = mainIndex === -1 ? 0 : mainIndex;
   const ordered =
     mainAt === 0
