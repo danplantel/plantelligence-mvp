@@ -542,8 +542,8 @@ type SortDirection = "asc" | "desc";
 const jsonFetcher = (url: string) => fetch(url).then((r) => r.json());
 
 const SORT_OPTIONS: { value: string; label: string; column: SortColumn; direction: SortDirection }[] = [
-  { value: "date-desc", label: "Furthest Meeting Date", column: "date", direction: "desc" },
-  { value: "date-asc", label: "Closest Meeting Date", column: "date", direction: "asc" },
+  { value: "date-desc", label: "Furthest Date", column: "date", direction: "desc" },
+  { value: "date-asc", label: "Closest Date", column: "date", direction: "asc" },
 ];
 
 /**
@@ -1417,14 +1417,23 @@ export default function MeetingsPage() {
             <Card className="shadow-sm">
               <CardContent className="pt-6">
                 <div className="space-y-4">
-                  {/* View switcher: Cards / Calendar / Preview */}
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <div className="flex items-center border rounded-md overflow-hidden dark:border-gray-600 shrink-0">
-                      <button type="button" onClick={() => setViewMode("cards")} className={`px-2.5 py-1.5 text-xs font-medium transition-colors ${viewMode === "cards" ? "bg-accent-blue text-white" : "bg-white text-gray-600 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700"}`}><LayoutGrid className="h-3.5 w-3.5 mr-1 inline" />Cards</button>
-                      <button type="button" onClick={() => setViewMode("calendar")} className={`px-2.5 py-1.5 text-xs font-medium transition-colors ${viewMode === "calendar" ? "bg-accent-blue text-white" : "bg-white text-gray-600 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700"}`}><CalendarDays className="h-3.5 w-3.5 mr-1 inline" />Calendar</button>
-                      <button type="button" onClick={() => setViewMode("preview")} className={`px-2.5 py-1.5 text-xs font-medium transition-colors ${viewMode === "preview" ? "bg-accent-blue text-white" : "bg-white text-gray-600 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700"}`}><Eye className="h-3.5 w-3.5 mr-1 inline" />Preview</button>
+                  {/* Single toolbar row: view switcher, Add Meeting, then the filters */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex h-8 shrink-0 items-center overflow-hidden rounded-md border dark:border-gray-600">
+                      <button type="button" onClick={() => setViewMode("cards")} className={`flex h-full items-center px-2 text-xs font-medium transition-colors ${viewMode === "cards" ? "bg-accent-blue text-white" : "bg-white text-gray-600 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700"}`}><LayoutGrid className="mr-1 inline h-3.5 w-3.5" />Cards</button>
+                      <button type="button" onClick={() => setViewMode("calendar")} className={`flex h-full items-center px-2 text-xs font-medium transition-colors ${viewMode === "calendar" ? "bg-accent-blue text-white" : "bg-white text-gray-600 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700"}`}><CalendarDays className="mr-1 inline h-3.5 w-3.5" />Calendar</button>
+                      <button type="button" onClick={() => setViewMode("preview")} className={`flex h-full items-center px-2 text-xs font-medium transition-colors ${viewMode === "preview" ? "bg-accent-blue text-white" : "bg-white text-gray-600 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700"}`}><Eye className="mr-1 inline h-3.5 w-3.5" />Preview</button>
                     </div>
-                    <Button onClick={() => { resetMeetingForm(); setMeetingModalOpen(true); }} className="gap-1.5 shrink-0"><Plus className="h-4 w-4" />Add Meeting</Button>
+                    <div className="ml-auto flex flex-wrap items-center gap-2">
+                      {viewMode === "cards" && selectedPlanHasMeetings && (
+                        <>
+                          <Select value={statusFilter} onValueChange={setStatusFilter}><SelectTrigger className="h-8 w-28 bg-white text-xs dark:bg-gray-800"><SelectValue placeholder="Upcoming" /></SelectTrigger><SelectContent><SelectItem value="Upcoming">Upcoming</SelectItem><SelectItem value="Past">Past</SelectItem><SelectItem value="Draft">Draft</SelectItem></SelectContent></Select>
+                          <Select value={benefitsCategoryFilter} onValueChange={setBenefitsCategoryFilter}><SelectTrigger className="h-8 w-32 bg-white text-xs dark:bg-gray-800"><SelectValue placeholder="All Categories" /></SelectTrigger><SelectContent><SelectItem value="all">All Categories</SelectItem><SelectItem value="Retirement">Retirement</SelectItem><SelectItem value="Group Health">Group Health</SelectItem><SelectItem value="Group Life">Group Life</SelectItem><SelectItem value="Other">Other</SelectItem></SelectContent></Select>
+                          <Select value={currentSortValue} onValueChange={handleSortSelect}><SelectTrigger className="h-8 w-36 bg-white text-xs dark:bg-gray-800"><SelectValue placeholder="Sort by" /></SelectTrigger><SelectContent>{SORT_OPTIONS.map((o) => (<SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>))}</SelectContent></Select>
+                        </>
+                      )}
+                      <Button onClick={() => { resetMeetingForm(); setMeetingModalOpen(true); }} size="sm" className="h-8 shrink-0 gap-1 whitespace-nowrap px-3 text-xs"><Plus className="h-3.5 w-3.5" />Add Meeting</Button>
+                    </div>
                   </div>
 
                   {viewMode === "calendar" ? (
@@ -1437,14 +1446,6 @@ export default function MeetingsPage() {
                     null
                   ) : (
                       <>
-                        {selectedPlanHasMeetings && (
-                        <div className="flex items-center justify-start gap-2 flex-wrap">
-                          <Select value={statusFilter} onValueChange={setStatusFilter}><SelectTrigger className="w-32 h-9 bg-white dark:bg-gray-800 text-xs"><SelectValue placeholder="Upcoming" /></SelectTrigger><SelectContent><SelectItem value="Upcoming">Upcoming</SelectItem><SelectItem value="Past">Past</SelectItem><SelectItem value="Draft">Draft</SelectItem></SelectContent></Select>
-                          <Select value={benefitsCategoryFilter} onValueChange={setBenefitsCategoryFilter}><SelectTrigger className="w-40 h-9 bg-white dark:bg-gray-800 text-xs"><SelectValue placeholder="All Categories" /></SelectTrigger><SelectContent><SelectItem value="all">All Categories</SelectItem><SelectItem value="Retirement">Retirement</SelectItem><SelectItem value="Group Health">Group Health</SelectItem><SelectItem value="Group Life">Group Life</SelectItem><SelectItem value="Other">Other</SelectItem></SelectContent></Select>
-                          <div className="w-px h-9 bg-border mx-1 shrink-0" />
-                          <Select value={currentSortValue} onValueChange={handleSortSelect}><SelectTrigger className="w-44 h-9 bg-white dark:bg-gray-800 text-xs"><SelectValue placeholder="Sort by" /></SelectTrigger><SelectContent>{SORT_OPTIONS.map((o) => (<SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>))}</SelectContent></Select>
-                        </div>
-                      )}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {sortedMeetings.length === 0 ? (
                       selectedPlanHasMeetings ? (
