@@ -38,7 +38,7 @@ export interface CompanyLogoData {
     scale: number;
     offsetX: number;
     offsetY: number;
-    layout: 'horizontal' | 'square';
+    layout: "horizontal" | "square";
   };
 }
 
@@ -52,7 +52,7 @@ export interface BrandImageData {
   width: number;
   height: number;
   recommendedSize: string;
-  status: 'ok' | 'warning' | 'error';
+  status: "ok" | "warning" | "error";
   warnings: string[];
   cropData?: CropMetadata;
 }
@@ -71,6 +71,15 @@ export interface BrandImagesData {
   thumbnail: BrandImageData | null;
   secondaryBanner: BrandImageData | null;
   favicon: BrandImageData | null;
+  /**
+   * The Employee Resources hub's header band (TF-6).
+   *
+   * Its own slot because that hub is not a benefit category and has no welcome
+   * banner to inherit the hero banner from: without one the page falls back to the
+   * Page Image Header, then to the bundled default. Optional so every existing
+   * `BrandImagesData` literal — drafts, save payloads, tests — stays valid.
+   */
+  employeeResourcesHero?: BrandImageData | null;
 }
 
 export interface CompanyBasicsData {
@@ -86,7 +95,11 @@ export interface CompanyBasicsData {
   planType?: string;
   /** Custom portal URL slug (max 20 chars, alphanumeric + hyphens). Falls back to auto-generated from companyName. */
   portalUrl?: string;
-  organizationType?: "Advisor Firm" | "Client" | "Recordkeeper" | "Partner/Custom";
+  organizationType?:
+    | "Advisor Firm"
+    | "Client"
+    | "Recordkeeper"
+    | "Partner/Custom";
   isPrimaryColorPickerOpen?: boolean;
   isSecondaryColorPickerOpen?: boolean;
   heroTitle?: string;
@@ -110,6 +123,11 @@ export interface CompanyBasicsData {
    *  When set, the mobile preview uses this position to offset the hero
    *  background so the user can choose which portion is visible on small screens. */
   mobileHeroBackgroundPosition?: MobileHeroPosition;
+  /**
+   * The welcome banner's circular portrait — an R2 key or URL the advisor chose.
+   * Empty means "use the key contact headshot", which stays the default.
+   */
+  heroPortraitImage?: string;
 }
 
 // Step 2: Welcome Statement
@@ -158,6 +176,11 @@ export interface KeyContact {
   firstName?: string;
   lastName?: string;
   title?: string;
+  /**
+   * Free-text designations (e.g. professional credentials or honorifics). Each
+   * renders on its own line under the job title on the contact card. Optional.
+   */
+  designations?: string[];
   headshotAssetId?: string;
 
   // Team/Support contact fields
@@ -213,9 +236,19 @@ export interface KeyContact {
   displayScheduleAppointment?: boolean;
   // New format: separate orders for contact info and action buttons
   contactInfoOrder?: ("phone" | "email")[];
-  actionButtonOrder?: ("phone" | "email" | "schedule" | "website")[] | ("schedule" | "website")[];
+  actionButtonOrder?:
+    | ("phone" | "email" | "schedule" | "website")[]
+    | ("schedule" | "website")[];
   contactUrl?: string;
   contactButtonType?: "email" | "phone" | "calendar" | "url"; // Legacy
+  /**
+   * EVERY call-to-action this contact offers, in the advisor's order.
+   *
+   * Up to two: the contact card draws them side by side in one row (see
+   * `lib/contact-cta`). `contactButtonType` above keeps the first one for readers
+   * that predate this array.
+   */
+  contactButtonTypes?: string[];
   displayScope?: "futureUse" | "thisPortal";
   organization?: string;
   recordkeeper?: string;
@@ -290,8 +323,16 @@ export interface Benefit {
   description: string;
   partnerLogo?: string;
   image?: string;
-  /** Right column image displayed full-height in the hub hero section (Inner Header Image). */
-  innerHeaderImage?: string | null;
+  /**
+   * Landing page "Benefits at a Glance" card image. When empty, the card falls
+   * back to the category's stock image.
+   */
+  landingCardImage?: string | null;
+  /**
+   * Landing page "Benefits at a Glance" card body. When empty, the card falls
+   * back to `description` / `shortDescription`.
+   */
+  landingCardBody?: string | null;
   buttonText?: string;
   href?: string;
   category?: BenefitsCategory;
@@ -369,22 +410,23 @@ export interface Disclaimer {
 }
 
 /** Canonical portal category keys used for per-category disclaimers.
- *  Must match `categoryPortalVisibility` keys (Retirement, Group Life, Group Health, Other). */
+ *  Must match `categoryPortalVisibility` keys (Retirement, Group Health, Group Life, Other). */
 export const PORTAL_DISCLAIMER_CATEGORIES = [
   "Retirement",
-  "Group Life",
   "Group Health",
+  "Group Life",
   "Other",
 ] as const;
 
-export type PortalDisclaimerCategory = (typeof PORTAL_DISCLAIMER_CATEGORIES)[number];
+export type PortalDisclaimerCategory =
+  (typeof PORTAL_DISCLAIMER_CATEGORIES)[number];
 
 export interface DisclaimersData {
   /** Legacy flattened disclaimer list. New records use `byCategory` only —
    *  kept optional for backward compatibility with older data. */
   disclaimers?: Disclaimer[];
   /** Per-category disclaimers keyed by canonical category
-   *  (Retirement, Group Life, Group Health, Other). Each category can have its own
+   *  (Retirement, Group Health, Group Life, Other). Each category can have its own
    *  disclaimer that renders on that category's portal page footer. */
   byCategory?: Partial<Record<PortalDisclaimerCategory, Disclaimer>>;
   disclosuresText?: string;
@@ -413,7 +455,11 @@ export interface NewClientWizardState {
   goToStep: (step: number) => void;
   completeStep: (stepId: number) => void;
   completeWizard: () => Promise<void>;
-  saveStepData: (stepType: string, data: any, saveToServer?: boolean) => Promise<void>;
+  saveStepData: (
+    stepType: string,
+    data: any,
+    saveToServer?: boolean,
+  ) => Promise<void>;
   saveStepDataLocally: (stepType: string, data: any) => Promise<void>;
   saveStepDataToServer: (stepType: string, data: any) => Promise<boolean>;
   loadAllWizardData: () => Promise<any>;

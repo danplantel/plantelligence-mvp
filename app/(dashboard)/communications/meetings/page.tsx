@@ -5,12 +5,15 @@ import { flushSync } from "react-dom";
 import useSWR from "swr";
 import { useRouter, useSearchParams } from "next/navigation";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
+import { HeaderSaveStatus } from "@/components/layout/header-save-status";
+import type { SaveStatus } from "@/components/layout/save-status-badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import {
@@ -59,6 +62,7 @@ import {
   Loader2,
   Eye,
   LayoutGrid,
+  Share2,
 } from "lucide-react";
 import { format, addDays, startOfDay, isBefore } from "date-fns";
 import {
@@ -84,6 +88,7 @@ import {
   useSaveMeetingDebugStore,
 } from "@/lib/meetings";
 import { StickyPlanCombobox } from "@/components/plan-selector/sticky-plan-combobox";
+import { meetingStatusLabel } from "@/lib/meetings/meeting-status";
 import { PlanSearchBar } from "@/components/plan-selector/plan-search-bar";
 import {
   getLastPlanId,
@@ -96,10 +101,11 @@ import { NavigateAwayWarningDialog } from "@/components/ui/navigate-away-warning
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { MeetingDayDrawer, type DayDrawerMeeting } from "@/components/meetings/meeting-day-drawer";
 import { MeetingsCalendarView } from "@/components/meetings/meetings-calendar-view";
-import { WebinarsSection } from "@/components/pages/client-portal/sections/webinars-section";
+import { VideosCardSection } from "@/components/pages/client-portal/sections/videos-card-section";
 import { resolveRsvpUrl } from "@/lib/meetings/meeting-schedule-shared";
 import { PlanChangeLoadingDialog } from "@/components/ui/plan-change-loading-dialog";
 import { ScaledPreviewFrame } from "@/components/ui/scaled-preview-frame";
+import { ShareMeetingDialog } from "@/components/share/share-meeting-dialog";
 
 interface Meeting {
   id: string;
@@ -214,6 +220,43 @@ const DEFAULT_MEETING_FORM_DATA: MeetingFormData = {
   customBenefitsCategory: "",
 };
 
+/**
+ * What a duplicated meeting may change.
+ *
+ * The post-save prompt asks the advisor to pick the parts they want to edit; the
+ * duplicate form then shows ONLY those sections and every other field is carried
+ * over from the meeting that was just created. The keys double as the `data-testid`
+ * suffix and the field-group switch, so one list drives the copy, the checkboxes
+ * and the form.
+ */
+type DuplicateChangeKey = "dateTime" | "location" | "language" | "topic" | "format";
+
+const DUPLICATE_CHANGE_OPTIONS: ReadonlyArray<{
+  key: DuplicateChangeKey;
+  label: string;
+}> = [
+  { key: "dateTime", label: "Date and/or time" },
+  // "Location" alone read as the street address, but this choice also covers the
+  // meeting link an online meeting is joined through.
+  { key: "location", label: "Location / URL" },
+  { key: "language", label: "Language" },
+  { key: "topic", label: "Meeting topic" },
+  { key: "format", label: "Meeting format (Online or In Person)" },
+];
+
+/** Nothing chosen yet — every box starts clear, so Continue starts disabled. */
+const NO_DUPLICATE_CHANGES: Record<DuplicateChangeKey, boolean> = {
+  dateTime: false,
+  location: false,
+  language: false,
+  topic: false,
+  format: false,
+};
+
+/** Shown when Continue is pressed with no box ticked. */
+const DUPLICATE_CHANGE_REQUIRED_MESSAGE =
+  "Select at least one change to duplicate this meeting.";
+
 function hasMeaningfulMeetingChanges(formData: MeetingFormData, editingMeetingId: string | null) {
   if (editingMeetingId) return true;
   const keysToCheck: (keyof MeetingFormData)[] = [
@@ -235,7 +278,27 @@ function getMeetingTypeLabel(formData: Pick<MeetingFormData, "meetingType" | "cu
   return formData.meetingType || "—";
 }
 
-const FORMATS = ["Virtual", "In-Person", "Virtual & In-Person"];
+/**
+ * The meeting formats, as the advisor picks them.
+ *
+ * The STORED value is still `Virtual` — existing meetings hold it, the API takes
+ * it, and every format-dependent rule on this page (platform, link, address) keys
+ * off it — but the advisor reads "Online". Only the label changed, so no stored
+ * meeting has to be migrated and the portal keeps rendering as it does today.
+ */
+const FORMATS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: "Virtual", label: "Online" },
+  { value: "In-Person", label: "In-Person" },
+  { value: "Virtual & In-Person", label: "Online & In-Person" },
+];
+
+/** A stored format value, as this page names it. */
+const formatLabel = (value?: string): string => {
+  if (!value) return "";
+  if (value === "Virtual") return "Online";
+  if (value === "Virtual & In-Person") return "Online & In-Person";
+  return value;
+};
 
 const PLATFORMS = [
   { value: "Zoom", label: "Zoom" },
@@ -472,9 +535,6 @@ const statusColors: Record<string, string> = {
   Draft: "bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-700/50",
 };
 
-const STATUS_LABEL_MAP: Record<string, string> = {
-  Scheduled: "Upcoming", Confirmed: "Upcoming", Completed: "Past", Cancelled: "Past", "In Progress": "Upcoming",
-};
 
 interface MeetingSaveType { id?: string; label: string; value: string; description?: string; }
 type SortColumn = "meeting" | "client" | "date" | "status";
@@ -482,12 +542,12 @@ type SortDirection = "asc" | "desc";
 const jsonFetcher = (url: string) => fetch(url).then((r) => r.json());
 
 const SORT_OPTIONS: { value: string; label: string; column: SortColumn; direction: SortDirection }[] = [
-  { value: "date-desc", label: "Furthest Meeting Date", column: "date", direction: "desc" },
-  { value: "date-asc", label: "Closest Meeting Date", column: "date", direction: "asc" },
+  { value: "date-desc", label: "Furthest Date", column: "date", direction: "desc" },
+  { value: "date-asc", label: "Closest Date", column: "date", direction: "asc" },
 ];
 
 /**
- * Width `WebinarsSection` is designed for (its `max-w-7xl` container). The
+ * Width `VideosCardSection` is designed for (its `max-w-7xl` container). The
  * Preview tab lays the section out at this width and scales it down, so its
  * cards keep the proportions they have in the portal instead of being squeezed
  * by the narrower dashboard column.
@@ -517,7 +577,8 @@ export default function MeetingsPage() {
   const [formData, setFormData] = useState<MeetingFormData>({ ...DEFAULT_MEETING_FORM_DATA });
   const searchParams = useSearchParams();
   const [typeFilter, setTypeFilter] = useState("all");
-  const [statusFilter, setStatusFilter] = useState("all");
+  // The Status filter has no "all" choice; upcoming meetings are the default view.
+  const [statusFilter, setStatusFilter] = useState("Upcoming");
   const [benefitsCategoryFilter, setBenefitsCategoryFilter] = useState("all");
   const [clientFilter, setClientFilter] = useState("all");
   const [sortColumn, setSortColumn] = useState<SortColumn>("date");
@@ -525,11 +586,17 @@ export default function MeetingsPage() {
   const [viewMode, setViewMode] = useState<"cards" | "calendar" | "preview">("cards");
   const [isLoading, setIsLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // The last submit's server refusal, kept for the header pill's tooltip.
+  const [saveError, setSaveError] = useState<string | null>(null);
   const meetingFormRef = useRef<HTMLFormElement | null>(null);
   const isSubmittingRef = useRef(false);
   const { data: clientsData, isLoading: isLoadingClients } = useSWR("/api/clients", jsonFetcher, { keepPreviousData: true, dedupingInterval: 60_000, revalidateOnFocus: false });
   const clients: Client[] = useMemo(() => (clientsData?.data ?? []).filter((c: Client) => c.status !== "Archived"), [clientsData]);
-  const meetingsKey = useMemo(() => { const params = new URLSearchParams(); if (statusFilter !== "all") params.append("status", statusFilter); return `/api/meetings?${params.toString()}`; }, [statusFilter]);
+  // Status is a UI grouping (Upcoming / Past / Draft) over stored statuses, and
+  // the API only matches stored values — so fetch once and filter in the list.
+  // Passing `status=Past` to the API matched nothing, which emptied the data and
+  // hid the filter row that would let the advisor switch back.
+  const meetingsKey = "/api/meetings";
   const { data: meetingsData, isLoading: meetingsLoading, mutate: refreshMeetings } = useSWR(meetingsKey, jsonFetcher, { keepPreviousData: true, dedupingInterval: 60_000, revalidateOnFocus: false });
   const meetings: Meeting[] = meetingsData?.data ?? [];
   const [datePickerOpen, setDatePickerOpen] = useState(false);
@@ -551,7 +618,26 @@ export default function MeetingsPage() {
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [meetingToDelete, setMeetingToDelete] = useState<{ id: string; title: string } | null>(null);
   const [postSaveDialogOpen, setPostSaveDialogOpen] = useState(false);
-  const [postSaveView, setPostSaveView] = useState<"created" | "duplicate">("created");
+  /** Meeting whose "Share Meeting & Resources" dialog is open, if any. */
+  const [shareMeetingId, setShareMeetingId] = useState<string | null>(null);
+  /** Id of the meeting just created, so the success dialog can offer Share. */
+  const [createdMeetingId, setCreatedMeetingId] = useState<string | null>(null);
+  /**
+   * The post-save dialog walks three steps: the meeting was created → pick what
+   * the duplicate may change → fill in those changes. "created" and "choose" are
+   * the same modal body width; the last step is the duplicate form.
+   */
+  const [postSaveView, setPostSaveView] = useState<"created" | "choose" | "duplicate">("created");
+  /** Which parts of the duplicated meeting the advisor chose to change. */
+  const [duplicateChanges, setDuplicateChanges] = useState<Record<DuplicateChangeKey, boolean>>(NO_DUPLICATE_CHANGES);
+  /** Set only when Continue is pressed with nothing ticked. */
+  const [duplicateChangeError, setDuplicateChangeError] = useState(false);
+  /** The plan the duplicate is for, named in the prompt. */
+  const duplicateCompanyName = formData.client?.trim() || "this plan";
+  /** At least one part of the duplicate chosen? Continue depends on it. */
+  const hasDuplicateChange = DUPLICATE_CHANGE_OPTIONS.some(
+    (option) => duplicateChanges[option.key],
+  );
   /** Snapshot of the just-created meeting so the duplicate form inherits all fields
    *  (meetingType, duration, format, etc.) that the duplicate page doesn't re-collect. */
   const createdMeetingData = useRef<MeetingFormData | null>(null);
@@ -569,6 +655,29 @@ export default function MeetingsPage() {
   const deleteCustomMeeting = useMeetingStore((state) => state.deleteCustomMeeting);
   const [allMeetingTypes, setAllMeetingTypes] = useState<MeetingType[]>([]);
   const hasUnsavedChanges = hasMeaningfulMeetingChanges(formData, editingMeetingId);
+  // A new edit is a new attempt: the previous refusal no longer describes it.
+  useEffect(() => {
+    setSaveError(null);
+  }, [formData]);
+  /**
+   * What the header reports. The form is an explicit save (no autosave), so a
+   * dirty form reads "Unsaved changes" rather than claiming a write is running.
+   */
+  const meetingSaveStatus: {
+    status: SaveStatus;
+    label: string;
+    title?: string;
+  } = isSubmitting
+    ? { status: "saving", label: "Saving…" }
+    : saveError
+      ? {
+          status: "error",
+          label: "Couldn’t save — your changes are kept",
+          title: saveError,
+        }
+      : hasUnsavedChanges
+        ? { status: "pending", label: "Unsaved changes" }
+        : { status: "saved", label: "All changes saved" };
   const hasUnsavedChangesRef = useRef(hasUnsavedChanges);
   useEffect(() => { hasUnsavedChangesRef.current = hasUnsavedChanges; }, [hasUnsavedChanges]);
   useEffect(() => { isSubmittingRef.current = isSubmitting; }, [isSubmitting]);
@@ -589,7 +698,8 @@ export default function MeetingsPage() {
     const clientParam = searchParams.get("client");
     const idFromUrl = searchParams.get("planId")?.trim() || searchParams.get("clientId")?.trim() || null;
     const statusParam = searchParams.get("status");
-    if (statusParam) setStatusFilter(statusParam);
+    // "all" is a retired choice; a bookmarked link falls back to the new default.
+    if (statusParam) setStatusFilter(statusParam === "all" ? "Upcoming" : statusParam);
     if (clientParam) {
       setClientFilter(clientParam);
       if (clientParam && formData.client !== clientParam) {
@@ -608,6 +718,23 @@ export default function MeetingsPage() {
     }
   }, [searchParams, clients]);
   const meetingsStickyInit = useRef(false);
+  /** One-shot toast for the mailbox OAuth return (?mailbox=google / ?mailbox_error=…). */
+  const mailboxToastHandled = useRef(false);
+  useEffect(() => {
+    if (mailboxToastHandled.current) return;
+    const connected = searchParams.get("mailbox");
+    const error = searchParams.get("mailbox_error");
+    if (!connected && !error) return;
+    mailboxToastHandled.current = true;
+    if (connected) {
+      toast.success(
+        `${connected === "google" ? "Gmail" : "Outlook"} connected`,
+      );
+    }
+    if (error) {
+      toast.error(`Mailbox connection failed: ${error.replace(/_/g, " ")}`);
+    }
+  }, [searchParams]);
   useEffect(() => {
     if (clients.length === 0 || meetingsStickyInit.current) return;
     const idFromUrl = searchParams.get("planId")?.trim() || searchParams.get("clientId")?.trim();
@@ -868,6 +995,7 @@ export default function MeetingsPage() {
     if (!formData.clientId) { toast.error("You must select a plan before scheduling a meeting"); return; }
     if (!validateForm()) { toast.error("Please fill in all required fields"); return; }
     setIsSubmitting(true);
+    setSaveError(null);
     try {
       const isEditing = editingMeetingId !== null;
       const url = isEditing ? `/api/meetings/${editingMeetingId}` : "/api/meetings";
@@ -876,10 +1004,21 @@ export default function MeetingsPage() {
       if (response.ok) {
         toast.success(isEditing ? "Meeting updated successfully!" : "Meeting created successfully!");
         if (isEditing) { setFormData({ ...DEFAULT_MEETING_FORM_DATA, meetingType: formData.meetingType, client: formData.client, clientId: formData.clientId }); setStartTimeText(""); setEndTimeText(""); setErrors({}); setTimeConflictWarning(""); setHasConfirmedConflict(false); setEditingMeetingId(null); setMeetingModalOpen(false); }
-        else { createdMeetingData.current = { ...formData }; resetMeetingForm(); setMeetingModalOpen(false); setPostSaveView("created"); setPostSaveDialogOpen(true); }
+        else { createdMeetingData.current = { ...formData }; setCreatedMeetingId(result?.data?.id ?? null); resetMeetingForm(); setMeetingModalOpen(false); setPostSaveView("created"); setPostSaveDialogOpen(true); }
         await fetchMeetings();
-      } else toast.error(result.error || `Failed to ${isEditing ? "update" : "create"} meeting`);
-    } catch (error) { toast.error(`An error occurred while ${editingMeetingId ? "updating" : "creating"} the meeting`); }
+      } else {
+        const message = result.error || `Failed to ${isEditing ? "update" : "create"} meeting`;
+        setSaveError(message);
+        toast.error(message);
+      }
+    } catch (error) {
+      setSaveError(
+        error instanceof Error
+          ? error.message
+          : "An unexpected error occurred.",
+      );
+      toast.error(`An error occurred while ${editingMeetingId ? "updating" : "creating"} the meeting`);
+    }
     finally { setIsSubmitting(false); }
   };
   const handleGenerateWithAI = () => { toast.info("AI generation feature coming soon!"); };
@@ -894,16 +1033,122 @@ export default function MeetingsPage() {
   };
   const handleSaveAsDraft = async () => {
     setIsSubmitting(true);
+    setSaveError(null);
     try {
       const today = new Date();
       const todayStr = format(today, "yyyy-MM-dd");
       const response = await fetch("/api/meetings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ meeting: formData.meetingType || "Draft Meeting", meetingType: formData.meetingType || "Open Enrollment", client: formData.client || "Draft", clientId: formData.clientId || selectedPlan, date: formData.date || todayStr, time: formData.time || "12:00", timezone: formData.timezone || "America/New_York", duration: formData.duration || "1 hour", format: formData.format || "Virtual", platform: formData.platform || "Zoom", meetingUrl: formData.meetingUrl || "", meetingLink: formData.meetingLink || "", maxAttendees: formData.maxAttendees || "50", description: formData.description || "", address: formData.address || "", city: formData.city || "", state: formData.state || "", zip: formData.zip || "", language: formData.language || "English", benefitsCategory: formData.benefitsCategory || "", status: "Draft" }) });
       const result = await response.json();
       if (response.ok) { toast.success("Draft meeting saved successfully!"); resetMeetingForm(); setMeetingModalOpen(false); await fetchMeetings(); }
-      else toast.error(result.error || "Failed to save draft meeting");
-    } catch { toast.error("An error occurred while saving the draft"); }
+      else {
+        const message = result.error || "Failed to save draft meeting";
+        setSaveError(message);
+        toast.error(message);
+      }
+    } catch (error) {
+      setSaveError(
+        error instanceof Error
+          ? error.message
+          : "An unexpected error occurred.",
+      );
+      toast.error("An error occurred while saving the draft");
+    }
     finally { setIsSubmitting(false); }
   };
+  /** Clear the choice, so the next duplicate opens with Continue disabled. */
+  const resetDuplicateChanges = () => {
+    setDuplicateChanges({ ...NO_DUPLICATE_CHANGES });
+    setDuplicateChangeError(false);
+  };
+
+  /** Tick / untick one part of the duplicate. Ticking clears a stale error. */
+  const toggleDuplicateChange = (key: DuplicateChangeKey, next: boolean) => {
+    setDuplicateChanges((prev) => ({ ...prev, [key]: next }));
+    if (next) setDuplicateChangeError(false);
+  };
+
+  /**
+   * Cancel closes the prompt WITHOUT creating anything: nothing is sent, so the
+   * original meeting is untouched, and the half-filled duplicate is dropped so
+   * the next "Add Meeting" opens on the defaults.
+   */
+  const closePostSaveDialog = () => {
+    resetDuplicateChanges();
+    setPostSaveView("created");
+    setPostSaveDialogOpen(false);
+    resetMeetingForm();
+  };
+
+  /**
+   * Move on to the duplicate form.
+   *
+   * Continue is marked `aria-disabled` rather than `disabled` on purpose: the
+   * prompt has to be able to TELL the advisor why it will not continue, and a
+   * natively disabled button swallows the click that would say so. The button is
+   * painted as disabled (dimmed, no pointer) and the message appears on the
+   * attempt, which is the behaviour the prompt promises.
+   */
+  const handleDuplicateContinue = () => {
+    if (!hasDuplicateChange) {
+      setDuplicateChangeError(true);
+      return;
+    }
+    setDuplicateChangeError(false);
+    setPostSaveView("duplicate");
+  };
+
+  /**
+   * "Yes, duplicate": carry the created meeting over WHOLESALE, then ask what to
+   * change. Nothing is blanked — that is what "everything else will be copied
+   * from the original meeting" means — so the duplicate is complete before the
+   * advisor touches a single field.
+   */
+  const startDuplicate = () => {
+    const snap = createdMeetingData.current;
+    setFormData({
+      ...DEFAULT_MEETING_FORM_DATA,
+      ...(snap ?? {}),
+      timezone: snap?.timezone || DEFAULT_MEETING_FORM_DATA.timezone,
+    });
+    setStartTimeText(snap?.time ? formatTimeAbbrev(snap.time) : "");
+    setEndTimeText(snap?.endTime ? formatTimeAbbrev(snap.endTime) : "");
+    setErrors({});
+    setTimeConflictWarning("");
+    setHasConfirmedConflict(false);
+    resetDuplicateChanges();
+    setPostSaveView("choose");
+  };
+
+  /**
+   * Validate ONLY the sections the advisor chose to change. The fields copied
+   * from the original are already valid, and flagging a field that is not on
+   * screen would be an error the advisor cannot explain.
+   */
+  const validateDuplicateChanges = () => {
+    const next: Record<string, boolean> = {};
+    if (duplicateChanges.topic) {
+      if (!formData.meetingType) next.meetingType = true;
+      if (formData.meetingType === "Custom" && !formData.customMeetingType.trim()) next.customMeetingType = true;
+    }
+    if (duplicateChanges.dateTime) {
+      if (!formData.date) next.date = true;
+      if (!formData.time) next.time = true;
+      if (!formData.endTime) next.endTime = true;
+      if (formData.time && formData.endTime && minutesBetweenTimes(formData.time, formData.endTime) <= 0) next.endTime = true;
+    }
+    if (duplicateChanges.format) {
+      if (!formData.format) next.format = true;
+      if (formData.format === "Virtual" && !formData.platform) next.platform = true;
+      if (formData.format === "Virtual" && formData.platform === "Other" && !formData.customPlatform.trim()) next.customPlatform = true;
+    }
+    if (duplicateChanges.location) {
+      if ((formData.format === "In-Person" || formData.format === "Virtual & In-Person") && !formData.address) next.address = true;
+      if ((formData.format === "Virtual" || formData.format === "Virtual & In-Person") && !resolveRsvpUrl(formData)) next.meetingLink = true;
+    }
+    setErrors((prev) => ({ ...prev, ...next }));
+    return Object.keys(next).length === 0;
+  };
+
   const handleCreateDuplicate = async () => {
     if (!formData.clientId) { toast.error("You must select a plan before scheduling a meeting"); return; }
     if (!formData.date || !formData.time) { toast.error("Date and time are required to duplicate the meeting"); return; }
@@ -911,6 +1156,15 @@ export default function MeetingsPage() {
     // duration is derived from the start/end pair. Duplicating with a start time
     // alone would recompute the inherited duration to blank and submit it empty.
     if (!formData.endTime) { toast.error("Please choose an end time for the duplicated meeting"); return; }
+    // Only the sections the advisor chose to change can be incomplete.
+    if (!validateDuplicateChanges()) { toast.error("Please complete the changes you selected before duplicating"); return; }
+    // A duplicate has to move to a FREE slot. Only now — when the advisor has
+    // actually asked for it — is a taken date AND time refused; opening the prompt
+    // says nothing, because the same time on another date is perfectly valid.
+    if (checkTimeConflict(formData.date, formData.time, formData.address || "", formData.format)) {
+      toast.error("That date and time is already taken. Choose a different date or time for the duplicate.");
+      return;
+    }
     setIsSubmitting(true);
     try {
       const response = await fetch("/api/meetings", {
@@ -929,6 +1183,7 @@ export default function MeetingsPage() {
         toast.success("Meeting duplicated successfully!");
         setPostSaveDialogOpen(false);
         setPostSaveView("created");
+        resetDuplicateChanges();
         createdMeetingData.current = null;
         await fetchMeetings();
       } else {
@@ -949,13 +1204,20 @@ export default function MeetingsPage() {
     finally { setDeletingMeetingId(null); setMeetingToDelete(null); }
   };
   const resolveClientIdForMeeting = (m: Meeting) => { if (m.clientId) return m.clientId; const byName = clients.find((c) => c.companyName.toLowerCase() === (m.client || "").toLowerCase()); return byName?.id ?? ""; };
-  const handleEditMeeting = (meeting: Meeting) => {
+  /**
+   * A stored meeting → the form fields both Edit and Duplicate start from.
+   *
+   * One mapping, so a duplicate can never inherit something the edit form would
+   * have shown differently — and so the two flows always agree about the end
+   * time and duration derived from the stored pair.
+   */
+  const meetingToFormData = (meeting: Meeting): MeetingFormData => {
     const [hour24, minute] = meeting.time.split(":"); const h24 = parseInt(hour24);
     const end = deriveEndTimeFields(meeting.time || "", meeting.duration || "");
     // A meeting type that isn't one of the preset types was entered via the
-    // "Custom" option — on edit, select "Custom" and pre-fill the custom name.
+    // "Custom" option — select "Custom" and pre-fill the custom name.
     const isCustomType = !MEETING_TYPES.some((t) => t.value === meeting.meetingType);
-    setFormData({
+    return {
       meetingType: isCustomType ? "Custom" : (meeting.meetingType || ""),
       customMeetingType: isCustomType ? (meeting.meetingType || "") : "",
       client: meeting.client || "", clientId: resolveClientIdForMeeting(meeting),
@@ -969,36 +1231,36 @@ export default function MeetingsPage() {
       meetingUrl: meeting.meetingUrl || "", meetingLink: meeting.meetingLink || "", maxAttendees: meeting.maxAttendees?.toString() || "",
       description: meeting.description || "", address: meeting.address || "", city: meeting.city || "", state: meeting.state || "", zip: meeting.zip || "",
       language: meeting.language || "", benefitsCategory: meeting.benefitsCategory || "", customBenefitsCategory: meeting.customBenefitsCategory || ""
-    });
-    setStartTimeText(formatTimeAbbrev(meeting.time || ""));
-    setEndTimeText(formatTimeAbbrev(end.endTime || ""));
+    };
+  };
+  const handleEditMeeting = (meeting: Meeting) => {
+    const form = meetingToFormData(meeting);
+    setFormData(form);
+    setStartTimeText(formatTimeAbbrev(form.time));
+    setEndTimeText(formatTimeAbbrev(form.endTime));
     setEditingMeetingId(meeting.id); setHasConfirmedConflict(false); setMeetingModalOpen(true);
     toast.success("Meeting data loaded for editing. Make your changes and submit to update.");
   };
+  /**
+   * Duplicate from a meeting card (or the day drawer): the SAME two-step workflow
+   * the post-save prompt uses. The card's fields become the source of truth, then
+   * step 1 asks what to change and step 2 shows only those sections — everything
+   * else is copied from the original. A duplicate always CREATES, so it never
+   * carries an editing id.
+   */
   const handleDuplicateMeeting = (meeting: Meeting) => {
-    const [hour24, minute] = meeting.time.split(":"); const h24 = parseInt(hour24);
-    const end = deriveEndTimeFields(meeting.time || "", meeting.duration || "");
-    // A meeting type that isn't one of the preset types was entered via the
-    // "Custom" option — on duplicate, select "Custom" and pre-fill the custom name.
-    const isCustomType = !MEETING_TYPES.some((t) => t.value === meeting.meetingType);
-    setFormData({
-      meetingType: isCustomType ? "Custom" : (meeting.meetingType || ""),
-      customMeetingType: isCustomType ? (meeting.meetingType || "") : "",
-      client: meeting.client || "", clientId: resolveClientIdForMeeting(meeting),
-      date: toScheduleDayKey(meeting.date), time: meeting.time || "",
-      hour: (h24 === 0 ? 12 : h24 > 12 ? h24 - 12 : h24).toString(), minute: minute || "00", ampm: h24 >= 12 ? "PM" : "AM",
-      endTime: end.endTime, endHour: end.endHour, endMinute: end.endMinute, endAmpm: end.endAmpm,
-      timezone: meeting.timezone || "", duration: end.duration || meeting.duration || "", customDuration: "",
-      format: meeting.format || "", platform: meeting.platform || "", customPlatform: meeting.customPlatform || "",
-      meetingUrl: meeting.meetingUrl || "", meetingLink: meeting.meetingLink || "", maxAttendees: meeting.maxAttendees?.toString() || "",
-      description: meeting.description || "", address: meeting.address || "", city: meeting.city || "", state: meeting.state || "", zip: meeting.zip || "",
-      language: meeting.language || "", benefitsCategory: meeting.benefitsCategory || "", customBenefitsCategory: meeting.customBenefitsCategory || ""
-    });
-    setStartTimeText(formatTimeAbbrev(meeting.time || ""));
-    setEndTimeText(formatTimeAbbrev(end.endTime || ""));
-    setEditingMeetingId(null); setHasConfirmedConflict(false); setMeetingModalOpen(true);
-    if (meeting.date && meeting.time) { const hasConflict = checkTimeConflict(meeting.date, meeting.time, meeting.address || "", meeting.format); if (hasConflict) toast.warning("Meeting duplicated. \u26A0\uFE0F Time conflict detected - please choose a different time or confirm to proceed.", { duration: 5000 }); else toast.success("Meeting duplicated successfully. Review the details and submit."); }
-    else toast.success("Meeting duplicated successfully. Review the details and submit.");
+    const form = meetingToFormData(meeting);
+    setFormData(form);
+    setStartTimeText(form.time ? formatTimeAbbrev(form.time) : "");
+    setEndTimeText(form.endTime ? formatTimeAbbrev(form.endTime) : "");
+    setEditingMeetingId(null);
+    setErrors({});
+    setHasConfirmedConflict(false);
+    resetDuplicateChanges();
+    setPostSaveView("choose");
+    setPostSaveDialogOpen(true);
+    // No conflict warning on OPEN: a copy may legitimately keep the time and move
+    // to another date, so a clash is only refused when Create Duplicate is pressed.
   };
   const handleCancelEdit = () => {
     setFormData({ meetingType: "", customMeetingType: "", client: "", clientId: "", date: "", time: "", hour: "", minute: "", ampm: "", endTime: "", endHour: "", endMinute: "", endAmpm: "", timezone: "America/New_York", duration: "", customDuration: "", format: "", platform: "", customPlatform: "", meetingUrl: "", meetingLink: "", maxAttendees: "", description: "", address: "", city: "", state: "", zip: "", language: "", benefitsCategory: "", customBenefitsCategory: "" });
@@ -1073,7 +1335,7 @@ export default function MeetingsPage() {
   const minSelectableDate = addDays(scheduleDayKeyToDate(todayScheduleDayKey()), 1);
   // Show all meetings (upcoming + past + drafts) — the Upcoming/Past toggle was removed.
   const currentMeetings = meetings;
-  const filteredMeetings = currentMeetings.filter((m) => (statusFilter === "all" || m.status === statusFilter) && (clientFilter === "all" || m.client.toLowerCase() === clientFilter.toLowerCase()) && (benefitsCategoryFilter === "all" || m.benefitsCategory === benefitsCategoryFilter));
+  const filteredMeetings = currentMeetings.filter((m) => (statusFilter === "all" || meetingStatusLabel(m) === statusFilter) && (clientFilter === "all" || (m.client || "").toLowerCase() === clientFilter.toLowerCase()) && (benefitsCategoryFilter === "all" || m.benefitsCategory === benefitsCategoryFilter));
   const sortedMeetings = [...filteredMeetings].sort((a, b) => { let av: any = a[sortColumn]; let bv: any = b[sortColumn]; if (sortColumn === "date") { av = new Date(av).getTime(); bv = new Date(bv).getTime(); } else { av = av?.toString().toLowerCase() || ""; bv = bv?.toString().toLowerCase() || ""; } return sortDirection === "asc" ? (av > bv ? 1 : -1) : (av < bv ? 1 : -1); });
 
   // Determine if the selected plan has any meetings (regardless of current tab/filters)
@@ -1107,7 +1369,7 @@ export default function MeetingsPage() {
         // same day for every viewer.
         date: toScheduleDayKey(m.date),
         time: m.time,
-        status: m.status,
+        status: meetingStatusLabel(m),
       }));
   }, [meetings, selectedPlan, clients]);
 
@@ -1132,6 +1394,11 @@ export default function MeetingsPage() {
 
   return (
     <div className="p-6 bg-background">
+      <HeaderSaveStatus
+        status={meetingSaveStatus.status}
+        label={meetingSaveStatus.label}
+        title={meetingSaveStatus.title}
+      />
       <div className="w-full space-y-6 max-w-4xl mx-auto">
         <Card className="shadow-sm">
           <CardContent className="p-6">
@@ -1150,14 +1417,23 @@ export default function MeetingsPage() {
             <Card className="shadow-sm">
               <CardContent className="pt-6">
                 <div className="space-y-4">
-                  {/* View switcher: Cards / Calendar / Preview */}
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <div className="flex items-center border rounded-md overflow-hidden dark:border-gray-600 shrink-0">
-                      <button type="button" onClick={() => setViewMode("cards")} className={`px-2.5 py-1.5 text-xs font-medium transition-colors ${viewMode === "cards" ? "bg-accent-blue text-white" : "bg-white text-gray-600 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700"}`}><LayoutGrid className="h-3.5 w-3.5 mr-1 inline" />Cards</button>
-                      <button type="button" onClick={() => setViewMode("calendar")} className={`px-2.5 py-1.5 text-xs font-medium transition-colors ${viewMode === "calendar" ? "bg-accent-blue text-white" : "bg-white text-gray-600 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700"}`}><CalendarDays className="h-3.5 w-3.5 mr-1 inline" />Calendar</button>
-                      <button type="button" onClick={() => setViewMode("preview")} className={`px-2.5 py-1.5 text-xs font-medium transition-colors ${viewMode === "preview" ? "bg-accent-blue text-white" : "bg-white text-gray-600 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700"}`}><Eye className="h-3.5 w-3.5 mr-1 inline" />Preview</button>
+                  {/* Single toolbar row: view switcher, Add Meeting, then the filters */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex h-8 shrink-0 items-center overflow-hidden rounded-md border dark:border-gray-600">
+                      <button type="button" onClick={() => setViewMode("cards")} className={`flex h-full items-center px-2 text-xs font-medium transition-colors ${viewMode === "cards" ? "bg-accent-blue text-white" : "bg-white text-gray-600 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700"}`}><LayoutGrid className="mr-1 inline h-3.5 w-3.5" />Cards</button>
+                      <button type="button" onClick={() => setViewMode("calendar")} className={`flex h-full items-center px-2 text-xs font-medium transition-colors ${viewMode === "calendar" ? "bg-accent-blue text-white" : "bg-white text-gray-600 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700"}`}><CalendarDays className="mr-1 inline h-3.5 w-3.5" />Calendar</button>
+                      <button type="button" onClick={() => setViewMode("preview")} className={`flex h-full items-center px-2 text-xs font-medium transition-colors ${viewMode === "preview" ? "bg-accent-blue text-white" : "bg-white text-gray-600 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700"}`}><Eye className="mr-1 inline h-3.5 w-3.5" />Preview</button>
                     </div>
-                    <Button onClick={() => { resetMeetingForm(); setMeetingModalOpen(true); }} className="gap-1.5 shrink-0"><Plus className="h-4 w-4" />Add Meeting</Button>
+                    <div className="ml-auto flex flex-wrap items-center gap-2">
+                      {viewMode === "cards" && selectedPlanHasMeetings && (
+                        <>
+                          <Select value={statusFilter} onValueChange={setStatusFilter}><SelectTrigger className="h-8 w-28 bg-white text-xs dark:bg-gray-800"><SelectValue placeholder="Upcoming" /></SelectTrigger><SelectContent><SelectItem value="Upcoming">Upcoming</SelectItem><SelectItem value="Past">Past</SelectItem><SelectItem value="Draft">Draft</SelectItem></SelectContent></Select>
+                          <Select value={benefitsCategoryFilter} onValueChange={setBenefitsCategoryFilter}><SelectTrigger className="h-8 w-32 bg-white text-xs dark:bg-gray-800"><SelectValue placeholder="All Categories" /></SelectTrigger><SelectContent><SelectItem value="all">All Categories</SelectItem><SelectItem value="Retirement">Retirement</SelectItem><SelectItem value="Group Health">Group Health</SelectItem><SelectItem value="Group Life">Group Life</SelectItem><SelectItem value="Other">Other</SelectItem></SelectContent></Select>
+                          <Select value={currentSortValue} onValueChange={handleSortSelect}><SelectTrigger className="h-8 w-36 bg-white text-xs dark:bg-gray-800"><SelectValue placeholder="Sort by" /></SelectTrigger><SelectContent>{SORT_OPTIONS.map((o) => (<SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>))}</SelectContent></Select>
+                        </>
+                      )}
+                      <Button onClick={() => { resetMeetingForm(); setMeetingModalOpen(true); }} size="sm" className="h-8 shrink-0 gap-1 whitespace-nowrap px-3 text-xs"><Plus className="h-3.5 w-3.5" />Add Meeting</Button>
+                    </div>
                   </div>
 
                   {viewMode === "calendar" ? (
@@ -1170,30 +1446,31 @@ export default function MeetingsPage() {
                     null
                   ) : (
                       <>
-                        {selectedPlanHasMeetings && (
-                        <div className="flex items-center justify-start gap-2 flex-wrap">
-                          <Select value={statusFilter} onValueChange={setStatusFilter}><SelectTrigger className="w-32 h-9 bg-white dark:bg-gray-800 text-xs"><SelectValue placeholder="All Status" /></SelectTrigger><SelectContent><SelectItem value="all">All Status</SelectItem><SelectItem value="Upcoming">Upcoming</SelectItem><SelectItem value="Past">Past</SelectItem><SelectItem value="Draft">Draft</SelectItem></SelectContent></Select>
-                          <Select value={benefitsCategoryFilter} onValueChange={setBenefitsCategoryFilter}><SelectTrigger className="w-40 h-9 bg-white dark:bg-gray-800 text-xs"><SelectValue placeholder="All Categories" /></SelectTrigger><SelectContent><SelectItem value="all">All Categories</SelectItem><SelectItem value="Retirement">Retirement</SelectItem><SelectItem value="Group Health">Group Health</SelectItem><SelectItem value="Group Life">Group Life</SelectItem><SelectItem value="Other">Other</SelectItem></SelectContent></Select>
-                          <div className="w-px h-9 bg-border mx-1 shrink-0" />
-                          <Select value={currentSortValue} onValueChange={handleSortSelect}><SelectTrigger className="w-44 h-9 bg-white dark:bg-gray-800 text-xs"><SelectValue placeholder="Sort by" /></SelectTrigger><SelectContent>{SORT_OPTIONS.map((o) => (<SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>))}</SelectContent></Select>
-                        </div>
-                      )}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {sortedMeetings.length === 0 ? (
-                      <div className="col-span-full flex flex-col items-center justify-center py-12 px-4 text-center rounded-xl border-2 border-dashed border-border/70 bg-muted/20">
-                        <div className="mx-auto w-14 h-14 rounded-full bg-muted/60 flex items-center justify-center mb-4"><CalendarDays className="h-7 w-7 text-muted-foreground/70" /></div>
-                        <h3 className="text-base font-semibold text-foreground mb-1.5">No meetings added yet</h3>
-                        <p className="text-sm text-muted-foreground max-w-sm leading-relaxed">Get started by scheduling your first meeting session for a client.</p>
-                        <Button onClick={() => { resetMeetingForm(); setMeetingModalOpen(true); }} className="gap-2 mt-5"><Plus className="h-4 w-4" />Add Meeting</Button>
-                      </div>
-                    ) : sortedMeetings.map((meeting) => { const FormatIcon = formatIcons[meeting.format as keyof typeof formatIcons]; const meetingDate = formatScheduleDayKey(toScheduleDayKey(meeting.date)); const sc: Record<string, string> = { Upcoming: "bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-200 border-blue-200 dark:border-blue-700/50", Past: "bg-gray-100 dark:bg-gray-800/50 text-gray-700 dark:text-gray-100 border-gray-200 dark:border-gray-700/50", Draft: "bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-200 border-amber-200 dark:border-amber-700/50" }; const ds = STATUS_LABEL_MAP[meeting.status] || meeting.status; return (
+                      selectedPlanHasMeetings ? (
+                        <div className="col-span-full flex flex-col items-center justify-center py-12 px-4 text-center rounded-xl border-2 border-dashed border-border/70 bg-muted/20">
+                          <div className="mx-auto w-14 h-14 rounded-full bg-muted/60 flex items-center justify-center mb-4"><CalendarDays className="h-7 w-7 text-muted-foreground/70" /></div>
+                          <h3 className="text-base font-semibold text-foreground mb-1.5">No meetings match these filters</h3>
+                          <p className="text-sm text-muted-foreground max-w-sm leading-relaxed">This plan has meetings, but none match the selected status or category.</p>
+                          <Button variant="outline" onClick={() => { setStatusFilter("Upcoming"); setBenefitsCategoryFilter("all"); }} className="gap-2 mt-5">Reset filters</Button>
+                        </div>
+                      ) : (
+                        <div className="col-span-full flex flex-col items-center justify-center py-12 px-4 text-center rounded-xl border-2 border-dashed border-border/70 bg-muted/20">
+                          <div className="mx-auto w-14 h-14 rounded-full bg-muted/60 flex items-center justify-center mb-4"><CalendarDays className="h-7 w-7 text-muted-foreground/70" /></div>
+                          <h3 className="text-base font-semibold text-foreground mb-1.5">No meetings added yet</h3>
+                          <p className="text-sm text-muted-foreground max-w-sm leading-relaxed">Get started by scheduling your first meeting session for a client.</p>
+                          <Button onClick={() => { resetMeetingForm(); setMeetingModalOpen(true); }} className="gap-2 mt-5"><Plus className="h-4 w-4" />Add Meeting</Button>
+                        </div>
+                      )
+                    ) : sortedMeetings.map((meeting) => { const FormatIcon = formatIcons[meeting.format as keyof typeof formatIcons]; const meetingDate = formatScheduleDayKey(toScheduleDayKey(meeting.date)); const sc: Record<string, string> = { Upcoming: "bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-200 border-blue-200 dark:border-blue-700/50", Past: "bg-gray-100 dark:bg-gray-800/50 text-gray-700 dark:text-gray-100 border-gray-200 dark:border-gray-700/50", Draft: "bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-200 border-amber-200 dark:border-amber-700/50" }; const ds = meetingStatusLabel(meeting); return (
                       <div key={meeting.id} className={`p-4 dark:bg-gray-800 border border-border/60 rounded-xl bg-card flex flex-col h-full relative ${deletingMeetingId === meeting.id ? "opacity-50 pointer-events-none" : ""}`}>
                         {deletingMeetingId === meeting.id && <div className="absolute inset-0 flex items-center justify-center bg-background/40 rounded-xl z-10"><div className="flex items-center gap-2 px-3 py-2 bg-card border border-border/60 rounded-lg shadow-sm"><RefreshCw className="h-4 w-4 animate-spin text-muted-foreground" /><span className="text-xs text-muted-foreground font-medium">Deleting...</span></div></div>}
                         <div className="flex items-start justify-between mb-3 pl-1">
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 mb-1"><h4 className="font-semibold text-sm truncate leading-tight">{meeting.meeting}</h4></div>
                             <div className="flex items-center gap-1.5 flex-wrap mb-2">
-                              <Badge className={`text-[10px] border px-1.5 py-px shrink-0 hover:bg-transparent ${sc[STATUS_LABEL_MAP[meeting.status] || meeting.status] || sc.Upcoming}`}>{ds}</Badge>
+                              <Badge className={`text-[10px] border px-1.5 py-px shrink-0 hover:bg-transparent ${sc[ds] || sc.Upcoming}`}>{ds}</Badge>
                               {meeting.benefitsCategory && <span className="text-[10px] font-medium text-muted-foreground/60 border border-border/40 px-1.5 py-px rounded shrink-0 leading-tight">{meeting.benefitsCategory}</span>}
                               {meeting.language && <span className={`text-[10px] font-semibold px-1.5 py-px rounded shrink-0 leading-tight ${meeting.language === "Spanish" ? "bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-200 border border-amber-200 dark:border-amber-700/50" : "bg-sky-50 dark:bg-sky-900/30 text-sky-700 dark:text-sky-200 border border-sky-200 dark:border-sky-700/50"}`}>{meeting.language === "Spanish" ? "ES" : "EN"}</span>}
                             </div>
@@ -1211,13 +1488,13 @@ export default function MeetingsPage() {
                               </div>
                             )}
                           </div>
-                          <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="h-7 w-7 p-0 shrink-0 opacity-50"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onClick={() => handleEditMeeting(meeting)}><Edit className="mr-2 h-4 w-4" />Edit</DropdownMenuItem><DropdownMenuItem onClick={() => handleDuplicateMeeting(meeting)}><Copy className="mr-2 h-4 w-4" />Duplicate</DropdownMenuItem><DropdownMenuItem onClick={() => handleDeleteMeeting(meeting)} className="text-destructive dark:text-red-500"><Trash2 className="mr-2 h-4 w-4" />Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu>
+                          <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="h-7 w-7 p-0 shrink-0 opacity-50"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onClick={() => setShareMeetingId(meeting.id)}><Share2 className="mr-2 h-4 w-4" />Share</DropdownMenuItem><DropdownMenuItem onClick={() => handleEditMeeting(meeting)}><Edit className="mr-2 h-4 w-4" />Edit</DropdownMenuItem><DropdownMenuItem onClick={() => handleDuplicateMeeting(meeting)}><Copy className="mr-2 h-4 w-4" />Duplicate</DropdownMenuItem><DropdownMenuItem onClick={() => handleDeleteMeeting(meeting)} className="text-destructive dark:text-red-500"><Trash2 className="mr-2 h-4 w-4" />Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu>
                         </div>
                         <div className="grid grid-cols-2 gap-x-4 gap-y-3 mb-3 pl-1">
                           <div className="space-y-1"><div className="flex items-center gap-1.5 text-[11px] text-muted-foreground"><Calendar className="h-3 w-3 shrink-0" /><span className="font-medium uppercase tracking-wider">Date</span></div><div className="text-xs font-semibold pl-[18px]">{meetingDate}</div><div className="text-[11px] text-muted-foreground pl-[18px]">{formatTime12h(meeting.time)}{meeting.timezone && <span className="text-[10px] ml-1 opacity-75">({getTimezoneAbbr(meeting.timezone)})</span>}</div></div>
                           <div className="space-y-1"><div className="flex items-center gap-1.5 text-[11px] text-muted-foreground"><Clock className="h-3 w-3 shrink-0" /><span className="font-medium uppercase tracking-wider">Duration</span></div><div className="text-xs font-semibold pl-[18px]">{meeting.duration}</div></div>
                           <div className="space-y-1"><div className="flex items-center gap-1.5 text-[11px] text-muted-foreground"><Users className="h-3 w-3 shrink-0" /><span className="font-medium uppercase tracking-wider">Attendees</span></div><div className="text-xs font-semibold pl-[18px]">{meeting.attendees}{meeting.maxAttendees && ` / ${meeting.maxAttendees}`}</div></div>
-                          <div className="space-y-1 min-w-0"><div className="flex items-center gap-1.5 text-[11px] text-muted-foreground"><FormatIcon className="h-3 w-3 shrink-0" /><span className="font-medium uppercase tracking-wider truncate">{meeting.format === "Virtual" && meeting.platform ? meeting.platform : meeting.format}</span></div>{meeting.format !== "In-Person" && meeting.meetingLink && <a href={normalizeUrl(meeting.meetingLink || meeting.meetingUrl)} target="_blank" rel="noopener noreferrer" className="text-xs font-medium pl-[18px] text-primary/80 truncate hover:underline">View link &rarr;</a>}{meeting.format !== "In-Person" && !meeting.meetingLink && <div className="text-xs font-medium pl-[18px] text-muted-foreground truncate">No link</div>}{(meeting.format === "In-Person" || meeting.format === "Virtual & In-Person") && meeting.address && <div className="text-xs font-semibold pl-[18px] truncate">{meeting.city}, {meeting.state}</div>}{(meeting.format === "In-Person" || meeting.format === "Virtual & In-Person") && !meeting.address && <div className="text-xs font-medium pl-[18px] text-muted-foreground">TBA</div>}</div>
+                          <div className="space-y-1 min-w-0"><div className="flex items-center gap-1.5 text-[11px] text-muted-foreground"><FormatIcon className="h-3 w-3 shrink-0" /><span className="font-medium uppercase tracking-wider truncate">{meeting.format === "Virtual" && meeting.platform ? meeting.platform : formatLabel(meeting.format)}</span></div>{meeting.format !== "In-Person" && meeting.meetingLink && <a href={normalizeUrl(meeting.meetingLink || meeting.meetingUrl)} target="_blank" rel="noopener noreferrer" className="text-xs font-medium pl-[18px] text-primary/80 truncate hover:underline">View link &rarr;</a>}{meeting.format !== "In-Person" && !meeting.meetingLink && <div className="text-xs font-medium pl-[18px] text-muted-foreground truncate">No link</div>}{(meeting.format === "In-Person" || meeting.format === "Virtual & In-Person") && meeting.address && <div className="text-xs font-semibold pl-[18px] truncate">{meeting.city}, {meeting.state}</div>}{(meeting.format === "In-Person" || meeting.format === "Virtual & In-Person") && !meeting.address && <div className="text-xs font-medium pl-[18px] text-muted-foreground">TBA</div>}</div>
                         </div>
                         <div className="flex items-center gap-1.5 pt-2.5 border-t border-border/50 mt-auto bg-muted/30 -mx-4 -mb-4 px-4 pb-3 rounded-b-xl"><Building2 className="h-3.5 w-3.5 text-muted-foreground shrink-0" /><span className="text-[11px] font-medium text-muted-foreground/70 shrink-0">Client</span><span className="text-xs font-semibold truncate">{meeting.client}</span></div>
                       </div>
@@ -1240,7 +1517,7 @@ export default function MeetingsPage() {
                           cards keep their portal proportions rather than being squeezed
                           into a narrower column and reading as stretched-tall. */}
                       <ScaledPreviewFrame designWidth={PORTAL_PREVIEW_WIDTH}>
-                        <WebinarsSection
+                        <VideosCardSection
                           clientId={selectedPlan || undefined}
                           brandColor={clients.find((c) => c.id === selectedPlan)?.brandColor || "#002B5B"}
                           secondaryColor={clients.find((c) => c.id === selectedPlan)?.secondaryColor || "#C9A961"}
@@ -1436,7 +1713,7 @@ export default function MeetingsPage() {
                     <SelectValue placeholder="Select format" />
                   </SelectTrigger>
                   <SelectContent>
-                    {FORMATS.map((fmt) => <SelectItem key={fmt} value={fmt}>{fmt}</SelectItem>)}
+                    {FORMATS.map((fmt) => <SelectItem key={fmt.value} value={fmt.value}>{fmt.label}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>
@@ -1452,7 +1729,7 @@ export default function MeetingsPage() {
                 </Select>
               </div>
 
-              {/* Platform (Virtual) */}
+              {/* Platform (Online) */}
               {formData.format === "Virtual" && (
                 <div className="space-y-2">
                   <Label>Platform <span className="text-red-500">*</span></Label>
@@ -1472,7 +1749,7 @@ export default function MeetingsPage() {
                 </div>
               )}
 
-              {/* Address (In-Person / Virtual & In-Person) */}
+              {/* Address (In-Person / Online & In-Person) */}
               {(formData.format === "In-Person" || formData.format === "Virtual & In-Person") && (
                 <div className="space-y-2 md:col-span-2">
                   <Label>Location <span className="text-red-500">*</span></Label>
@@ -1569,7 +1846,7 @@ export default function MeetingsPage() {
       </Dialog>
 
       {/* Post-Save Dialog â€” ask if user wants to duplicate */}
-      <Dialog open={postSaveDialogOpen} onOpenChange={(open) => { setPostSaveDialogOpen(open); if (!open) setPostSaveView("created"); }}>
+      <Dialog open={postSaveDialogOpen} onOpenChange={(open) => { setPostSaveDialogOpen(open); if (!open) { setPostSaveView("created"); resetDuplicateChanges(); } }}>
         <DialogContent className="max-w-md max-h-[80vh] overflow-y-auto">
           {postSaveView === "created" ? (
             <div key="created">
@@ -1585,39 +1862,111 @@ export default function MeetingsPage() {
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter className="gap-2">
-                <Button variant="outline" onClick={() => {
-                  // Always start with empty editable fields (date, time, language,
-                  // format, link) — only inherit the hidden fields required by the API.
-                  const snap = createdMeetingData.current;
-                  setFormData({
-                    ...DEFAULT_MEETING_FORM_DATA,
-                    ...(snap ? {
-                      meetingType: snap.meetingType,
-                      customMeetingType: snap.customMeetingType || "",
-                      client: snap.client,
-                      clientId: snap.clientId,
-                      duration: snap.duration,
-                      description: snap.description || DEFAULT_MEETING_DESCRIPTION,
-                      platform: snap.platform || "",
-                      maxAttendees: snap.maxAttendees || "",
-                      meetingUrl: snap.meetingUrl || "",
-                      timezone: snap.timezone || "America/New_York",
-                      benefitsCategory: snap.benefitsCategory || "",
-                      customBenefitsCategory: snap.customBenefitsCategory || "",
-                    } : {}),
-                  });
-                  setStartTimeText("");
-                  setEndTimeText("");
-                  setPostSaveView("duplicate");
-                }}>
+                {createdMeetingId && (
+                  <Button
+                    variant="outline"
+                    className="gap-1.5"
+                    onClick={() => {
+                      setShareMeetingId(createdMeetingId);
+                      setPostSaveDialogOpen(false);
+                    }}
+                  >
+                    <Share2 className="h-4 w-4" />
+                    Share meeting
+                  </Button>
+                )}
+                <Button variant="outline" onClick={startDuplicate}>
                   Yes, duplicate
                 </Button>
-                <Button onClick={() => { resetMeetingForm(); setPostSaveDialogOpen(false); }}>
+                <Button onClick={() => { resetMeetingForm(); setPostSaveDialogOpen(false); setCreatedMeetingId(null); }}>
                   No
                 </Button>
               </DialogFooter>
             </div>
+          ) : postSaveView === "choose" ? (
+            /* Step 2 — what may the duplicate change? Only these parts are
+               offered, because everything else is copied from the meeting that
+               was just saved. */
+            <div key="choose" className="animate-in slide-in-from-right-5 duration-300">
+              <DialogHeader>
+                <div className="flex justify-center mb-2">
+                  <div className="w-12 h-12 rounded-full bg-accent-blue/10 flex items-center justify-center">
+                    <Copy className="h-6 w-6 text-accent-blue" />
+                  </div>
+                </div>
+                {/* The duplicate is a TWO-step job; the success prompt before it
+                    is not part of the count. */}
+                <div className="flex justify-center">
+                  <span
+                    data-testid="duplicate-step"
+                    className="rounded-full bg-accent-blue/10 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-accent-blue"
+                  >
+                    Step 1 of 2
+                  </span>
+                </div>
+                <DialogTitle>Duplicate Meeting</DialogTitle>
+                <DialogDescription>
+                  What would you like to change for this duplicated meeting for {duplicateCompanyName}?
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-3 py-2">
+                <p className="text-sm text-muted-foreground">
+                  Select all that apply. Everything else will be copied from the original meeting.
+                </p>
+                <div role="group" aria-label="Changes for the duplicated meeting" className="space-y-2">
+                  {DUPLICATE_CHANGE_OPTIONS.map((option) => {
+                    const checked = duplicateChanges[option.key];
+                    return (
+                      <label
+                        key={option.key}
+                        htmlFor={`duplicate-change-${option.key}`}
+                        className={cn(
+                          "flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors",
+                          checked
+                            ? "border-accent-blue/50 bg-accent-blue/5"
+                            : "border-border/60 hover:border-accent-blue/30",
+                        )}
+                      >
+                        <Checkbox
+                          id={`duplicate-change-${option.key}`}
+                          data-testid={`duplicate-change-${option.key}`}
+                          checked={checked}
+                          onCheckedChange={(next) => toggleDuplicateChange(option.key, next === true)}
+                          className="mt-0.5"
+                        />
+                        <span className="text-sm font-medium leading-snug">{option.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                {duplicateChangeError && (
+                  <p
+                    role="alert"
+                    data-testid="duplicate-change-error"
+                    className="text-xs font-medium text-destructive"
+                  >
+                    {DUPLICATE_CHANGE_REQUIRED_MESSAGE}
+                  </p>
+                )}
+              </div>
+              <DialogFooter className="gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={closePostSaveDialog}>
+                  Cancel
+                </Button>
+                {/* `aria-disabled` rather than `disabled` — see handleDuplicateContinue. */}
+                <Button
+                  type="button"
+                  onClick={handleDuplicateContinue}
+                  aria-disabled={!hasDuplicateChange}
+                  data-testid="duplicate-continue"
+                  className={cn(!hasDuplicateChange && "cursor-not-allowed opacity-50")}
+                >
+                  Continue
+                </Button>
+              </DialogFooter>
+            </div>
           ) : (
+            /* Step 3 — the duplicate form, showing ONLY the parts ticked in step 2. */
             <div key="duplicate" className="animate-in slide-in-from-right-5 duration-300">
               <DialogHeader>
                 <div className="flex justify-center mb-2">
@@ -1625,13 +1974,22 @@ export default function MeetingsPage() {
                     <Copy className="h-6 w-6 text-accent-blue" />
                   </div>
                 </div>
+                <div className="flex justify-center">
+                  <span
+                    data-testid="duplicate-step"
+                    className="rounded-full bg-accent-blue/10 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-accent-blue"
+                  >
+                    Step 2 of 2
+                  </span>
+                </div>
                 <DialogTitle>Duplicate Meeting</DialogTitle>
                 <DialogDescription>
-                  Adjust the description, language, date, and times for the duplicated meeting.
+                  Change only what you picked. Everything else is copied from the original meeting.
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-4 py-2">
-                {/* Inherited meeting info (read-only fields not editable here) */}
+                {/* The duplicate as it stands — the sections below are the parts
+                    being changed, so this stays a read-only receipt. */}
                 <div className="bg-muted/50 rounded-lg p-3 border border-border/60">
                   <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
                     <span className="text-muted-foreground">Meeting Type:</span>
@@ -1642,212 +2000,298 @@ export default function MeetingsPage() {
                     <span className="font-medium">{formData.duration || "—"}</span>
                     <span className="text-muted-foreground">Plan:</span>
                     <span className="font-medium truncate">{formData.client || "—"}</span>
+                    <span className="text-muted-foreground">Date:</span>
+                    <span className="font-medium">{formData.date ? format(parseLocalDate(formData.date), "PPP") : "—"}</span>
+                    <span className="text-muted-foreground">Time:</span>
+                    <span className="font-medium">
+                      {formData.time
+                        ? `${formatTime12h(formData.time)}${formData.endTime ? ` – ${formatTime12h(formData.endTime)}` : ""}`
+                        : "—"}
+                    </span>
                     <span className="text-muted-foreground">Benefit Category:</span>
                     <span className="font-medium truncate">{formData.benefitsCategory || "—"}</span>
                   </div>
                 </div>
 
-                {/* Description — editable and pre-filled with the description of
-                    the meeting being duplicated. */}
-                <div className="space-y-2">
-                  <Label>Description</Label>
-                  <Textarea
-                    value={formData.description}
-                    onChange={(e) => handleInputChange("description", e.target.value)}
-                    rows={3}
-                    placeholder={DEFAULT_MEETING_DESCRIPTION}
-                    maxLength={MAX_DESCRIPTION_LENGTH}
-                  />
-                  <div className="flex justify-end">
-                    <span className={cn(
-                      "text-xs tabular-nums",
-                      formData.description.length >= MAX_DESCRIPTION_LENGTH
-                        ? "text-red-500 font-medium"
-                        : formData.description.length >= MAX_DESCRIPTION_LENGTH * 0.9
-                          ? "text-amber-500"
-                          : "text-muted-foreground"
-                    )}>
-                      {formData.description.length}/{MAX_DESCRIPTION_LENGTH}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Language */}
-                <div className="space-y-2">
-                  <Label>Language</Label>
-                  <Select value={formData.language || undefined} onValueChange={(v) => handleInputChange("language", v)}>
-                    <SelectTrigger className="dark:bg-gray-800"><SelectValue placeholder="Select language" /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="English">English</SelectItem>
-                      <SelectItem value="Spanish">Spanish</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                {/* Date */}
-                <div className="space-y-2">
-                  <Label>Date</Label>
-                  <Popover open={datePickerOpen} onOpenChange={(open) => { setDatePickerOpen(open); if (open) setTempDate(formData.date); }}>
-                    <PopoverTrigger asChild>
-                      <Button variant="outline" className={`w-full justify-start text-left font-normal ${!formData.date && "text-muted-foreground"} dark:bg-gray-800`}>
-                        <Calendar className="mr-2 h-4 w-4" />
-                        {formData.date ? format(parseLocalDate(formData.date), "PPP") : "Pick a date"}
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-auto p-0" align="start" side="top">
-                      <div className="flex max-h-[70vh] flex-col overflow-hidden">
-                        <div className="overflow-y-auto min-h-0">
-                          <CalendarComponent mode="single" selected={tempDate ? parseLocalDate(tempDate) : undefined} onSelect={(d) => { if (d) setTempDate(format(d, "yyyy-MM-dd")); }} disabled={(date) => isBefore(date, minSelectableDate)} initialFocus />
-                        </div>
-                        <div className="flex items-center justify-end gap-2 p-3 border-t border-border shrink-0">
-                          <Button type="button" size="sm" variant="outline" onClick={() => setDatePickerOpen(false)}>Cancel</Button>
-                          <Button type="button" size="sm" onClick={() => { if (tempDate) handleInputChange("date", tempDate); setDatePickerOpen(false); }}>OK</Button>
-                        </div>
-                      </div>
-                    </PopoverContent>
-                  </Popover>
-                </div>
-
-                {/* Start Time — same input as Schedule: type it, or pick from the
-                    scrollable list, which centres the closest slot. */}
-                <div className="space-y-2">
-                  <Label>Start Time <span className="text-red-500">*</span></Label>
-                  <Popover open={timePickerOpen} onOpenChange={setTimePickerOpen}>
-                    <div className="relative">
-                      <Input
-                        value={startTimeText}
-                        onChange={(e) => handleStartTimeTextChange(e.target.value)}
-                        onBlur={handleStartTimeBlur}
-                        onFocus={() => setTimePickerOpen(true)}
-                        onKeyDown={(e) => { if (e.key === "Enter") setTimePickerOpen(false); }}
-                        placeholder="e.g. 1:30pm"
-                        className={`pr-9 ${errors.time ? "border-red-500 focus:border-red-500 focus:ring-red-500/20" : ""} dark:bg-gray-800`}
-                      />
-                      <PopoverTrigger asChild>
-                        <button
-                          type="button"
-                          aria-label="Pick start time"
-                          onClick={(e) => { e.preventDefault(); setTimePickerOpen(true); }}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-muted-foreground hover:text-foreground"
-                        >
-                          <Clock className="h-4 w-4" />
-                        </button>
-                      </PopoverTrigger>
-                    </div>
-                    <PopoverContent className="w-56 p-1" align="end" side="bottom">
-                      <div
-                        ref={startTimeListRef}
-                        className="max-h-[160px] overflow-y-auto overscroll-contain pr-1 [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-gray-300 dark:[&::-webkit-scrollbar-thumb]:bg-gray-600 [&::-webkit-scrollbar-track]:bg-transparent"
-                        style={{ scrollbarWidth: "thin" }}
-                        onWheel={(e) => e.stopPropagation()}
-                      >
-                        {TIME_OPTIONS.map((opt, index) => {
-                          const isHighlighted = startTimeHighlightIndex === index;
-                          return (
-                            <button
-                              key={opt.value}
-                              type="button"
-                              onClick={() => { applyStartTime(opt.value); setStartTimeText(opt.label); setTimePickerOpen(false); }}
-                              className={`w-full rounded-md px-3 py-1.5 text-left text-sm transition-colors ${isHighlighted ? "bg-accent-blue/20 text-accent-blue font-medium" : "hover:bg-muted"}`}
-                            >
-                              {opt.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </PopoverContent>
-                  </Popover>
-                </div>
-
-                {/* End Time — pickable only once a start time exists, and limited
-                    to later slots, each showing the resulting duration. */}
-                <div className="space-y-2">
-                  <Label>End Time <span className="text-red-500">*</span></Label>
-                  <Popover open={endTimePickerOpen} onOpenChange={setEndTimePickerOpen}>
-                    <div className="relative">
-                      <Input
-                        value={endTimeText}
-                        onChange={(e) => handleEndTimeTextChange(e.target.value)}
-                        onBlur={handleEndTimeBlur}
-                        onFocus={() => { if (formData.time) setEndTimePickerOpen(true); }}
-                        onKeyDown={(e) => { if (e.key === "Enter") setEndTimePickerOpen(false); }}
-                        placeholder="e.g. 2:00pm"
-                        disabled={!formData.time}
-                        className={`pr-9 ${errors.endTime ? "border-red-500 focus:border-red-500 focus:ring-red-500/20" : ""} dark:bg-gray-800`}
-                      />
-                      <PopoverTrigger asChild>
-                        <button
-                          type="button"
-                          aria-label="Pick end time"
-                          disabled={!formData.time}
-                          onClick={(e) => { e.preventDefault(); if (formData.time) setEndTimePickerOpen(true); }}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-muted-foreground hover:text-foreground disabled:opacity-50 disabled:cursor-not-allowed"
-                        >
-                          <Clock className="h-4 w-4" />
-                        </button>
-                      </PopoverTrigger>
-                    </div>
-                    <PopoverContent className="w-64 p-1" align="end" side="bottom">
-                      <div
-                        ref={endTimeListRef}
-                        className="max-h-[160px] overflow-y-auto overscroll-contain pr-1 [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-gray-300 dark:[&::-webkit-scrollbar-thumb]:bg-gray-600 [&::-webkit-scrollbar-track]:bg-transparent"
-                        style={{ scrollbarWidth: "thin" }}
-                        onWheel={(e) => e.stopPropagation()}
-                      >
-                        {endTimeOptions.map((opt, index) => {
-                          const isHighlighted = endTimeHighlightIndex === index;
-                          const durationLabel = formatMeetingDuration(minutesBetweenTimes(formData.time, opt.value));
-                          return (
-                            <button
-                              key={opt.value}
-                              type="button"
-                              onClick={() => { applyEndTime(opt.value); setEndTimeText(opt.label); setEndTimePickerOpen(false); }}
-                              className={`w-full flex items-center justify-between gap-2 rounded-md px-3 py-1.5 text-left text-sm transition-colors ${isHighlighted ? "bg-accent-blue/20 text-accent-blue font-medium" : "hover:bg-muted"}`}
-                            >
-                              <span>{opt.label}</span>
-                              {durationLabel && (
-                                <span className="text-xs text-muted-foreground shrink-0">({durationLabel})</span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </PopoverContent>
-                  </Popover>
-                </div>
-
-                {/* Format */}
-                <div className="space-y-2">
-                  <Label>Format</Label>
-                  <Select value={formData.format || undefined} onValueChange={(v) => handleInputChange("format", v)}>
-                    <SelectTrigger className={cn("dark:bg-gray-800", !formData.format && "text-gray-400 dark:text-gray-500")}>
-                      <SelectValue placeholder="Select format" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {FORMATS.map((fmt) => <SelectItem key={fmt} value={fmt}>{fmt}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                {/* Link (Virtual / Virtual & In-Person) or Location (In-Person / Virtual & In-Person) */}
-                {(formData.format === "Virtual" || formData.format === "Virtual & In-Person") && (
-                  <div className="space-y-2">
-                    <Label>Meeting Link</Label>
-                    <Input value={formData.meetingLink} onChange={(e) => handleInputChange("meetingLink", e.target.value)} placeholder="https://" />
+                {/* The slot the copy would land in is taken — said here so the
+                    refusal outlives the toast that announced it, whichever
+                    sections the advisor chose to change. */}
+                {timeConflictWarning && (
+                  <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 dark:border-amber-700/50 dark:bg-amber-900/30">
+                    <AlertTriangle className="h-4 w-4 text-amber-600 mt-0.5 shrink-0" />
+                    <p className="text-xs text-amber-700 dark:text-amber-200">{timeConflictWarning}</p>
                   </div>
                 )}
-                {(formData.format === "In-Person" || formData.format === "Virtual & In-Person") && (
-                  <div className="space-y-2">
-                    <Label>Location</Label>
-                    <AddressSearch value={formData.address} onChange={(v) => handleInputChange("address", v)} onLocationSelect={handleLocationSelect} />
-                    {formData.address && (
-                      <p className="text-xs text-muted-foreground">{formData.address}, {formData.city}, {formData.state} {formData.zip}</p>
+
+                {/* Meeting topic — the meeting type, plus the description that
+                    explains it. */}
+                {duplicateChanges.topic && (
+                  <div className="space-y-4 rounded-lg border border-border/60 p-3">
+                    <div className="space-y-2">
+                      <Label>Meeting Type <span className="text-red-500">*</span></Label>
+                      <Select value={formData.meetingType} onValueChange={(v) => handleInputChange("meetingType", v)}>
+                        <SelectTrigger className={`${errors.meetingType ? "border-red-500" : ""} dark:bg-gray-800`}>
+                          <SelectValue placeholder="Select type" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {allMeetingTypes.map((type) => (
+                            <SelectItem key={type.value} value={type.value}>{type.label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      {formData.meetingType === "Custom" && (
+                        <Input placeholder="Enter custom meeting type" value={formData.customMeetingType}
+                          onChange={(e) => handleInputChange("customMeetingType", e.target.value)}
+                          className={errors.customMeetingType ? "border-red-500" : ""} />
+                      )}
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Description</Label>
+                      <Textarea
+                        value={formData.description}
+                        onChange={(e) => handleInputChange("description", e.target.value)}
+                        rows={3}
+                        placeholder={DEFAULT_MEETING_DESCRIPTION}
+                        maxLength={MAX_DESCRIPTION_LENGTH}
+                      />
+                      <div className="flex justify-end">
+                        <span className={cn(
+                          "text-xs tabular-nums",
+                          formData.description.length >= MAX_DESCRIPTION_LENGTH
+                            ? "text-red-500 font-medium"
+                            : formData.description.length >= MAX_DESCRIPTION_LENGTH * 0.9
+                              ? "text-amber-500"
+                              : "text-muted-foreground"
+                        )}>
+                          {formData.description.length}/{MAX_DESCRIPTION_LENGTH}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Date and/or time — the inherited slot, pre-filled, so only the
+                    part being changed needs a visit. */}
+                {duplicateChanges.dateTime && (
+                  <div className="space-y-4 rounded-lg border border-border/60 p-3">
+                    <div className="space-y-2">
+                      <Label>Date</Label>
+                      <Popover open={datePickerOpen} onOpenChange={(open) => { setDatePickerOpen(open); if (open) setTempDate(formData.date); }}>
+                        <PopoverTrigger asChild>
+                          <Button variant="outline" className={`w-full justify-start text-left font-normal ${!formData.date && "text-muted-foreground"} ${errors.date ? "border-red-500" : ""} dark:bg-gray-800`}>
+                            <Calendar className="mr-2 h-4 w-4" />
+                            {formData.date ? format(parseLocalDate(formData.date), "PPP") : "Pick a date"}
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent className="w-auto p-0" align="start" side="top">
+                          <div className="flex max-h-[70vh] flex-col overflow-hidden">
+                            <div className="overflow-y-auto min-h-0">
+                              <CalendarComponent mode="single" selected={tempDate ? parseLocalDate(tempDate) : undefined} onSelect={(d) => { if (d) setTempDate(format(d, "yyyy-MM-dd")); }} disabled={(date) => isBefore(date, minSelectableDate)} initialFocus />
+                            </div>
+                            <div className="flex items-center justify-end gap-2 p-3 border-t border-border shrink-0">
+                              <Button type="button" size="sm" variant="outline" onClick={() => setDatePickerOpen(false)}>Cancel</Button>
+                              <Button type="button" size="sm" onClick={() => { if (tempDate) handleInputChange("date", tempDate); setDatePickerOpen(false); }}>OK</Button>
+                            </div>
+                          </div>
+                        </PopoverContent>
+                      </Popover>
+                    </div>
+
+                    {/* Start Time — same input as Schedule: type it, or pick from
+                        the scrollable list, which centres the closest slot. */}
+                    <div className="space-y-2">
+                      <Label>Start Time <span className="text-red-500">*</span></Label>
+                      <Popover open={timePickerOpen} onOpenChange={setTimePickerOpen}>
+                        <div className="relative">
+                          <Input
+                            value={startTimeText}
+                            onChange={(e) => handleStartTimeTextChange(e.target.value)}
+                            onBlur={handleStartTimeBlur}
+                            onFocus={() => setTimePickerOpen(true)}
+                            onKeyDown={(e) => { if (e.key === "Enter") setTimePickerOpen(false); }}
+                            placeholder="e.g. 1:30pm"
+                            className={`pr-9 ${errors.time ? "border-red-500 focus:border-red-500 focus:ring-red-500/20" : ""} dark:bg-gray-800`}
+                          />
+                          <PopoverTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label="Pick start time"
+                              onClick={(e) => { e.preventDefault(); setTimePickerOpen(true); }}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-muted-foreground hover:text-foreground"
+                            >
+                              <Clock className="h-4 w-4" />
+                            </button>
+                          </PopoverTrigger>
+                        </div>
+                        <PopoverContent className="w-56 p-1" align="end" side="bottom">
+                          <div
+                            ref={startTimeListRef}
+                            className="max-h-[160px] overflow-y-auto overscroll-contain pr-1 [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-gray-300 dark:[&::-webkit-scrollbar-thumb]:bg-gray-600 [&::-webkit-scrollbar-track]:bg-transparent"
+                            style={{ scrollbarWidth: "thin" }}
+                            onWheel={(e) => e.stopPropagation()}
+                          >
+                            {TIME_OPTIONS.map((opt, index) => {
+                              const isHighlighted = startTimeHighlightIndex === index;
+                              return (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  onClick={() => { applyStartTime(opt.value); setStartTimeText(opt.label); setTimePickerOpen(false); }}
+                                  className={`w-full rounded-md px-3 py-1.5 text-left text-sm transition-colors ${isHighlighted ? "bg-accent-blue/20 text-accent-blue font-medium" : "hover:bg-muted"}`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </PopoverContent>
+                      </Popover>
+                    </div>
+
+                    {/* End Time — pickable only once a start time exists, and
+                        limited to later slots, each showing the resulting
+                        duration. */}
+                    <div className="space-y-2">
+                      <Label>End Time <span className="text-red-500">*</span></Label>
+                      <Popover open={endTimePickerOpen} onOpenChange={setEndTimePickerOpen}>
+                        <div className="relative">
+                          <Input
+                            value={endTimeText}
+                            onChange={(e) => handleEndTimeTextChange(e.target.value)}
+                            onBlur={handleEndTimeBlur}
+                            onFocus={() => { if (formData.time) setEndTimePickerOpen(true); }}
+                            onKeyDown={(e) => { if (e.key === "Enter") setEndTimePickerOpen(false); }}
+                            placeholder="e.g. 2:00pm"
+                            disabled={!formData.time}
+                            className={`pr-9 ${errors.endTime ? "border-red-500 focus:border-red-500 focus:ring-red-500/20" : ""} dark:bg-gray-800`}
+                          />
+                          <PopoverTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label="Pick end time"
+                              disabled={!formData.time}
+                              onClick={(e) => { e.preventDefault(); if (formData.time) setEndTimePickerOpen(true); }}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-muted-foreground hover:text-foreground disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                              <Clock className="h-4 w-4" />
+                            </button>
+                          </PopoverTrigger>
+                        </div>
+                        <PopoverContent className="w-64 p-1" align="end" side="bottom">
+                          <div
+                            ref={endTimeListRef}
+                            className="max-h-[160px] overflow-y-auto overscroll-contain pr-1 [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-gray-300 dark:[&::-webkit-scrollbar-thumb]:bg-gray-600 [&::-webkit-scrollbar-track]:bg-transparent"
+                            style={{ scrollbarWidth: "thin" }}
+                            onWheel={(e) => e.stopPropagation()}
+                          >
+                            {endTimeOptions.map((opt, index) => {
+                              const isHighlighted = endTimeHighlightIndex === index;
+                              const durationLabel = formatMeetingDuration(minutesBetweenTimes(formData.time, opt.value));
+                              return (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  onClick={() => { applyEndTime(opt.value); setEndTimeText(opt.label); setEndTimePickerOpen(false); }}
+                                  className={`w-full flex items-center justify-between gap-2 rounded-md px-3 py-1.5 text-left text-sm transition-colors ${isHighlighted ? "bg-accent-blue/20 text-accent-blue font-medium" : "hover:bg-muted"}`}
+                                >
+                                  <span>{opt.label}</span>
+                                  {durationLabel && (
+                                    <span className="text-xs text-muted-foreground shrink-0">({durationLabel})</span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </PopoverContent>
+                      </Popover>
+                    </div>
+
+                    {formData.duration && (
+                      <div className="flex items-center gap-2 rounded-md border border-border/60 bg-muted/40 px-3 py-2">
+                        <Clock className="h-4 w-4 text-muted-foreground" />
+                        <span className="text-sm font-medium text-foreground">{formData.duration}</span>
+                      </div>
                     )}
+                  </div>
+                )}
+
+                {/* Meeting format — Online or In Person, plus the platform an
+                    online meeting happens on. */}
+                {duplicateChanges.format && (
+                  <div className="space-y-4 rounded-lg border border-border/60 p-3">
+                    <div className="space-y-2">
+                      <Label>Format <span className="text-red-500">*</span></Label>
+                      <Select value={formData.format || undefined} onValueChange={(v) => handleInputChange("format", v)}>
+                        <SelectTrigger className={cn(`${errors.format ? "border-red-500" : ""} dark:bg-gray-800`, !formData.format && "text-gray-400 dark:text-gray-500")}>
+                          <SelectValue placeholder="Select format" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {FORMATS.map((fmt) => <SelectItem key={fmt.value} value={fmt.value}>{fmt.label}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    {formData.format === "Virtual" && (
+                      <div className="space-y-2">
+                        <Label>Platform <span className="text-red-500">*</span></Label>
+                        <Select value={formData.platform} onValueChange={(v) => handleInputChange("platform", v)}>
+                          <SelectTrigger className={`${errors.platform ? "border-red-500" : ""} dark:bg-gray-800`}>
+                            <SelectValue placeholder="Select platform" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {PLATFORMS.map((p) => <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>)}
+                          </SelectContent>
+                        </Select>
+                        {formData.platform === "Other" && (
+                          <Input placeholder="Enter platform name" value={formData.customPlatform}
+                            onChange={(e) => handleInputChange("customPlatform", e.target.value)}
+                            className={errors.customPlatform ? "border-red-500" : ""} />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Location — the address for an in-person meeting, the link for a
+                    online one. Also shown when only the FORMAT is being changed:
+                    switching to In-Person (or to Online) needs the address / link
+                    that goes with it, and the API would reject a field the advisor
+                    could not see. */}
+                {(duplicateChanges.location || duplicateChanges.format) &&
+                  (formData.format === "In-Person" || formData.format === "Virtual & In-Person") && (
+                    <div className="space-y-2 rounded-lg border border-border/60 p-3">
+                      <Label>Location {duplicateChanges.location && <span className="text-red-500">*</span>}</Label>
+                      <AddressSearch value={formData.address} onChange={(v) => handleInputChange("address", v)} onLocationSelect={handleLocationSelect} />
+                      {formData.address && (
+                        <p className="text-xs text-muted-foreground">{formData.address}, {formData.city}, {formData.state} {formData.zip}</p>
+                      )}
+                    </div>
+                  )}
+                {(duplicateChanges.location || duplicateChanges.format) &&
+                  (formData.format === "Virtual" || formData.format === "Virtual & In-Person") && (
+                    <div className="space-y-2 rounded-lg border border-border/60 p-3">
+                      <Label>Meeting Link {duplicateChanges.location && <span className="text-red-500">*</span>}</Label>
+                      <Input value={formData.meetingLink} onChange={(e) => handleInputChange("meetingLink", e.target.value)}
+                        placeholder="https://" className={errors.meetingLink ? "border-red-500" : ""} />
+                    </div>
+                  )}
+
+                {/* Language */}
+                {duplicateChanges.language && (
+                  <div className="space-y-2 rounded-lg border border-border/60 p-3">
+                    <Label>Language</Label>
+                    <Select value={formData.language || undefined} onValueChange={(v) => handleInputChange("language", v)}>
+                      <SelectTrigger className="dark:bg-gray-800"><SelectValue placeholder="Select language" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="English">English</SelectItem>
+                        <SelectItem value="Spanish">Spanish</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
                 )}
               </div>
               <DialogFooter className="gap-2 pt-4">
-                <Button type="button" variant="outline" onClick={() => setPostSaveView("created")}>Back</Button>
+                <Button type="button" variant="outline" onClick={() => setPostSaveView("choose")}>Back</Button>
+                <Button type="button" variant="outline" onClick={closePostSaveDialog}>Cancel</Button>
                 <Button type="button" onClick={handleCreateDuplicate} disabled={isSubmitting}>
                   {isSubmitting ? "Duplicating..." : "Create Duplicate"}
                 </Button>
@@ -1867,6 +2311,7 @@ export default function MeetingsPage() {
         onEdit={handleDrawerEdit}
         onDuplicate={handleDrawerDuplicate}
         onDelete={handleDrawerDelete}
+        onShare={(meeting) => setShareMeetingId(meeting.id)}
       />
 
       {/* Delete Confirmation Dialog */}
@@ -1880,6 +2325,15 @@ export default function MeetingsPage() {
         cancelText="Cancel"
         variant="destructive"
         isLoading={!!deletingMeetingId}
+      />
+
+      {/* Share Meeting & Resources — the Copy for Email / Calendar Invite flow */}
+      <ShareMeetingDialog
+        open={Boolean(shareMeetingId)}
+        onOpenChange={(open) => {
+          if (!open) setShareMeetingId(null);
+        }}
+        meetingId={shareMeetingId}
       />
 
       {/* Loading dialog shown while the selected plan's data is loading */}

@@ -1,13 +1,14 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback, ReactNode } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { Canvas, Image as FabricImage, Rect } from "fabric";
 import { Button } from "./button";
 import { Label } from "./label";
 import { ImageEditorControls } from "./image-editor-controls";
 import { ConfirmDialog } from "./confirm-dialog";
 import { buildCropMetadata, cropImageToDataUrl } from "@/lib/image-editor-crop";
+import { editorOutputFileName } from "@/lib/image-editor-file-name";
 import {
   handleUniformScale,
   installShiftCenteredScaling,
@@ -25,6 +26,49 @@ export interface CropMetadata {
   cropped: boolean;
   originalImage?: string;
 }
+
+/**
+ * How far past the guide Auto-size pushes the image, as a fraction of the guide.
+ *
+ * Auto-size used to aim ~4.5px *inside* the guide (`marginPx + slackPx`), which
+ * kept the bounds check quiet but left the artwork stopping short of the frame:
+ * the image edge landed in the band between the dotted and the solid guide, so the
+ * crop frame was never actually filled and the save took a sliver of background
+ * with it. Fitting the guide and then pushing out by this fraction puts the edge
+ * just past the frame instead — which is what "the image fills the crop" looks
+ * like — and leaves a little headroom for repositioning.
+ *
+ * The overshoot is the expected result of the button, not an error, so the bounds
+ * check gives it the same slack. Without that, pressing Auto-size would
+ * immediately report the photo as cropped and paint the frame red on a result the
+ * button itself produced.
+ */
+const AUTO_SIZE_OVERSHOOT = 0.04;
+
+/**
+ * Minimum size of the editing canvas, as a multiple of the crop frame.
+ *
+ * The frame is the crop; everything around it is pasteboard the user drags and
+ * scales the artwork over. That pasteboard used to be whatever the call site's
+ * `canvasWidth`/`canvasHeight` happened to leave over — 30px a side for a 580x240
+ * hero in a 640x600 canvas — so a scaled-up image (and, worse, its four corner
+ * handles, which are drawn just outside the artwork's bounds) ran off the canvas
+ * and could not be grabbed at all. The size could then only be changed from the
+ * slider.
+ *
+ * The canvas is therefore widened to at least this multiple of the frame (never
+ * narrowed, so a caller that already allows more pasteboard keeps it). 2 covers
+ * the widest mismatch that occurs in practice: a 16:9 photo covering a square
+ * frame needs 1.78x the frame's width, plus room for the handles themselves. It is
+ * an upper bound rather than a promise: the surface is capped to the stage it is
+ * drawn in, because pasteboard beyond that is not room to work in.
+ *
+ * The caller's canvas still decides the *initial* framing, so the editor opens
+ * exactly as it did before; this only adds room around it. Aspect ratios beyond
+ * the pasteboard can still overflow it when zoomed in — no fixed margin can hold
+ * a 10:1 image — and the Scale slider remains the way back.
+ */
+const MIN_CANVAS_TO_GUIDE_RATIO = 2;
 
 interface SimpleImageEditorModalProps {
   value?: string;
@@ -54,6 +98,13 @@ interface SimpleImageEditorModalProps {
    *  News & Events header title mockup). Non-interactive (pointer-events: none)
    *  so it never blocks dragging/scaling the image beneath it. */
   canvasOverlay?: ReactNode;
+  /**
+   * Shape of the right-hand Preview frame. `rect` (the default) matches the
+   * crop's aspect ratio; `circle` draws it as a round portrait so the preview
+   * matches surfaces that clip the image to a circle (the portal welcome
+   * banner's key-contact portrait).
+   */
+  previewShape?: "rect" | "circle";
   /** Multiplier for the exported crop resolution (e.g. 3 exports at 3x the
    *  guideline size). The on-screen canvas stays at canvasWidth/canvasHeight
    *  for editing, but the saved image is rendered at higher resolution so large
@@ -68,7 +119,7 @@ export function SimpleImageEditorModal({
   existingCropData,
   onChange,
   onRemove,
-  modalTitle = "Edit Image",
+  modalTitle = "Image",
   modalDescription = "Upload and edit your image.",
   placeholder = "Upload Image",
   saveButtonText = "Save Image",
@@ -86,8 +137,10 @@ export function SimpleImageEditorModal({
   guidelinesContent,
   disabled = false,
   canvasOverlay,
+  previewShape = "rect",
   exportScale = 1,
 }: SimpleImageEditorModalProps) {
+  const circularPreview = previewShape === "circle";
   const inputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fabricCanvasRef = useRef<Canvas | null>(null);
@@ -124,10 +177,79 @@ export function SimpleImageEditorModal({
   const [showCropWarning, setShowCropWarning] = useState(false);
   const [hasTooMuchBlankSpace, setHasTooMuchBlankSpace] = useState(false);
   const [hasLargeScaleDifference, setHasLargeScaleDifference] = useState(false);
+  /**
+   * The name of the file the advisor picked in this session.
+   *
+   * Held in state rather than read back off the input element, so the name the
+   * preview displays is the same one the save uses — see `previewFileName`.
+   */
+  const [pickedFileName, setPickedFileName] = useState<string | null>(null);
+
+  // The editor overlay is portalled to <body> (below). Rendered inline it would be a
+  // `fixed` child of whatever renders it — inside the Editing Panel that means a
+  // `transform`ed ancestor, which becomes the containing block of `fixed` elements, so
+  // `inset-0` was measured against the panel and the editor appeared confined to it.
+  // `isMounted` keeps the portal out of the server render, where `document` is absent.
+  const [isMounted, setIsMounted] = useState(false);
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
+
+  /**
+   * The geometry the editor opened with — the baseline for the "did the advisor
+   * actually change anything?" check.
+   *
+   * Captured once the canvas is framed (after an auto-size-on-open, when there
+   * is one) rather than on every edit, so an untouched editor cancels silently
+   * while a real drag or resize asks first.
+   */
+  const pristineGeometryRef = useRef<{
+    scale: number;
+    left: number;
+    top: number;
+  } | null>(null);
+
+  const capturePristineGeometry = useCallback(() => {
+    const object = fabricCanvasRef.current?.getActiveObject();
+    if (!object) return;
+    pristineGeometryRef.current = {
+      scale: object.scaleX || 1,
+      left: object.left || 0,
+      top: object.top || 0,
+    };
+  }, []);
+
+  /**
+   * Whether the crop or the scale has changed since the editor opened.
+   *
+   * Position counts as much as scale: the crop is where the guide meets the
+   * artwork, so dragging the photo changes the saved result exactly as resizing
+   * does. Comparing against the opening geometry — rather than latching a
+   * "dirty" flag — also means a Reset back to that framing is correctly not a
+   * change.
+   */
+  const hasUnsavedEdits = useCallback(() => {
+    const pristine = pristineGeometryRef.current;
+    const object = fabricCanvasRef.current?.getActiveObject();
+    if (!pristine || !object) return false;
+    const MOVE_TOLERANCE_PX = 1;
+    return (
+      Math.abs((object.scaleX || 1) - pristine.scale) > 0.0001 ||
+      Math.abs((object.left || 0) - pristine.left) > MOVE_TOLERANCE_PX ||
+      Math.abs((object.top || 0) - pristine.top) > MOVE_TOLERANCE_PX
+    );
+  }, []);
 
   const modalOpen =
     externalIsOpen !== undefined ? externalIsOpen : internalModalOpen;
   const handleClose = externalOnClose || (() => setInternalModalOpen(false));
+
+  /**
+   * The name the preview shows — the same name the save will use, so the advisor
+   * can see which file they are looking at, and recognise it in the card
+   * afterwards. See `editorOutputFileName`.
+   */
+  const previewFileName = editorOutputFileName(pickedFileName || fileName || "");
 
   // Set imageSrc from value prop when modal opens
   useEffect(() => {
@@ -167,22 +289,24 @@ export function SimpleImageEditorModal({
     if (!file) return;
 
     setError(null);
-    setIsLoading(true);
+    setPickedFileName(file.name);
 
-    // Basic validation
+    // Basic validation. Size is knowable without touching the file, it is instant,
+    // and it is what keeps an oversized file from replacing the preview — so it
+    // stays up front and needs no busy state of its own.
     const maxFileSize = 15 * 1024 * 1024; // 15MB
     if (file.size > maxFileSize) {
       setError("File size must be less than 15MB");
-      setIsLoading(false);
       return;
     }
 
+    // The read is local, so the editor opens with the data URL in the same tick and
+    // the preview is populated immediately — no loading spinner to sit through.
     const reader = new FileReader();
     reader.onload = () => {
       const dataURL = reader.result as string;
       setImageSrc(dataURL);
       setOriginalImageSrc(dataURL);
-      setIsLoading(false);
 
       // Open modal after image is loaded
       if (externalIsOpen === undefined) {
@@ -195,6 +319,7 @@ export function SimpleImageEditorModal({
         }, 50);
       }
     };
+    reader.onerror = () => setError("Could not read that file.");
     reader.readAsDataURL(file);
   };
 
@@ -205,6 +330,7 @@ export function SimpleImageEditorModal({
   useEffect(() => {
     if (!modalOpen) {
       autoSizeInitializedRef.current = false;
+      pristineGeometryRef.current = null;
       if (fabricCanvasRef.current) {
         fabricCanvasRef.current.dispose();
         fabricCanvasRef.current = null;
@@ -212,6 +338,7 @@ export function SimpleImageEditorModal({
       setImageSrc(null);
       setOriginalImageSrc(null);
       setPreviewSrc(null);
+      setPickedFileName(null);
       setScale(1);
       setError(null);
       setGuidelineError(null);
@@ -237,106 +364,171 @@ export function SimpleImageEditorModal({
     }
   };
 
+  /**
+   * The stage the editing surface is drawn in — the box the canvas column gives it.
+   *
+   * Tracked because the surface is capped to it (see `editorCanvasWidth`). A pasteboard
+   * wider than the column is not room to move in, it is room painted over the info panel
+   * beside it — and the corner handles the pasteboard exists for are only reachable
+   * while they are inside this box.
+   */
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stage, setStage] = useState({ width: 0, height: 0 });
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || !modalOpen) return;
+    // Only settle on a new size when it really is a new size: the surface is sized
+    // from this, and re-rendering on every observer callback (or on a callback the
+    // resize itself caused) is how a ResizeObserver loop starts.
+    const measure = () =>
+      setStage((prev) =>
+        prev.width === el.clientWidth && prev.height === el.clientHeight
+          ? prev
+          : { width: el.clientWidth, height: el.clientHeight },
+      );
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [modalOpen, imageSrc]);
+
+  /** The slot's padding — the gutter between the frame and the dashed line. */
+  const guidePad =
+    guidelinePadding ??
+    Math.max(10, Math.min(canvasWidth, canvasHeight) * 0.05);
+
+  /**
+   * The crop frame's size in canvas pixels, exactly as it was derived before: the
+   * slot's explicit `guidelineWidth`/`guidelineHeight`, or the caller's canvas
+   * inset by the padding.
+   */
+  const guideFrameWidth = Math.min(
+    guidelineWidth ?? canvasWidth - guidePad * 2,
+    canvasWidth - guidePad * 2,
+  );
+  const guideFrameHeight = Math.min(
+    guidelineHeight ?? canvasHeight - guidePad * 2,
+    canvasHeight - guidePad * 2,
+  );
+
+  /**
+   * The editing canvas — at least `MIN_CANVAS_TO_GUIDE_RATIO` times the crop frame and
+   * never smaller than the canvas the caller asked for, but never larger than the stage
+   * it is drawn in either.
+   *
+   * The frame keeps the size the caller specified (it is only re-centred on the larger
+   * surface), so the crop and its resolution are untouched; what the pasteboard buys is
+   * somewhere for the artwork to go when it is scaled up. See MIN_CANVAS_TO_GUIDE_RATIO
+   * for why it exists.
+   *
+   * The stage cap is what keeps it useful. A pasteboard wider than the column it is
+   * drawn in was never room to move in — the overflow is painted over the info panel
+   * beside it — and it forced the whole surface to be scaled down to fit, so the crop
+   * frame shrank along with it. Capped, the frame is drawn at its true size and the
+   * pasteboard is exactly as large as the space that actually exists.
+   */
+  const editorCanvasWidth = Math.max(
+    guideFrameWidth,
+    Math.min(
+      Math.round(
+        Math.max(canvasWidth, guideFrameWidth * MIN_CANVAS_TO_GUIDE_RATIO),
+      ),
+      stage.width > 0 ? stage.width : Number.POSITIVE_INFINITY,
+    ),
+  );
+  const editorCanvasHeight = Math.max(
+    guideFrameHeight,
+    Math.min(
+      Math.round(
+        Math.max(canvasHeight, guideFrameHeight * MIN_CANVAS_TO_GUIDE_RATIO),
+      ),
+      stage.height > 0 ? stage.height : Number.POSITIVE_INFINITY,
+    ),
+  );
+
   const getGuidelineMetrics = useCallback(() => {
-    const pad =
-      guidelinePadding ??
-      Math.max(10, Math.min(canvasWidth, canvasHeight) * 0.05);
-
-    const outerWidth = Math.min(
-      guidelineWidth ?? canvasWidth - pad * 2,
-      canvasWidth - pad * 2,
-    );
-    const outerHeight = Math.min(
-      guidelineHeight ?? canvasHeight - pad * 2,
-      canvasHeight - pad * 2,
-    );
-
-    const outerLeft = (canvasWidth - outerWidth) / 2;
-    const outerTop = (canvasHeight - outerHeight) / 2;
+    const outerLeft = (editorCanvasWidth - guideFrameWidth) / 2;
+    const outerTop = (editorCanvasHeight - guideFrameHeight) / 2;
 
     return {
       outerLeft,
       outerTop,
-      outerRight: outerLeft + outerWidth,
-      outerBottom: outerTop + outerHeight,
+      outerRight: outerLeft + guideFrameWidth,
+      outerBottom: outerTop + guideFrameHeight,
     };
   }, [
-    canvasWidth,
-    canvasHeight,
-    guidelineWidth,
-    guidelineHeight,
-    guidelinePadding,
+    editorCanvasWidth,
+    editorCanvasHeight,
+    guideFrameWidth,
+    guideFrameHeight,
   ]);
 
-  const checkAutoSizeMatch = useCallback(() => {
-    const canvas = fabricCanvasRef.current;
-    if (!canvas) return false;
+  /**
+   * The scale Auto-size aims for — the guide covered, then pushed out by
+   * `AUTO_SIZE_OVERSHOOT` — and the reference the "is this image too large?"
+   * checks measure against.
+   *
+   * Both readings share it deliberately. While the button and the checks each did
+   * their own arithmetic, Auto-size's own result came out more than 5% above the
+   * check's idea of the correct size, so the "Perfect!" message that should follow
+   * the button was suppressed and the image was reported as oversized.
+   */
+  const getAutoSizeScale = useCallback(
+    (origW: number, origH: number) => {
+      const { outerLeft, outerTop, outerRight, outerBottom } =
+        getGuidelineMetrics();
+      const guideW = Math.max(1, outerRight - outerLeft);
+      const guideH = Math.max(1, outerBottom - outerTop);
+      const cover = Math.max(
+        guideW / Math.max(1, origW),
+        guideH / Math.max(1, origH),
+      );
+      return cover * (1 + AUTO_SIZE_OVERSHOOT);
+    },
+    [getGuidelineMetrics],
+  );
 
-    const activeObject =
-      canvas.getActiveObject() || canvas.getObjects()?.[0] || null;
+  /**
+   * Shape of the preview frame, taken from the guide rectangle the preview
+   * depicts.
+   *
+   * The preview is a crop of the guide area, so a frame of the same shape is the
+   * only one the image can fill edge to edge — the frame it replaces was a fixed
+   * 100x75 thumb, which is neither the guide's shape nor the panel's, so every
+   * slot (a 580x240 background, a 400x450 thumbnail) sat small and centred
+   * inside a box far wider than the image drew in. Deriving the ratio means a
+   * new slot is correct without touching this component, and an unmeasurable
+   * guide falls back to the wide 16:9 that background slots use.
+   */
+  const previewAspectRatio = (() => {
+    const { outerLeft, outerTop, outerRight, outerBottom } =
+      getGuidelineMetrics();
+    const width = outerRight - outerLeft;
+    const height = outerBottom - outerTop;
+    return width > 0 && height > 0 ? width / height : 16 / 9;
+  })();
 
-    if (!activeObject) return false;
-
-    const pad =
-      guidelinePadding ??
-      Math.max(10, Math.min(canvasWidth, canvasHeight) * 0.05);
-
-    // Calculate guideline dimensions (same as autoSizeImage)
-    const outerWidth = Math.min(
-      guidelineWidth ?? canvasWidth - pad * 2,
-      canvasWidth - pad * 2,
-    );
-    const outerHeight = Math.min(
-      guidelineHeight ?? canvasHeight - pad * 2,
-      canvasHeight - pad * 2,
-    );
-
-    const origW = activeObject.width || 1;
-    const origH = activeObject.height || 1;
-
-    const marginPx = 2.5;
-    const slackPx = 2;
-    const totalInset = marginPx + slackPx;
-
-    const constraintW = Math.max(1, outerWidth - totalInset * 2);
-    const constraintH = Math.max(1, outerHeight - totalInset * 2);
-
-    // Calculate target scale (same as autoSizeImage)
-    const scaleX = constraintW / origW;
-    const scaleY = constraintH / origH;
-    const targetScale = Math.min(scaleX, scaleY);
-
-    if (!isFinite(targetScale) || targetScale <= 0) return false;
-
-    // Ensure coordinates are up to date
-    activeObject.setCoords();
-
-    // Get current scale and position
-    const currentScale = activeObject.scaleX || 1;
-    const currentLeft = activeObject.left || 0;
-    const currentTop = activeObject.top || 0;
-
-    // Tolerance for scale (within 3% of target scale)
-    const scaleTolerance = targetScale * 0.03;
-    const scaleMatch = Math.abs(currentScale - targetScale) <= scaleTolerance;
-
-    // Tolerance for position (within 15px of center)
-    const positionTolerance = 15;
-    const centerX = canvasWidth / 2;
-    const centerY = canvasHeight / 2;
-    const positionMatch =
-      Math.abs(currentLeft - centerX) <= positionTolerance &&
-      Math.abs(currentTop - centerY) <= positionTolerance;
-
-    // FINAL RESULT → only scale + position
-    return scaleMatch && positionMatch;
-  }, [
-    canvasWidth,
-    canvasHeight,
-    guidelineWidth,
-    guidelineHeight,
-    guidelinePadding,
-  ]);
+  /**
+   * Scale that keeps the surface inside the stage. Normally 1: the surface is already
+   * capped to the stage when its size is worked out (see `editorCanvasWidth`).
+   *
+   * It exists for the moments that cap cannot know about — before the stage has been
+   * measured, or after the window is resized while the modal is open — where drawing at
+   * the raw size would push the surface over the info panel beside it. Only the
+   * on-screen size changes: the canvas keeps its real dimensions, so the crop, the
+   * export and the guide geometry are untouched.
+   */
+  const fitScale =
+    stage.width > 0 && stage.height > 0
+      ? Math.min(
+          1,
+          stage.width / editorCanvasWidth,
+          stage.height / editorCanvasHeight,
+        )
+      : 1;
+  const stageWidth = Math.max(1, Math.round(editorCanvasWidth * fitScale));
+  const stageHeight = Math.max(1, Math.round(editorCanvasHeight * fitScale));
 
   const evaluateGuidelineBounds = useCallback(() => {
     const canvas = fabricCanvasRef.current;
@@ -380,11 +572,21 @@ export function SimpleImageEditorModal({
 
     const hasBlankSpace = blankTop || blankLeft || blankRight || blankBottom;
 
-    // Check if image extends outside the guidelines (crop warning)
-    const isOutsideLeft = bounds.left < outerLeft;
-    const isOutsideTop = bounds.top < outerTop;
-    const isOutsideRight = bounds.left + bounds.width > outerRight;
-    const isOutsideBottom = bounds.top + bounds.height > outerBottom;
+    // Check if image extends outside the guidelines (crop warning).
+    //
+    // Measured against the guide grown by `AUTO_SIZE_OVERSHOOT`, because Auto-size
+    // deliberately finishes a little past the frame: without that slack the
+    // button's own result would report "the photo will be cropped" and paint the
+    // frame red every time it was pressed. The blank-space test above still uses
+    // the true guide, so covering the frame is what clears it.
+    const overshootX = guidelineWidth * AUTO_SIZE_OVERSHOOT;
+    const overshootY = guidelineHeight * AUTO_SIZE_OVERSHOOT;
+    const isOutsideLeft = bounds.left < outerLeft - overshootX;
+    const isOutsideTop = bounds.top < outerTop - overshootY;
+    const isOutsideRight =
+      bounds.left + bounds.width > outerRight + overshootX;
+    const isOutsideBottom =
+      bounds.top + bounds.height > outerBottom + overshootY;
     const isOutsideGuidelinesBounds =
       isOutsideLeft || isOutsideTop || isOutsideRight || isOutsideBottom;
 
@@ -396,33 +598,12 @@ export function SimpleImageEditorModal({
     // Check if image is too large (scale is significantly larger than optimal)
     // -----------------------------
     if (!ignoreScaleDifferenceCheckRef.current) {
-      const pad =
-        guidelinePadding ??
-        Math.max(10, Math.min(canvasWidth, canvasHeight) * 0.05);
-
-      const outerWidth = Math.min(
-        guidelineWidth ?? canvasWidth - pad * 2,
-        canvasWidth - pad * 2,
-      );
-      const outerHeight = Math.min(
-        guidelineHeight ?? canvasHeight - pad * 2,
-        canvasHeight - pad * 2,
-      );
-
       const origW = activeObject.width || 1;
       const origH = activeObject.height || 1;
 
-      const marginPx = 2.5;
-      const slackPx = 2;
-      const totalInset = marginPx + slackPx;
-
-      const constraintW = Math.max(1, outerWidth - totalInset * 2);
-      const constraintH = Math.max(1, outerHeight - totalInset * 2);
-
-      // Calculate optimal scale (same as autoSizeImage)
-      const scaleX = constraintW / origW;
-      const scaleY = constraintH / origH;
-      const targetScale = Math.max(scaleX, scaleY);
+      // The same scale Auto-size targets, so an image the button just fitted
+      // reads as correctly sized rather than as oversized.
+      const targetScale = getAutoSizeScale(origW, origH);
 
       if (isFinite(targetScale) && targetScale > 0) {
         const currentScale = activeObject.scaleX || 1;
@@ -482,8 +663,8 @@ export function SimpleImageEditorModal({
       }
 
       const canvas = new Canvas(canvasRef.current, {
-        width: canvasWidth,
-        height: canvasHeight,
+        width: editorCanvasWidth,
+        height: editorCanvasHeight,
         backgroundColor: "transparent",
       });
 
@@ -504,8 +685,13 @@ export function SimpleImageEditorModal({
 
             img.scale(initialScale);
             img.set({
-              left: canvasWidth / 2,
-              top: canvasHeight / 2,
+              // Centred on the editing canvas, which is also the crop frame's
+              // centre. `canvasWidth`/`canvasHeight` are deliberately still what
+              // sets the initial *scale* (the framing rule the editor has always
+              // used), but they are no longer where the artwork is anchored — the
+              // pasteboard made the canvas bigger than the caller's.
+              left: canvas.getWidth() / 2,
+              top: canvas.getHeight() / 2,
               originX: "center",
               originY: "center",
               selectable: true,
@@ -543,6 +729,9 @@ export function SimpleImageEditorModal({
 
             fabricCanvasRef.current.renderAll();
             isInitializedRef.current = true;
+            // The framing the editor opens with is the baseline the cancel check
+            // compares against — see `pristineGeometryRef`.
+            capturePristineGeometry();
             evaluateGuidelineBounds();
 
             // Generate initial preview
@@ -637,11 +826,31 @@ export function SimpleImageEditorModal({
   }, [
     modalOpen,
     imageSrc,
-    canvasWidth,
-    canvasHeight,
+    editorCanvasWidth,
+    editorCanvasHeight,
     evaluateGuidelineBounds,
     getGuidelineMetrics,
+    capturePristineGeometry,
   ]);
+
+  /**
+   * Draw the editing surface at the size that fits the stage.
+   *
+   * `cssOnly` leaves the backing store — and with it the crop resolution and every
+   * guide measurement — at the real pasteboard size; only how large the canvas is on
+   * screen changes. Fabric reads the pointer against the element's backing size
+   * (`SelectableCanvas.getPointer` divides by the CSS/backing ratio), so dragging and
+   * scaling stay accurate at the fitted size.
+   */
+  useEffect(() => {
+    const canvas = fabricCanvasRef.current;
+    if (!canvas || !modalOpen) return;
+    canvas.setDimensions(
+      { width: stageWidth, height: stageHeight },
+      { cssOnly: true },
+    );
+    canvas.renderAll();
+  }, [modalOpen, imageSrc, stageWidth, stageHeight]);
 
   const generatePreview = useCallback(() => {
     if (!fabricCanvasRef.current || isEditingRef.current) return;
@@ -844,21 +1053,13 @@ export function SimpleImageEditorModal({
 
       ctx.clearRect(0, 0, topEl.width, topEl.height);
 
-      const pad =
-        guidelinePadding ??
-        Math.max(10, Math.min(canvasWidth, canvasHeight) * 0.05);
-
-      const outerWidth = Math.min(
-        guidelineWidth ?? canvasWidth - pad * 2,
-        canvasWidth - pad * 2,
-      );
-      const outerHeight = Math.min(
-        guidelineHeight ?? canvasHeight - pad * 2,
-        canvasHeight - pad * 2,
-      );
-
-      const outerLeft = (canvasWidth - outerWidth) / 2;
-      const outerTop = (canvasHeight - outerHeight) / 2;
+      // Measured from the same rect the crop uses, so the lines the user sees and
+      // the frame the export takes cannot drift — including on the pasteboard,
+      // where the frame is centred in the larger editing canvas.
+      const { outerLeft, outerTop, outerRight, outerBottom } =
+        getGuidelineMetrics();
+      const outerWidth = outerRight - outerLeft;
+      const outerHeight = outerBottom - outerTop;
 
       // Draw outer rectangle (solid line)
       ctx.save();
@@ -867,16 +1068,17 @@ export function SimpleImageEditorModal({
       ctx.strokeRect(outerLeft, outerTop, outerWidth, outerHeight);
       ctx.restore();
 
-      // Draw inner rectangle (dashed line)
+      // Draw inner rectangle (dashed line), inset from the frame by half the
+      // slot's padding — `guidePad`, which is what this used to compute locally.
       ctx.save();
       ctx.setLineDash([6, 6]);
       ctx.strokeStyle = isOutsideGuidelines ? "#ef4444" : "#9ca3af";
       ctx.lineWidth = 1;
       ctx.strokeRect(
-        outerLeft + pad / 2,
-        outerTop + pad / 2,
-        outerWidth - pad,
-        outerHeight - pad,
+        outerLeft + guidePad / 2,
+        outerTop + guidePad / 2,
+        outerWidth - guidePad,
+        outerHeight - guidePad,
       );
       ctx.restore();
     };
@@ -910,6 +1112,7 @@ export function SimpleImageEditorModal({
     guidelineHeight,
     guidelinePadding,
     evaluateGuidelineBounds,
+    getGuidelineMetrics,
     isOutsideGuidelines,
   ]);
 
@@ -1016,10 +1219,8 @@ export function SimpleImageEditorModal({
           format: "image/png",
         });
 
-        const originalFileName =
-          inputRef.current?.files?.[0]?.name || fileName || "image.png";
-        const newFileName =
-          originalFileName.replace(/\.[^/.]+$/, "") + "_edited.png";
+        // The same name the preview showed — see `previewFileName`.
+        const newFileName = previewFileName;
 
         if (croppedPreview) {
           // Restore controls and guidelines
@@ -1034,17 +1235,12 @@ export function SimpleImageEditorModal({
             originalImage: originalImageSrc,
           };
 
-          const result = onChange(
-            croppedPreview,
-            newFileName,
-            cropDataWithOriginal,
-          );
-          if (
-            result != null &&
-            typeof (result as Promise<unknown>).then === "function"
-          ) {
-            await (result as Promise<unknown>);
-          }
+          // Hand the crop over straight away, as the data URL the editor produced:
+          // the caller's preview paints from it immediately, so there is nothing to
+          // wait for. Anything the caller returns (an R2 upload, say) is left to run
+          // in the background — awaiting it here is what kept the modal open on a
+          // spinner and held the preview back until the upload finished.
+          void onChange(croppedPreview, newFileName, cropDataWithOriginal);
         } else {
           // Fallback to original export if crop canvas creation fails
           const dataURL = canvas.toDataURL({
@@ -1061,19 +1257,12 @@ export function SimpleImageEditorModal({
           canvas.renderAll();
 
           // If crop failed, don't send crop data (image not cropped)
-          const result = onChange(dataURL, newFileName);
-          if (
-            result != null &&
-            typeof (result as Promise<unknown>).then === "function"
-          ) {
-            await (result as Promise<unknown>);
-          }
+          void onChange(dataURL, newFileName);
         }
-        // Reset saving state and close modal after a delay to show spinner
-        setTimeout(() => {
-          setIsSaving(false);
-          handleClose();
-        }, 500);
+        // Close immediately: the preview already holds the data URL, so the delay
+        // that used to show a spinner has nothing left to show.
+        setIsSaving(false);
+        handleClose();
       } catch (error) {
         console.error("Error saving image:", error);
         setIsSaving(false);
@@ -1082,8 +1271,16 @@ export function SimpleImageEditorModal({
     img.src = fullCanvasData;
   };
 
+  /**
+   * Cancel asks before discarding only when there is something to discard.
+   *
+   * The prompt used to appear whenever an image was loaded, so it fired even
+   * when the advisor opened the editor and changed nothing. It is now tied to
+   * the crop or scale actually differing from the framing the editor opened
+   * with.
+   */
   const handleCancel = () => {
-    if (imageSrc && fabricCanvasRef.current) {
+    if (hasUnsavedEdits()) {
       setShowCancelConfirm(true);
     } else {
       handleClose();
@@ -1095,25 +1292,79 @@ export function SimpleImageEditorModal({
     handleClose();
   };
 
+  /**
+   * Centre the image on the crop frame, on BOTH axes.
+   *
+   * This used to set `left` alone — "Horizontally center the image only" — on the reasoning that
+   * the framing rules are horizontal. But the button says Align Center, and an image sitting
+   * against the top or bottom edge is precisely what somebody is trying to fix when they reach for
+   * it, so the second axis is part of what the label promises. Only the position changes; the scale
+   * is untouched, exactly as before.
+   *
+   * Centred on the CANVAS, which is the frame's centre: the guide is centred inside the editing
+   * pasteboard (`getGuidelineMetrics` derives it from that symmetry), so the canvas centre and the
+   * frame centre are the same point on both axes.
+   *
+   * Expressed as a delta against `getBoundingRect()` rather than an absolute `left`/`top`, so it is
+   * correct whatever the object's origin is — the same arithmetic `alignImageVertically` uses.
+   */
   const centerImage = () => {
-    if (fabricCanvasRef.current) {
-      const canvas = fabricCanvasRef.current;
-      const activeObject = canvas.getActiveObject();
-      if (activeObject) {
-        // Reset auto-size flag when user manually centers
-        setWasAutoSized(false);
-        // Horizontally center the image only (originX is "center").
-        // Preserve the current vertical position and scale.
-        activeObject.set({
-          left: canvas.width! / 2,
-        });
-        activeObject.setCoords();
-        canvas.renderAll();
-        evaluateGuidelineBounds();
-        generatePreview();
-      }
-    }
+    const canvas = fabricCanvasRef.current;
+    if (!canvas) return;
+    const activeObject = canvas.getActiveObject();
+    if (!activeObject) return;
+
+    // Reset auto-size flag when user manually centers
+    setWasAutoSized(false);
+    const bounds = activeObject.getBoundingRect();
+    activeObject.set({
+      left:
+        (activeObject.left || 0) +
+        (canvas.getWidth() / 2 - (bounds.left + bounds.width / 2)),
+      top:
+        (activeObject.top || 0) +
+        (canvas.getHeight() / 2 - (bounds.top + bounds.height / 2)),
+    });
+    activeObject.setCoords();
+    canvas.renderAll();
+    evaluateGuidelineBounds();
+    generatePreview();
   };
+
+  /**
+   * Bring one of the image's vertical edges onto the same edge of the guide.
+   *
+   * The move is expressed as a delta against `getBoundingRect()` rather than an
+   * absolute `top`, so it is correct whatever the object's `originY` is, and the
+   * scale is never touched — aligning repositions the artwork, it does not
+   * resize it. The bookkeeping matches `centerImage`: an alignment is a manual
+   * edit, so the auto-size flag is cleared and the preview is regenerated.
+   */
+  const alignImageVertically = (edge: "top" | "bottom") => {
+    const canvas = fabricCanvasRef.current;
+    if (!canvas) return;
+
+    const activeObject = canvas.getActiveObject();
+    if (!activeObject) return;
+
+    const { outerTop, outerBottom } = getGuidelineMetrics();
+    const bounds = activeObject.getBoundingRect();
+    const currentEdge =
+      edge === "top" ? bounds.top : bounds.top + bounds.height;
+    const targetEdge = edge === "top" ? outerTop : outerBottom;
+
+    setWasAutoSized(false);
+    activeObject.set({
+      top: (activeObject.top || 0) + (targetEdge - currentEdge),
+    });
+    activeObject.setCoords();
+    canvas.renderAll();
+    evaluateGuidelineBounds();
+    generatePreview();
+  };
+
+  const alignImageTop = () => alignImageVertically("top");
+  const alignImageBottom = () => alignImageVertically("bottom");
 
   const resetImage = () => {
     if (fabricCanvasRef.current && originalImageSrc) {
@@ -1142,8 +1393,9 @@ export function SimpleImageEditorModal({
 
             img.scale(initialScale);
             img.set({
-              left: canvasWidth / 2,
-              top: canvasHeight / 2,
+              // The editing canvas centre — see the note in `autoSizeImage`.
+              left: canvas.getWidth() / 2,
+              top: canvas.getHeight() / 2,
               originX: "center",
               originY: "center",
               selectable: true,
@@ -1231,34 +1483,12 @@ export function SimpleImageEditorModal({
     const activeObject = canvas.getActiveObject();
     if (!activeObject) return;
 
-    const pad =
-      guidelinePadding ??
-      Math.max(10, Math.min(canvasWidth, canvasHeight) * 0.05);
-
-    // Calculate guideline dimensions
-    const outerWidth = Math.min(
-      guidelineWidth ?? canvasWidth - pad * 2,
-      canvasWidth - pad * 2,
-    );
-    const outerHeight = Math.min(
-      guidelineHeight ?? canvasHeight - pad * 2,
-      canvasHeight - pad * 2,
-    );
-
     const origW = activeObject.width || 1;
     const origH = activeObject.height || 1;
 
-    const marginPx = 2.5;
-    const slackPx = 2;
-    const totalInset = marginPx + slackPx;
-
-    const constraintW = Math.max(1, outerWidth - totalInset * 2);
-    const constraintH = Math.max(1, outerHeight - totalInset * 2);
-
-    // Calculate scale to fill guidelines - use Math.max so the smaller side fills the lines
-    const scaleX = constraintW / origW;
-    const scaleY = constraintH / origH;
-    const targetScale = Math.max(scaleX, scaleY);
+    // Cover the guide, then push out past it, so the artwork reaches over the
+    // frame instead of stopping just inside it — see AUTO_SIZE_OVERSHOOT.
+    const targetScale = getAutoSizeScale(origW, origH);
     if (!isFinite(targetScale) || targetScale <= 0) return;
 
     // Check current state before auto-size to determine if image was too large/small
@@ -1292,11 +1522,15 @@ export function SimpleImageEditorModal({
 
     ignoreScaleDifferenceCheckRef.current = true;
 
+    // Centred on the canvas — which is what centres it on the crop frame, since
+    // the frame is centred on the canvas. This must be the *editing* canvas, not
+    // the caller's: the pasteboard makes the two different, and using the caller's
+    // would drop the artwork in the top-left of the larger surface.
     activeObject.set({
       scaleX: targetScale,
       scaleY: targetScale,
-      left: canvasWidth / 2,
-      top: canvasHeight / 2,
+      left: canvas.getWidth() / 2,
+      top: canvas.getHeight() / 2,
       originX: "center",
       originY: "center",
     });
@@ -1340,10 +1574,13 @@ export function SimpleImageEditorModal({
       if (!fabricCanvasRef.current) return;
       autoSizeImage();
       autoSizeInitializedRef.current = true;
+      // Auto-size-on-open is the editor's own framing, not an edit: re-baseline
+      // so cancelling straight after opening does not ask to discard it.
+      capturePristineGeometry();
     }, 200);
 
     return () => window.clearTimeout(timeoutId);
-  }, [autoSizeOnOpen, modalOpen, imageSrc, autoSizeImage]);
+  }, [autoSizeOnOpen, modalOpen, imageSrc, autoSizeImage, capturePristineGeometry]);
 
   const handleScaleChange = (newScale: number) => {
     isEditingRef.current = true;
@@ -1450,8 +1687,11 @@ export function SimpleImageEditorModal({
 
       {error && <div className="mt-2 text-sm text-red-600">{error}</div>}
 
-      {/* Modal */}
-      {modalOpen && (
+      {/* Modal — portalled to <body> so a transformed ancestor (the Editing Panel)
+          cannot become the containing block of this `fixed` overlay. */}
+      {modalOpen &&
+        isMounted &&
+        createPortal(
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[9999] p-2 sm:p-4">
           <div className="bg-white dark:bg-gray-900 rounded-lg w-full max-w-6xl mx-auto max-h-[95vh] overflow-hidden flex flex-col">
             {/* Header */}
@@ -1466,10 +1706,16 @@ export function SimpleImageEditorModal({
 
             {/* Content */}
             <div className="flex-1 flex flex-row overflow-hidden min-h-0">
-              {/* Left: Editing Canvas */}
-              <div className="w-2/3 p-2 sm:p-3 md:p-4 flex items-center justify-center bg-gray-50 dark:bg-gray-800">
+              {/* Left: Editing Canvas.
+                  `overflow-hidden` is the backstop: the surface is drawn at the fitted
+                  size below, so it should never exceed this column — but a positioned
+                  element that did would paint over the info panel beside it. */}
+              <div className="w-2/3 p-2 sm:p-3 md:p-4 flex items-center justify-center overflow-hidden bg-gray-50 dark:bg-gray-800">
                 {imageSrc ? (
-                  <div className="w-full h-full flex items-center justify-center">
+                  <div
+                    ref={stageRef}
+                    className="w-full h-full flex items-center justify-center"
+                  >
                     <div
                       style={{
                         background: `
@@ -1477,21 +1723,20 @@ export function SimpleImageEditorModal({
                           50% / 20px 20px
                         `,
                         padding: "2px",
-                        width: `${canvasWidth}px`,
-                        height: `${canvasHeight}px`,
+                        // Fitted size, not the raw pasteboard size — see `fitScale`.
+                        width: `${stageWidth}px`,
+                        height: `${stageHeight}px`,
                         display: "inline-block",
                         position: "relative",
                       }}
                     >
                       <canvas
                         ref={canvasRef}
-                        width={canvasWidth}
-                        height={canvasHeight}
+                        width={editorCanvasWidth}
+                        height={editorCanvasHeight}
                         style={{
                           border: "1px solid #ddd",
                           display: "block",
-                          maxWidth: "100%",
-                          maxHeight: "100%",
                         }}
                       />
                       {canvasOverlay && (
@@ -1512,28 +1757,48 @@ export function SimpleImageEditorModal({
               </div>
 
               {/* Right: Info Panel */}
-              <div className="w-1/3 p-2 sm:p-3 md:p-4 space-y-4 flex flex-col overflow-y-auto text-xs sm:text-sm bg-white dark:bg-gray-800 dark:text-gray-100">
+              <div className="w-1/3 ml-4 p-2 sm:p-3 md:p-4 space-y-4 flex flex-col overflow-y-auto text-xs sm:text-sm bg-white dark:bg-gray-800 dark:text-gray-100">
                 {/* Preview leads the panel — it is what the user came to check,
                     and the guidance below explains it. */}
                 <div>
-                  <Label className="text-sm font-medium text-gray-600 dark:text-gray-400">
-                    Preview
-                  </Label>
-                  <div className="mt-2 border-2 border-gray-300 dark:border-gray-600 rounded-lg overflow-hidden bg-white dark:bg-gray-700 flex items-center justify-center">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-sm font-medium text-gray-600 dark:text-gray-400">
+                      Preview
+                    </Label>
+                    {/* Which file this is, by the name it will be saved under. */}
+                    {previewFileName && (
+                      <span
+                        className="min-w-0 truncate text-[11px] text-muted-foreground"
+                        title={previewFileName}
+                      >
+                        {previewFileName}
+                      </span>
+                    )}
+                  </div>
+                  {/* Full panel width, shaped like the guide, so the preview is
+                      as large as the column allows and the image fills the frame
+                      rather than floating in the middle of it. A circular
+                      preview mimics a surface that clips the image to a circle
+                      (the welcome banner's portrait), so `object-cover` is used
+                      there — the same fit the live page paints. */}
+                  <div
+                    className={`mt-2 border-2 border-gray-300 dark:border-gray-600 overflow-hidden bg-white dark:bg-gray-700 ${
+                      circularPreview ? "rounded-full" : "rounded-lg"
+                    }`}
+                  >
                     <div
-                      style={{
-                        width: "100px",
-                        height: "75px",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                      }}
+                      className={`w-full flex items-center justify-center ${
+                        circularPreview ? "overflow-hidden rounded-full" : ""
+                      }`}
+                      style={{ aspectRatio: previewAspectRatio }}
                     >
                       {previewSrc || imageSrc ? (
                         <img
                           src={previewSrc || imageSrc || ""}
                           alt="Preview"
-                          className="max-w-full max-h-full object-contain"
+                          className={`w-full h-full ${
+                            circularPreview ? "object-cover" : "object-contain"
+                          }`}
                         />
                       ) : (
                         <span className="text-gray-400 dark:text-gray-500 text-xs">No image</span>
@@ -1550,45 +1815,15 @@ export function SimpleImageEditorModal({
                         null;
 
                       if (activeObject) {
-                        const pad =
-                          guidelinePadding ??
-                          Math.max(
-                            10,
-                            Math.min(canvasWidth, canvasHeight) * 0.05,
-                          );
-
-                        const outerWidth = Math.min(
-                          guidelineWidth ?? canvasWidth - pad * 2,
-                          canvasWidth - pad * 2,
-                        );
-                        const outerHeight = Math.min(
-                          guidelineHeight ?? canvasHeight - pad * 2,
-                          canvasHeight - pad * 2,
-                        );
-
                         const origW = activeObject.width || 1;
                         const origH = activeObject.height || 1;
 
-                        const marginPx = 2.5;
-                        const slackPx = 2;
-                        const totalInset = marginPx + slackPx;
-
-                        const constraintW = Math.max(
-                          1,
-                          outerWidth - totalInset * 2,
-                        );
-                        const constraintH = Math.max(
-                          1,
-                          outerHeight - totalInset * 2,
-                        );
-
-                        const scaleX = constraintW / origW;
-                        const scaleY = constraintH / origH;
-                        const targetScale = Math.max(scaleX, scaleY);
+                        // Same target Auto-size uses, so its own result is not
+                        // mistaken for an image that is too large.
+                        const targetScale = getAutoSizeScale(origW, origH);
 
                         if (isFinite(targetScale) && targetScale > 0) {
                           const currentScale = activeObject.scaleX || 1;
-                          // Check if current scale is more than 5% larger than target scale
                           isMoreThan5PercentLargerThanAutoSize =
                             currentScale > targetScale * 1.05;
                         }
@@ -1653,6 +1888,8 @@ export function SimpleImageEditorModal({
                   onScaleChange={handleScaleChange}
                   onScaleCommit={handleScaleCommit}
                   onCenter={centerImage}
+                  onAlignTop={alignImageTop}
+                  onAlignBottom={alignImageBottom}
                   onReset={resetImage}
                   onAutoSize={autoSizeImage}
                   disabled={isLoading}
@@ -1685,8 +1922,9 @@ export function SimpleImageEditorModal({
               </div>
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body,
+        )}
 
       {/* Discard changes confirmation */}
       <ConfirmDialog

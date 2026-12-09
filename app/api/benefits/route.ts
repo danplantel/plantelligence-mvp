@@ -3,6 +3,15 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth-options";
 import prisma from "@/lib/prisma";
 import { getBenefitCompleteness } from "@/lib/benefit-completeness";
+import {
+  contactDisplayName,
+  keyContactForCategory,
+} from "@/lib/benefit-contacts";
+import {
+  categoryWithinScope,
+  listAccessiblePlanIds,
+  listOwnCategoryScopedPlans,
+} from "@/lib/teammates/access.server";
 
 // Reads the session (request headers), so it must never be statically prerendered.
 export const dynamic = "force-dynamic";
@@ -50,14 +59,21 @@ export interface BenefitListRow {
   isComplete: boolean;
   /** What is still missing when `isComplete` is false. */
   missingInfo: string[];
+  /**
+   * The plan's Key Contact for this category — authored in Create Client → Key
+   * Contacts, so it is available before a Benefit row exists. Lets the list name the
+   * person who owns the section even while the benefit is still "Not created".
+   * `null` when no contact on the plan declares this category.
+   */
+  keyContact: { id: string; name: string; headshot: string | null } | null;
 }
 
 /**
  * GET /api/benefits
  *
- * Browse Benefits: one row per plan x category for the signed-in advisor's
- * plans, so the list can show logo, published state, completeness, a visibility
- * toggle, and an edit action without loading each plan individually.
+ * Browse Benefits: one row per plan x category for the plans the caller may see,
+ * so the list can show logo, published state, completeness, a visibility toggle,
+ * and an edit action without loading each plan individually.
  */
 export async function GET() {
   try {
@@ -67,8 +83,29 @@ export async function GET() {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }
 
+    // T2 parity with `/api/clients`: scope to the plans this caller may SEE — the ones they
+    // own PLUS the ones they hold a teammate assignment for — instead of `userId` alone.
+    //
+    // Without this the page contradicted itself. The plan picker directly above the list is
+    // fed by `/api/clients`, which does use `listAccessiblePlanIds`, so a Team Member could
+    // select one of their assigned plans and then be told "No benefits found for this plan."
+    // — because this route had returned no rows for that plan at all. Nothing was wrong with
+    // the plan; the read simply answered a different question ("plans you created") than the
+    // picker asked ("plans you may see"). Every plan picker in the app goes through
+    // `listAccessiblePlanIds`; this read is now the same kind of read.
+    const accessiblePlanIds = await listAccessiblePlanIds(userId);
+
+    // The second half of the same rule (see `listOwnCategoryScopedPlans`): an assignment is
+    // plan-scoped AND category-scoped. With the plan ids alone a Collaborator invited for one
+    // section saw all four of that plan's rows on this page — the section filter below is what
+    // makes "the benefits they have access to" true rather than merely "the plans".
+    //
+    // Empty for an Owner or an All Plans Team Member, who hold no scoped assignment, so their
+    // rows are returned exactly as before.
+    const scopedPlans = await listOwnCategoryScopedPlans(userId);
+
     const clients = await prisma.client.findMany({
-      where: { userId },
+      where: { id: { in: accessiblePlanIds } },
       orderBy: { updatedAt: "desc" },
       take: 100,
       select: {
@@ -152,8 +189,27 @@ export async function GET() {
         (client.categoryPortalVisibility as Record<string, boolean> | null) ?? {};
       const clientDocuments = documentsByClient.get(client.id) ?? [];
 
+      // `undefined` = this plan is not category-scoped for the caller (owner, or All
+      // Plans teammate) → every section. A list → exactly those sections, and an empty
+      // list → none of them.
+      const scope = scopedPlans.get(client.id);
+
       for (const cat of BENEFIT_CATEGORIES) {
+        if (scope && !categoryWithinScope(scope, cat.category)) continue;
+
         const row = byPlanCategory.get(`${client.id}::${normalize(cat.category)}`);
+        // The authored Key Contact for this section (Create Client → Key Contacts).
+        // `contactDisplayName` handles personal, team/display and email-only rows.
+        const categoryContact = keyContactForCategory(
+          (client.keyContacts as any) ?? null,
+          cat.category,
+        );
+        const keyContactHeadshot = (() => {
+          const candidate = categoryContact?.headshot || categoryContact?.teamImage;
+          return typeof candidate === "string" && candidate.trim()
+            ? candidate.trim()
+            : null;
+        })();
         // Published requires an actual benefit: no row ⇒ not published, at any
         // visibility value. Visibility then lives on the client (explicit `false`
         // hides), combined with the benefit's own flag. An ABSENT key still reads as
@@ -194,6 +250,13 @@ export async function GET() {
           planVisibility: visibility,
           isComplete: completeness.isComplete,
           missingInfo: completeness.missingInfo,
+          keyContact: categoryContact
+            ? {
+                id: categoryContact.id,
+                name: contactDisplayName(categoryContact),
+                headshot: keyContactHeadshot,
+              }
+            : null,
         });
       }
     }

@@ -21,8 +21,14 @@
  * the stored rows.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Info } from "lucide-react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
+import { Info, Trash2 } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -37,18 +43,43 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { ContactFormFields } from "@/components/ui/contact-form-fields";
+import { ChipTypeahead } from "@/components/ui/chip-typeahead";
+import {
+  designationAcronym,
+  designationLabel,
+  getDesignationOptions,
+} from "@/config/onboarding/designations";
 import { ContactFormTopicBuilder } from "@/components/ui/contact-form-topic-builder";
+import { ContactEmailConflictNotice } from "@/components/ui/contact-email-conflict-notice";
+import { useContactEmailConflict } from "@/hooks/useContactEmailConflict";
+import type { ContactEmailEntry } from "@/lib/contact-email-conflict";
 import { ContactFormPage } from "@/components/pages/contact-form-page";
 import { UniversalImageEditorModal } from "@/components/ui/universal-image-editor-modal";
 import { SmallVerticalCard } from "@/components/pages/my-benefits-team/small-vertical-card";
+import { BrandingImage } from "@/components/ui/branding-image";
 import { buildContactFormHref } from "@/lib/contact-form-link";
+import {
+  MAX_CTAS_PER_CONTACT,
+  toContactCtaOptions,
+  toStoredCtaTypes,
+  type ContactCtaOption,
+} from "@/lib/contact-cta";
+import { ContactCtaPicker } from "@/components/ui/contact-cta-picker";
 import {
   getActiveContactFormTopicLabels,
   normalizeContactTopicCategory,
   resolveContactFormTopics,
 } from "@/lib/contact-form-topics";
 import type { ContactFormTopic } from "@/lib/contact-form-topics";
+import {
+  CONTACT_METHOD_HELPER_TEXT,
+  CONTACT_VISIBILITY_FIELD,
+  CONTACT_VISIBILITY_HELPER_TEXT,
+  hasReachableMethod,
+} from "@/lib/contact-form-copy";
 import { fetchProfileOnce } from "@/lib/fetch-profile";
+import { fetchClientOnce } from "@/lib/fetch-client";
+import { getPortalShapeCssVars } from "@/lib/typography-themes";
 import { primaryServiceLabelToBenefitsCategory } from "@/lib/seed-onboarding-advisor-contacts";
 import {
   formatPhoneNumber,
@@ -57,6 +88,31 @@ import {
 import { normalizeExtension } from "@/lib/phone-utils";
 import { toast } from "sonner";
 import { BenefitsCategory, KeyContact } from "@/types/new-client-wizard";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+
+/** The most designations one contact may carry — the same cap the plan-side editor enforces. */
+const MAX_DESIGNATIONS = 5;
+
+/**
+ * The dictionary the picker offers — the same list, and the same acronym-first row
+ * labels, the contact form and the advisor's own profile use. Values are ids;
+ * `designationLabel` renders them and free text passes through untouched.
+ */
+const DESIGNATION_OPTIONS = getDesignationOptions().map((option) => ({
+  value: option.value,
+  label: `${option.acronym} – ${option.label}`,
+  keywords: [option.acronym, option.value, option.label],
+}));
+
+/**
+ * Trim, drop blanks and cap the list — the same cleaning the other contact editors
+ * apply, so no card can receive more entries (or longer ones) than they can show.
+ */
+const cleanDesignations = (values: string[]): string[] =>
+  values
+    .map((value) => value.trim().slice(0, 80))
+    .filter(Boolean)
+    .slice(0, MAX_DESIGNATIONS);
 
 export interface BenefitContactDialogProps {
   open: boolean;
@@ -83,8 +139,16 @@ export interface BenefitContactDialogProps {
   categoryBenefitByApi?: Record<string, any> | null;
   /** The contact being edited (`mode="edit"`). */
   contact?: KeyContact | null;
+  /** The plan's other contacts, so a reused email can be named on the spot. */
+  existingContacts?: ContactEmailEntry[];
   /** Receives the finished contact. Throwing keeps the dialog open and toasts. */
   onSubmit: (contact: KeyContact) => void | Promise<void>;
+  /**
+   * Delete this contact from the plan. Only offered in edit mode, and only when
+   * the caller supplies it — the dialog itself owns the confirmation step, so a
+   * destructive click can never fire straight from the form.
+   */
+  onDelete?: (contact: KeyContact) => void | Promise<void>;
 }
 
 interface ContactFormState {
@@ -100,12 +164,19 @@ interface ContactFormState {
   headshotFileName: string;
   teamImage: string;
   teamImageFileName: string;
+  /** Free-text designations, each rendered as an acronym pill on the card. */
+  designations: string[];
   companyName: string;
   companyLogo: string;
   companyLogoFileName: string;
   isPrimary: boolean;
   enableContactButton: boolean;
-  ctaType: "schedule" | "call" | "email" | "contact";
+  /**
+   * The actions the contact's card offers, in the order the advisor chose them.
+   *
+   * Up to `MAX_CTAS_PER_CONTACT` (two): the card draws them side by side in one row.
+   */
+  ctaTypes: ContactCtaOption[];
   schedulingUrl: string;
   displayEmail: boolean;
   displayPhone: boolean;
@@ -126,12 +197,13 @@ const EMPTY_FORM: ContactFormState = {
   headshotFileName: "",
   teamImage: "",
   teamImageFileName: "",
+  designations: [],
   companyName: "",
   companyLogo: "",
   companyLogoFileName: "",
   isPrimary: true,
   enableContactButton: false,
-  ctaType: "schedule",
+  ctaTypes: ["schedule"],
   schedulingUrl: "",
   // "Show on contact card" starts unchecked — adding an email/phone must not
   // auto-enable these toggles.
@@ -157,10 +229,7 @@ const EMPTY_FORM: ContactFormState = {
  * Company / Plan Sponsor contacts are skipped: their form has no Company field and
  * their card shows the plan's own company name.
  */
-function primaryOrgCompanyName(
-  profile: any,
-  category: string,
-): string {
+function primaryOrgCompanyName(profile: any, category: string): string {
   if (String(category) === "Company / Plan Sponsor") return "";
   const primaryCats: string[] = Array.isArray(profile?.primaryServiceCategories)
     ? profile.primaryServiceCategories
@@ -177,7 +246,43 @@ function primaryOrgCompanyName(
     );
   });
   if (!isPrimary) return "";
-  return (profile?.organizationName || profile?.user?.organizationName || "").trim();
+  return (
+    profile?.organizationName ||
+    profile?.user?.organizationName ||
+    ""
+  ).trim();
+}
+
+/** A branding field may be stored as a URL string or as `{ url }`. */
+function brandingUrl(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (value && typeof value === "object") {
+    const url = (value as { url?: unknown }).url;
+    if (typeof url === "string") return url.trim();
+  }
+  return "";
+}
+
+/**
+ * The ORGANIZATION's identity for a contact, when the advisor's firm is the one
+ * that provides this benefit.
+ *
+ * A category on the advisor's primary-service list is serviced by their own
+ * firm, so the contact card belongs to the organization: its name and its logo,
+ * not a typed vendor and not the plan's logo. Every other category belongs to a
+ * provider / carrier whose details have to be entered by hand.
+ */
+function primaryOrgBranding(
+  profile: any,
+  category: string,
+): { name: string; logo: string } {
+  const name = primaryOrgCompanyName(profile, category);
+  if (!name) return { name: "", logo: "" };
+  const logo =
+    brandingUrl(profile?.advisorLogoUrl) ||
+    brandingUrl(profile?.advisorLogo) ||
+    brandingUrl(profile?.wizardSessions?.[0]?.branding?.logo);
+  return { name, logo };
 }
 
 export function BenefitContactDialog({
@@ -194,7 +299,9 @@ export function BenefitContactDialog({
   benefitTitle = "",
   categoryBenefitByApi = null,
   contact = null,
+  existingContacts,
   onSubmit,
+  onDelete,
 }: BenefitContactDialogProps) {
   const isEdit = mode === "edit";
   const [form, setForm] = useState<ContactFormState>(EMPTY_FORM);
@@ -202,6 +309,9 @@ export function BenefitContactDialog({
   // Whether the live Plantelligence /contact page preview modal is open.
   const [contactPreviewOpen, setContactPreviewOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Delete is a two-step action: the footer button only opens the confirmation.
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   // Refs for focusing the first invalid field on submit.
   const firstNameRef = useRef<HTMLInputElement>(null);
   const lastNameRef = useRef<HTMLInputElement>(null);
@@ -215,6 +325,21 @@ export function BenefitContactDialog({
    *  are always primary and don't require a Company / Org or custom logo. */
   const isPlanSponsorContact =
     category === "Company / Plan Sponsor" || String(category) === "Custom";
+
+  /**
+   * A contact's email must be unique across this plan AND must not belong to the
+   * organization owner or a Team Member: the seat ladder matches the two by email, so
+   * a borrowed address would mislabel the card. The hook checks the roster the caller
+   * passed in, then the owner/assignment list; `handleSubmit` refuses a conflicted
+   * address and the notice below names the holder.
+   */
+  const { conflict: emailConflict } = useContactEmailConflict({
+    planId,
+    email: form.email,
+    excludeContactId: contact?.id,
+    originalEmail: contact?.email,
+    contacts: existingContacts,
+  });
 
   /** Update the form and optionally clear the given error fields. */
   const updateForm = (
@@ -262,7 +387,8 @@ export function BenefitContactDialog({
     const title = isTeam ? "" : form.title;
     const avatar = isTeam ? "" : form.headshot;
     const logo = isPlanSponsorContact ? planLogoUrl : form.companyLogo;
-    const active = form.enableContactButton && form.ctaType === "contact";
+    const active =
+      form.enableContactButton && form.ctaTypes.includes("contact");
     return {
       active,
       name,
@@ -314,10 +440,13 @@ export function BenefitContactDialog({
       setForm({
         ...EMPTY_FORM,
         contactType:
-          contact.contactType === "team_support" ? "team_support" : "individual",
+          contact.contactType === "team_support"
+            ? "team_support"
+            : "individual",
         firstName: contact.firstName || "",
         lastName: contact.lastName || "",
         title: contact.title || contact.customRole || "",
+        designations: cleanDesignations(contact.designations || []),
         displayName: contact.displayName || contact.name || "",
         email: contact.email || "",
         phone: contact.phone || "",
@@ -331,14 +460,17 @@ export function BenefitContactDialog({
         companyLogoFileName: String((contact as any).companyLogoFileName || ""),
         isPrimary: contact.isPrimaryOverall ?? contact.isPrimary ?? false,
         enableContactButton: contact.enableContactButton === true,
-        ctaType:
-          contact.contactButtonType === "phone"
-            ? "call"
-            : contact.contactButtonType === "email"
-              ? "email"
-              : contact.contactButtonType === "url"
-                ? "contact"
-                : "schedule",
+        // Every CTA the row carries (the array field, else the single legacy value).
+        // One action stays selected by default, matching the old single-select.
+        ctaTypes: (() => {
+          const saved = toContactCtaOptions(contact).slice(
+            0,
+            MAX_CTAS_PER_CONTACT,
+          );
+          return saved.length > 0
+            ? saved
+            : (["schedule"] as ContactCtaOption[]);
+        })(),
         schedulingUrl: contact.schedulingUrl || "",
         displayEmail: contact.displayEmail ?? false,
         displayPhone: contact.displayPhone ?? false,
@@ -359,12 +491,27 @@ export function BenefitContactDialog({
   }, [open, isEdit, contact, category]);
 
   /**
-   * Fill Company / Organization once the advisor's profile has loaded.
+   * The organization whose benefit this is, when the advisor's own firm provides
+   * this category (see `primaryOrgBranding`). `null` for a vendor / carrier
+   * contact, or until the profile has loaded.
+   */
+  const [orgBranding, setOrgBranding] = useState<{
+    name: string;
+    logo: string;
+  } | null>(null);
+  const orgOffersBenefit = !isEdit && Boolean(orgBranding?.name);
+
+  /**
+   * Fill Company / Organization and its logo once the advisor's profile has
+   * loaded.
    *
    * The seed above is synchronous, but `/api/profile` may still be in flight when the
-   * dialog opens, so this tops it up. It only ever fills a still-empty field, so
+   * dialog opens, so this tops it up. It only ever fills still-empty fields, so
    * anything the advisor types is left alone. Create mode only: an existing contact
    * keeps whatever company it was saved with.
+   *
+   * When the firm is the one providing this benefit, the card is the ORGANIZATION's:
+   * its name and its branding logo, which is why the fields are then read-only.
    */
   useEffect(() => {
     if (!open || isEdit) return;
@@ -372,16 +519,65 @@ export function BenefitContactDialog({
     (async () => {
       const profile: any = await fetchProfileOnce().catch(() => null);
       if (cancelled || !profile) return;
-      const orgCompany = primaryOrgCompanyName(profile, category);
-      if (!orgCompany) return;
-      setForm((prev) =>
-        prev.companyName.trim() ? prev : { ...prev, companyName: orgCompany },
-      );
+      const branding = primaryOrgBranding(profile, category);
+      if (!branding.name) return;
+      setOrgBranding(branding);
+      setForm((prev) => {
+        const next = { ...prev };
+        if (!next.companyName.trim()) next.companyName = branding.name;
+        if (!next.companyLogo && branding.logo)
+          next.companyLogo = branding.logo;
+        return next;
+      });
     })();
     return () => {
       cancelled = true;
     };
   }, [open, isEdit, category]);
+
+  /**
+   * The PLAN's own colours, read from the plan row itself.
+   *
+   * `brandColor`/`secondaryColor` arrive from the wizard store's `selectedPlan`,
+   * which is often the plan PICKER's summary read — it carries no branding, so the
+   * preview fell back to a default navy instead of the plan's colours. The plan
+   * row is what the live hub renders from, so the card preview reads the same
+   * row (`fetchClientOnce` is cached + single-flight, so this costs nothing when
+   * Step 1 already loaded it).
+   */
+  const [planBranding, setPlanBranding] = useState<{
+    brandColor: string;
+    secondaryColor: string;
+    typographyTheme: string;
+  } | null>(null);
+  useEffect(() => {
+    if (!open || !planId) return;
+    let cancelled = false;
+    (async () => {
+      const client: any = await fetchClientOnce(planId).catch(() => null);
+      if (cancelled || !client) return;
+      const primary = String(client.brandColor || "").trim();
+      const secondary = String(client.secondaryColor || "").trim();
+      // The theme decides the portal's corner treatment, and the preview has to
+      // use the same one the live hub publishes as `--portal-radius`.
+      const theme = String(client.typographyTheme || "").trim();
+      if (primary || secondary || theme) {
+        setPlanBranding({
+          brandColor: primary,
+          secondaryColor: secondary,
+          typographyTheme: theme,
+        });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, planId]);
+
+  // The plan's colours win; the props are only the first paint before the plan
+  // row resolves (or the last resort if it carries no branding at all).
+  const cardBrandColor = planBranding?.brandColor || brandColor;
+  const cardSecondaryColor = planBranding?.secondaryColor || secondaryColor;
 
   const handleSubmit = async () => {
     const {
@@ -431,27 +627,31 @@ export function BenefitContactDialog({
     // valid email instead, because that CTA opens the Plantelligence-branded
     // /contact page and the link is derived from the contact while the submission
     // is delivered to that address (same rule as the Plan contact editor).
-    if (
-      form.enableContactButton &&
-      form.ctaType === "schedule" &&
-      !form.schedulingUrl.trim()
-    ) {
+    const selectedCtas = form.enableContactButton ? form.ctaTypes : [];
+    const hasCta = (option: ContactCtaOption) => selectedCtas.includes(option);
+    if (hasCta("schedule") && !form.schedulingUrl.trim()) {
       validationErrors.push("schedulingUrl");
     }
-    if (
-      form.enableContactButton &&
-      form.ctaType === "contact" &&
-      !emailValid
-    ) {
+    if (hasCta("contact") && !emailValid) {
       if (!validationErrors.includes("email")) validationErrors.push("email");
+    }
+
+    // The card must surface at least one way to reach the contact — the email,
+    // the phone, or the CTA button. Save is disabled until then; this is the
+    // backstop for anything that bypasses it.
+    if (
+      !hasReachableMethod({
+        displayEmail: form.displayEmail,
+        displayPhone: form.displayPhone,
+        enableContactButton: form.enableContactButton,
+      })
+    ) {
+      validationErrors.push(CONTACT_VISIBILITY_FIELD);
     }
 
     if (validationErrors.length > 0) {
       setErrors(validationErrors);
-      const refMap: Record<
-        string,
-        React.RefObject<HTMLInputElement | null>
-      > = {
+      const refMap: Record<string, React.RefObject<HTMLInputElement | null>> = {
         firstName: firstNameRef,
         lastName: lastNameRef,
         title: titleRef,
@@ -462,17 +662,33 @@ export function BenefitContactDialog({
       };
       refMap[validationErrors[0]]?.current?.focus();
       toast.error(
-        form.enableContactButton &&
-          form.ctaType === "contact" &&
-          !emailValid
+        validationErrors.includes(CONTACT_VISIBILITY_FIELD)
+          ? CONTACT_VISIBILITY_HELPER_TEXT
+          : hasCta("contact") && !emailValid
           ? "Selecting the Contact Form CTA requires this contact's email, since form submissions are delivered to it."
           : "Please fill out all required fields",
       );
       return;
     }
+
+    // A reused address would make this contact read as the owner / a Team Member (the
+    // seat ladder matches by email), so it is a blocking error, reported at the field.
+    if (emailConflict) {
+      setErrors(["email"]);
+      emailRef.current?.focus();
+      toast.error(emailConflict.message);
+      return;
+    }
+
     setErrors([]);
 
     const shouldBePrimary = isPlanSponsorContact || form.isPrimary === true;
+
+    // The stored CTA list: at most two, in the order the advisor chose them. The
+    // cards read this array (`lib/contact-cta`) and draw the buttons side by side.
+    const storedCtas = form.enableContactButton
+      ? toStoredCtaTypes(form.ctaTypes).slice(0, MAX_CTAS_PER_CONTACT)
+      : [];
 
     // ── Build the contact ──
     // Create starts from nothing (id + category membership + primary flags are ours to
@@ -500,6 +716,12 @@ export function BenefitContactDialog({
       firstName: contactType === "individual" ? firstName : undefined,
       lastName: contactType === "individual" ? lastName : undefined,
       title: contactType === "individual" ? title : undefined,
+      // Designations are a person's credentials, so a Team / Support Line never
+      // carries them (their cards hide the row too).
+      designations:
+        contactType === "individual" && form.designations.length > 0
+          ? form.designations
+          : undefined,
       customRole:
         contactType === "individual" ? title : (contact as any)?.customRole,
       displayName: contactType === "team_support" ? displayName : undefined,
@@ -507,9 +729,7 @@ export function BenefitContactDialog({
       phone,
       phoneExtension: form.phoneExtension,
       headshot:
-        contactType === "individual"
-          ? form.headshot || undefined
-          : undefined,
+        contactType === "individual" ? form.headshot || undefined : undefined,
       headshotFileName:
         contactType === "individual"
           ? form.headshotFileName || undefined
@@ -522,11 +742,16 @@ export function BenefitContactDialog({
         contactType === "team_support"
           ? form.teamImageFileName || undefined
           : undefined,
-      companyName: companyName || "",
-      companyLogo:
-        !isPlanSponsorContact && form.companyLogo
-          ? form.companyLogo
-          : undefined,
+      // The organization provides this benefit → the card carries the
+      // organization's name and branding, whatever the fields happen to hold.
+      companyName: orgOffersBenefit
+        ? orgBranding?.name || companyName || ""
+        : companyName || "",
+      companyLogo: orgOffersBenefit
+        ? orgBranding?.logo || undefined
+        : !isPlanSponsorContact && form.companyLogo
+        ? form.companyLogo
+        : undefined,
       name:
         contactType === "individual"
           ? `${firstName} ${lastName}`.trim()
@@ -542,26 +767,17 @@ export function BenefitContactDialog({
         : {}),
       displayEmail: form.displayEmail,
       displayPhone: form.displayPhone,
-      displayUrl: form.enableContactButton
-        ? form.ctaType === "contact"
-        : false,
-      displayScheduleAppointment: form.enableContactButton
-        ? form.ctaType === "schedule"
-        : false,
-      enableContactButton: form.enableContactButton,
-      contactButtonType: form.enableContactButton
-        ? ((form.ctaType === "schedule"
-            ? "calendar"
-            : form.ctaType === "call"
-              ? "phone"
-              : form.ctaType === "email"
-                ? "email"
-                : "url") as "calendar" | "phone" | "email" | "url")
+      // Legacy single-CTA flags, kept for readers that predate the array.
+      displayUrl: storedCtas.includes("url"),
+      displayScheduleAppointment: storedCtas.includes("calendar"),
+      enableContactButton: storedCtas.length > 0,
+      // The ORIGINAL single-value field carries the first choice, so an older reader
+      // still shows the advisor's primary action; the array carries all of them.
+      contactButtonType: storedCtas[0],
+      contactButtonTypes: storedCtas,
+      schedulingUrl: storedCtas.includes("calendar")
+        ? form.schedulingUrl || undefined
         : undefined,
-      schedulingUrl:
-        form.enableContactButton && form.ctaType === "schedule"
-          ? form.schedulingUrl || undefined
-          : undefined,
       // Derived first-party /contact link (carrying the advisor's topic choices),
       // not a typed URL — see `contactFormCta`.
       websiteUrl: contactFormCta.active
@@ -586,12 +802,42 @@ export function BenefitContactDialog({
     }
   };
 
+  /** Who the confirmation names — a support line has no first/last name. */
+  const contactDisplayName =
+    form.contactType === "team_support"
+      ? form.displayName.trim()
+      : `${form.firstName} ${form.lastName}`.trim();
+  const deleteTargetName =
+    contactDisplayName || form.email.trim() || "this contact";
+
+  const handleDelete = async () => {
+    if (!onDelete || !contact) return;
+    setDeleting(true);
+    try {
+      await onDelete(contact);
+      setConfirmDeleteOpen(false);
+      onOpenChange(false);
+    } catch (error: any) {
+      // The caller reports its own failure toast; keep the dialog open so the
+      // advisor can retry or cancel.
+      toast.error("Could not delete the contact", {
+        description: error?.message,
+      });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="sm:max-w-2xl lg:max-w-4xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>{isEdit ? "Edit Contact" : "Create New Contact"}</DialogTitle>
+        {/* The action row is FIXED: the dialog is a column, the header and
+            footer never move, and only the form between them scrolls. */}
+        <DialogContent className="flex max-h-[90vh] flex-col gap-4 overflow-hidden sm:max-w-2xl lg:max-w-4xl">
+          <DialogHeader className="shrink-0">
+            <DialogTitle>
+              {isEdit ? "Edit Contact" : "Create New Contact"}
+            </DialogTitle>
             <DialogDescription>
               {isEdit
                 ? "Update this contact. Their details are saved to the plan straight away and show on every benefit they serve."
@@ -599,7 +845,7 @@ export function BenefitContactDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-6 py-2 items-start">
+          <div className="grid min-h-0 flex-1 grid-cols-1 items-start gap-6 overflow-y-auto py-2 pr-1 lg:grid-cols-[1fr_320px]">
             {/* Left column: Form Fields */}
             <div className="space-y-4 min-w-0">
               {/* Contact Type */}
@@ -708,11 +954,108 @@ export function BenefitContactDialog({
                 errorFields={errors}
               />
 
+              {/* Contact Company Logo — sits directly under the headshot /
+                  team image it pairs with on the card. Non-Plan-Sponsor only. */}
+              {!isPlanSponsorContact && (
+                <div className="space-y-1.5 pt-1 border-t border-gray-100 dark:border-gray-700">
+                  <Label className="dark:text-gray-300 text-xs font-medium">
+                    Contact Company Logo
+                  </Label>
+                  {orgOffersBenefit ? (
+                    /* The organization provides this benefit, so the card wears the
+                       organization's branding. Read-only: the logo is managed once,
+                       in Settings → Branding, and must not be overridden per contact. */
+                    <>
+                      <p className="text-[10px] text-gray-400 dark:text-gray-500">
+                        Taken from your organization branding — change it in
+                        Settings → Branding.
+                      </p>
+                      <div className="flex min-h-[64px] items-center rounded-lg border border-gray-200 bg-gray-50 px-3 dark:border-gray-700 dark:bg-gray-800/60">
+                        {form.companyLogo ? (
+                          <BrandingImage
+                            src={form.companyLogo}
+                            alt="Organization logo"
+                            className="w-auto object-contain"
+                            style={{ height: "2.5rem", maxWidth: "10rem" }}
+                          />
+                        ) : (
+                          <span className="text-[11px] text-gray-400 dark:text-gray-500">
+                            No organization logo yet — add one in Settings →
+                            Branding.
+                          </span>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-[10px] text-gray-400 dark:text-gray-500">
+                        Upload a logo to display on this contact&rsquo;s portal
+                        card instead of the plan&rsquo;s company logo.
+                      </p>
+                      <UniversalImageEditorModal
+                        value={form.companyLogo || ""}
+                        fileName={form.companyLogoFileName || ""}
+                        onChange={(value, fileName) =>
+                          updateForm({
+                            companyLogo: value,
+                            companyLogoFileName: fileName || "",
+                          })
+                        }
+                        onRemove={() =>
+                          updateForm({
+                            companyLogo: "",
+                            companyLogoFileName: "",
+                          })
+                        }
+                        placeholder="Upload Contact Company Logo"
+                        modalTitle="Contact Company Logo"
+                        modalDescription="Upload a logo for this contact's portal card."
+                        saveButtonText="Save Logo"
+                        type="logo"
+                      />
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* Designations — individual contacts only: a Team / Support Line's
+                  cards suppress the row, and the plan-side editor does not offer it
+                  for them either. Same dictionary, chips and 5-item cap as the
+                  contact form and the advisor's own profile. */}
+              {form.contactType === "individual" && (
+                <div className="space-y-1 pt-1 border-t border-gray-100 dark:border-gray-700">
+                  <Label className="dark:text-gray-300 text-xs font-medium">
+                    Designations (optional)
+                  </Label>
+                  <ChipTypeahead
+                    options={DESIGNATION_OPTIONS}
+                    selectedValues={form.designations}
+                    valueLabel={designationLabel}
+                    chipLabel={designationAcronym}
+                    onChange={(values) =>
+                      updateForm({ designations: cleanDesignations(values) })
+                    }
+                    placeholder="Type a designation, e.g. CFP®…"
+                    allowCustom
+                    customOptionLabel={(query) =>
+                      `Add as custom designation: “${query}”`
+                    }
+                    maxSelections={MAX_DESIGNATIONS}
+                    dataField="designations"
+                  />
+                  <p className="text-[10px] text-gray-400 dark:text-gray-500">
+                    Up to {MAX_DESIGNATIONS}. They display in this order. Drag
+                    to reorder.
+                  </p>
+                </div>
+              )}
+
               {/* Company / Organization — required for non-Plan-Sponsor contacts */}
               {!isPlanSponsorContact && (
                 <div className="space-y-1.5">
                   <Label className="dark:text-gray-300 text-xs font-medium">
-                    Company / Organization <span className="text-red-500">*</span>
+                    Company / Organization{" "}
+                    <span className="text-red-500">*</span>
                   </Label>
                   <Input
                     ref={companyNameRef}
@@ -722,12 +1065,24 @@ export function BenefitContactDialog({
                         "companyName",
                       ])
                     }
+                    // Your own firm provides this benefit, so the card belongs to the
+                    // organization and its name is not a free-text vendor field.
+                    readOnly={orgOffersBenefit}
+                    aria-readonly={orgOffersBenefit}
                     placeholder="e.g. Benefits Provider Inc."
                     className={cn(
                       "h-8 text-sm",
+                      orgOffersBenefit &&
+                        "cursor-default bg-gray-50 text-gray-600 focus-visible:ring-0 dark:bg-gray-800/60 dark:text-gray-300",
                       errors.includes("companyName") && "border-red-500",
                     )}
                   />
+                  {orgOffersBenefit && (
+                    <p className="text-[10px] text-gray-400 dark:text-gray-500">
+                      Your organization offers this benefit, so the card uses
+                      your organization&rsquo;s name and logo.
+                    </p>
+                  )}
                   {errors.includes("companyName") && (
                     <p className="text-[10px] text-red-500">
                       Company / Organization is required
@@ -736,11 +1091,10 @@ export function BenefitContactDialog({
                 </div>
               )}
 
-              {/* Phone / Email — at least one required */}
+              {/* Phone / Email — one of them must exist on the contact itself */}
               <div className="space-y-1.5">
                 <p className="text-[10px] text-gray-400 dark:text-gray-500">
-                  Provide at least one of the following so employees can reach
-                  this contact: <b>Phone or Email.</b>
+                  {CONTACT_METHOD_HELPER_TEXT}
                 </p>
                 <div className="space-y-1">
                   <Label className="dark:text-gray-300 text-xs font-medium">
@@ -799,7 +1153,8 @@ export function BenefitContactDialog({
                     placeholder="e.g. john@company.com"
                     className={cn(
                       "h-8 text-sm",
-                      errors.includes("email") && "border-red-500",
+                      (errors.includes("email") || emailConflict) &&
+                        "border-red-500",
                     )}
                   />
                   {errors.includes("email") && (
@@ -807,42 +1162,9 @@ export function BenefitContactDialog({
                       Please enter a valid email address (or provide a phone)
                     </p>
                   )}
+                  <ContactEmailConflictNotice conflict={emailConflict} />
                 </div>
               </div>
-
-              {/* Contact Company Logo — non-Plan-Sponsor only */}
-              {!isPlanSponsorContact && (
-                <div className="space-y-1.5 pt-1 border-t border-gray-100 dark:border-gray-700">
-                  <Label className="dark:text-gray-300 text-xs font-medium">
-                    Upload Contact Company Logo
-                  </Label>
-                  <p className="text-[10px] text-gray-400 dark:text-gray-500">
-                    Upload a logo to display on this contact&rsquo;s portal card
-                    instead of the plan&rsquo;s company logo.
-                  </p>
-                  <UniversalImageEditorModal
-                    value={form.companyLogo || ""}
-                    fileName={form.companyLogoFileName || ""}
-                    onChange={(value, fileName) =>
-                      updateForm({
-                        companyLogo: value,
-                        companyLogoFileName: fileName || "",
-                      })
-                    }
-                    onRemove={() =>
-                      updateForm({
-                        companyLogo: "",
-                        companyLogoFileName: "",
-                      })
-                    }
-                    placeholder="Upload Contact Company Logo"
-                    modalTitle="Edit Contact Company Logo"
-                    modalDescription="Upload a logo for this contact's portal card."
-                    saveButtonText="Save Logo"
-                    type="logo"
-                  />
-                </div>
-              )}
 
               {/* Call-to-Action Button */}
               <div className="border-t border-gray-100 dark:border-gray-700 pt-3 space-y-2.5">
@@ -864,37 +1186,15 @@ export function BenefitContactDialog({
 
                 {form.enableContactButton && (
                   <>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {(
-                        [
-                          { value: "schedule", label: "Schedule Appt." },
-                          { value: "call", label: "Call" },
-                          { value: "email", label: "Email" },
-                          { value: "contact", label: "Contact Form" },
-                        ] as const
-                      ).map((opt) => {
-                        const isActive = form.ctaType === opt.value;
-                        return (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            onClick={() => updateForm({ ctaType: opt.value })}
-                            className={cn(
-                              "flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-left transition-all",
-                              isActive
-                                ? "border-[#23919C] bg-[#23919C]/5 shadow-sm"
-                                : "border-gray-200 bg-white hover:border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:hover:border-gray-500",
-                            )}
-                          >
-                            <span className="text-[11px] font-medium">
-                              {opt.label}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                    {/* ONE shared control: a multi-select capped at two, in the order
+                        the advisor picks, so this editor and every other contact
+                        editor state the same rule (see `lib/contact-cta`). */}
+                    <ContactCtaPicker
+                      value={form.ctaTypes}
+                      onChange={(next) => updateForm({ ctaTypes: next })}
+                    />
 
-                    {form.ctaType === "schedule" && (
+                    {form.ctaTypes.includes("schedule") && (
                       <div className="space-y-1">
                         <Label className="dark:text-gray-300 text-xs font-medium">
                           Scheduling URL <span className="text-red-500">*</span>
@@ -923,7 +1223,7 @@ export function BenefitContactDialog({
                       </div>
                     )}
 
-                    {form.ctaType === "contact" && (
+                    {form.ctaTypes.includes("contact") && (
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
                           <Label className="dark:text-gray-300 text-xs font-medium">
@@ -940,9 +1240,9 @@ export function BenefitContactDialog({
                           </button>
                         </div>
                         <p className="text-[11px] text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-700/50 rounded px-2.5 py-1.5 leading-relaxed">
-                          This CTA opens a Plantelligence-branded contact form on
-                          the /contact page. Submissions are delivered to this
-                          contact&rsquo;s email.
+                          This CTA opens a Plantelligence-branded contact form
+                          on the /contact page. Submissions are delivered to
+                          this contact&rsquo;s email.
                           {form.email
                             ? ` Incoming messages will be sent to ${form.email}.`
                             : " Enter this contact's email above to receive incoming messages."}
@@ -964,7 +1264,7 @@ export function BenefitContactDialog({
                       </div>
                     )}
 
-                    {form.ctaType === "call" && (
+                    {form.ctaTypes.includes("call") && (
                       <p className="text-[11px] text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-700/50 rounded px-2.5 py-1.5">
                         {form.phone
                           ? `${formatPhoneNumber(form.phone)}${
@@ -976,7 +1276,7 @@ export function BenefitContactDialog({
                       </p>
                     )}
 
-                    {form.ctaType === "email" && (
+                    {form.ctaTypes.includes("email") && (
                       <p className="text-[11px] text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-700/50 rounded px-2.5 py-1.5">
                         {form.email || "Complete the Email field above first"}
                       </p>
@@ -990,6 +1290,16 @@ export function BenefitContactDialog({
                 <Label className="dark:text-gray-300 text-xs font-medium">
                   Show on contact card
                 </Label>
+                <p
+                  className={cn(
+                    "text-[10px]",
+                    errors.includes(CONTACT_VISIBILITY_FIELD)
+                      ? "text-red-500"
+                      : "text-gray-400 dark:text-gray-500",
+                  )}
+                >
+                  {CONTACT_VISIBILITY_HELPER_TEXT}
+                </p>
                 <div className="flex items-center space-x-2">
                   <Checkbox
                     id="display-email"
@@ -1023,8 +1333,17 @@ export function BenefitContactDialog({
               </div>
             </div>
 
-            {/* Right column: Live Portal Preview of the contact card */}
-            <div className="flex flex-col items-center gap-2 lg:sticky lg:top-0 self-start w-full">
+            {/* Right column: Live Portal Preview of the contact card. The wrapper
+                publishes the plan's `--portal-radius`, so the card AND its CTA
+                wear the same corner treatment the live hub uses. */}
+            <div
+              className="flex flex-col items-center gap-2 lg:sticky lg:top-0 self-start w-full"
+              style={
+                getPortalShapeCssVars(
+                  planBranding?.typographyTheme,
+                ) as CSSProperties
+              }
+            >
               <span className="text-[10px] font-semibold uppercase tracking-wider text-accent-blue text-center">
                 Portal Preview
               </span>
@@ -1040,6 +1359,12 @@ export function BenefitContactDialog({
                   lastName: form.lastName,
                   title:
                     form.contactType === "individual" ? form.title : undefined,
+                  // The pills the card shows, straight from the Designations field
+                  // above, so the preview matches what the save will store.
+                  designations:
+                    form.contactType === "individual"
+                      ? cleanDesignations(form.designations)
+                      : undefined,
                   displayName:
                     form.contactType === "team_support"
                       ? form.displayName
@@ -1066,29 +1391,39 @@ export function BenefitContactDialog({
                     category === "Group Health"
                       ? "Health Insurance"
                       : category === "Group Life"
-                        ? "Life Insurance"
-                        : (category as any),
+                      ? "Life Insurance"
+                      : (category as any),
                   isPrimary: isPlanSponsorContact || form.isPrimary,
                   displayEmail: form.displayEmail,
                   displayPhone: form.displayPhone,
-                  enableContactButton: form.enableContactButton,
+                  // The live preview reads the same shape the card will: both CTAs,
+                  // side by side (see `lib/contact-cta`).
+                  enableContactButton:
+                    form.enableContactButton && form.ctaTypes.length > 0,
+                  contactButtonTypes: form.enableContactButton
+                    ? toStoredCtaTypes(form.ctaTypes).slice(
+                        0,
+                        MAX_CTAS_PER_CONTACT,
+                      )
+                    : [],
                   contactButtonType: form.enableContactButton
-                    ? form.ctaType === "schedule"
-                      ? "calendar"
-                      : form.ctaType === "call"
-                        ? "phone"
-                        : form.ctaType === "email"
-                          ? "email"
-                          : "url"
+                    ? toStoredCtaTypes(form.ctaTypes).slice(
+                        0,
+                        MAX_CTAS_PER_CONTACT,
+                      )[0]
                     : undefined,
                   schedulingUrl:
-                    form.enableContactButton && form.ctaType === "schedule"
+                    form.enableContactButton &&
+                    form.ctaTypes.includes("schedule")
                       ? form.schedulingUrl
                       : undefined,
                   websiteUrl: contactFormCta.url || undefined,
                 }}
-                brandColor={brandColor}
-                secondaryColor={secondaryColor}
+                brandColor={cardBrandColor}
+                secondaryColor={cardSecondaryColor}
+                // The hub's support CTAs wear the plan's PRIMARY colour; the card's
+                // own default is the secondary one, so the preview has to say.
+                ctaColor={cardBrandColor}
                 appointmentLink={appointmentLink}
                 // Only Plan Sponsor contacts fall back to the plan's company name;
                 // for the other categories the preview shows a [Company / Organization]
@@ -1099,30 +1434,79 @@ export function BenefitContactDialog({
                 baselineBackgroundColor="#ffffff"
                 compact
                 previewPlaceholders
+                disableContactFormButton
               />
             </div>
           </div>
 
-          <DialogFooter>
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => onOpenChange(false)}
-            >
-              Cancel
-            </Button>
-            <Button onClick={handleSubmit} disabled={busy}>
-              {busy
-                ? isEdit
-                  ? "Saving..."
-                  : "Creating..."
-                : isEdit
+          <DialogFooter
+            className={cn(
+              "shrink-0 gap-2 border-t pt-4",
+              isEdit && contact && onDelete
+                ? "sm:flex-row sm:items-center sm:justify-between"
+                : "sm:justify-end",
+            )}
+          >
+            {/* Delete lives on the LEFT, away from Save, and only opens the
+                confirmation below. */}
+            {isEdit && contact && onDelete ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy || deleting}
+                onClick={() => setConfirmDeleteOpen(true)}
+                className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/40"
+              >
+                <Trash2 className="mr-2 h-4 w-4" />
+                Delete Contact
+              </Button>
+            ) : null}
+            <div className="flex w-full items-center justify-end gap-2 sm:w-auto">
+              <Button
+                variant="outline"
+                disabled={busy || deleting}
+                onClick={() => onOpenChange(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={handleSubmit}
+                disabled={
+                  busy ||
+                  deleting ||
+                  !hasReachableMethod({
+                    displayEmail: form.displayEmail,
+                    displayPhone: form.displayPhone,
+                    enableContactButton: form.enableContactButton,
+                  })
+                }
+              >
+                {busy
+                  ? isEdit
+                    ? "Saving..."
+                    : "Creating..."
+                  : isEdit
                   ? "Save Contact"
                   : "Create Contact"}
-            </Button>
+              </Button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Deleting removes the person from the PLAN, so it is confirmed before it
+          runs — the form's own Save/Cancel are untouched. */}
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        onOpenChange={setConfirmDeleteOpen}
+        onConfirm={handleDelete}
+        title="Delete this contact?"
+        description={`${deleteTargetName} will be removed from this plan's contact list, so they stop appearing on My Benefits Team and on every benefit page they serve.`}
+        confirmText="Delete contact"
+        cancelText="Keep contact"
+        variant="destructive"
+        isLoading={deleting}
+      />
 
       {/* Contact Form preview — renders the live Plantelligence-branded /contact
           page (with this contact's details and the topics below) so the advisor

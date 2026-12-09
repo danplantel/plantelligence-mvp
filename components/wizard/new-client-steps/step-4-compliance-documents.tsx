@@ -14,6 +14,7 @@ import { ComplianceDocumentsUpload } from "@/components/pages/documents/componen
 import { convertToDocumentFormat } from "@/lib/compliance-document-utils";
 import { toast } from "sonner";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { TabCount } from "@/components/ui/tab-count";
 import { DocumentPreviewTab } from "@/components/pages/documents/tabs/document-preview-tab";
 import { DocumentListTab } from "@/components/pages/documents/tabs/document-list-tab";
 import type {
@@ -139,8 +140,8 @@ export function NewClientStep4({
   // Preview tab: only benefit categories (no "All Docs" - hub preview shows by category)
   const benefitCategories: BenefitsCategory[] = [
     "Retirement",
-    "Group Life",
     "Group Health",
+    "Group Life",
     "Other Benefits",
   ];
 
@@ -725,7 +726,10 @@ export function NewClientStep4({
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="upload">Upload</TabsTrigger>
-          <TabsTrigger value="list" disabled={isUploading}>List</TabsTrigger>
+          <TabsTrigger value="list" disabled={isUploading}>
+            List
+            <TabCount count={sortedDocuments.length} />
+          </TabsTrigger>
           <TabsTrigger value="preview" disabled={isUploading}>Preview</TabsTrigger>
         </TabsList>
 

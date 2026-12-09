@@ -9,7 +9,7 @@ import {
   Step2Services,
   Step3Branding,
   Step4UserSetup,
-  Step5Summary,
+  Step5Onboarding,
 } from "@/components/wizard/steps";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
 import { useSession } from "next-auth/react";
@@ -17,8 +17,28 @@ import { useRouter } from "next/navigation";
 import { hasUnsavedOnboardingWork } from "@/lib/onboarding-wizard-dirty";
 import { useNavigateAwayGuard } from "@/hooks/use-navigate-away-guard";
 import { NavigateAwayWarningDialog } from "@/components/ui/navigate-away-warning-dialog";
+import { DesktopOnlyGate } from "@/components/desktop-only-gate";
+import { useOnboardingResumeEmail } from "@/hooks/useOnboardingResumeEmail";
 
+/**
+ * Desktop-only guard for the setup wizard.
+ *
+ * Onboarding targets desktop/laptop (min ~1024px). Below that width the wizard
+ * is replaced with a notice and the account holder is emailed a link to resume
+ * on a computer ([MEDIUM]). The wizard content is a SEPARATE component so that,
+ * on small screens, none of its data loads, autosaves, or validation effects run.
+ */
 export default function OnboardingPage() {
+  const sendResumeEmail = useOnboardingResumeEmail();
+
+  return (
+    <DesktopOnlyGate variant="onboarding" onBlocked={sendResumeEmail}>
+      <OnboardingWizardContent />
+    </DesktopOnlyGate>
+  );
+}
+
+function OnboardingWizardContent() {
   const { isInitialized } = useWizardInit();
   const { setTitle } = usePageTitleContext();
   const { data: session } = useSession();
@@ -106,8 +126,11 @@ export default function OnboardingPage() {
 
 function WizardContent({
   onValidationChange,
+  onStep5Skip,
 }: {
   onValidationChange: (isValid: boolean) => void;
+  /** Passed down from the wizard: 5b's skip attestation + advance to 5c/finish. */
+  onStep5Skip?: () => void;
 }) {
   const { currentStep, errorFields } = useOnboardingWizardStore();
 
@@ -122,9 +145,10 @@ function WizardContent({
       return <Step4UserSetup errorFields={errorFields} />;
     case 5:
       return (
-        <Step5Summary
+        <Step5Onboarding
           errorFields={errorFields}
           onValidationChange={onValidationChange}
+          onStep5Skip={onStep5Skip}
         />
       );
     default:

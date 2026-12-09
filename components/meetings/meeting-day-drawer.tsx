@@ -13,6 +13,7 @@ import {
   Link as LinkIcon,
   MapPin,
   Plus,
+  Share2,
   Trash2,
   Users,
   Video,
@@ -37,6 +38,7 @@ import {
   getTimezoneAbbr,
   parseLocalDate,
 } from "@/lib/meetings/meeting-schedule-shared";
+import { meetingStatusLabel } from "@/lib/meetings/meeting-status";
 
 /** Structural subset of the page's `Meeting` type (extra fields are fine). */
 export interface DayDrawerMeeting {
@@ -74,15 +76,9 @@ interface MeetingDayDrawerProps {
   onEdit?: (meeting: DayDrawerMeeting) => void;
   onDuplicate?: (meeting: DayDrawerMeeting) => void;
   onDelete?: (meeting: DayDrawerMeeting) => void;
+  /** Open the "Share Meeting & Resources" dialog (Copy for Email). */
+  onShare?: (meeting: DayDrawerMeeting) => void;
 }
-
-const STATUS_LABEL_MAP: Record<string, string> = {
-  Scheduled: "Upcoming",
-  Confirmed: "Upcoming",
-  Completed: "Past",
-  Cancelled: "Past",
-  "In Progress": "Upcoming",
-};
 
 const STATUS_BADGE: Record<string, string> = {
   Upcoming:
@@ -136,6 +132,7 @@ export function MeetingDayDrawer({
   onEdit,
   onDuplicate,
   onDelete,
+  onShare,
 }: MeetingDayDrawerProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
@@ -229,7 +226,7 @@ export function MeetingDayDrawer({
             ) : (
               sortedMeetings.map((m) => {
                 const isExpanded = expandedId === m.id;
-                const label = STATUS_LABEL_MAP[m.status] || m.status;
+                const label = meetingStatusLabel(m);
                 const badgeClass = STATUS_BADGE[label] || STATUS_BADGE.Upcoming;
                 const FormatIcon = FORMAT_ICONS[m.format as keyof typeof FORMAT_ICONS] || Video;
                 const isVirtual = m.format === "Virtual" || m.format === "Virtual & In-Person";
@@ -341,7 +338,21 @@ export function MeetingDayDrawer({
                           </div>
                         )}
 
-                        <div className="flex items-center gap-2 border-t border-border/60 pt-3">
+                        <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
+                          {onShare && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="gap-1.5 flex-1"
+                              onClick={() => {
+                                setExpandedId(null);
+                                onShare(m);
+                              }}
+                            >
+                              <Share2 className="h-3.5 w-3.5" />
+                              Share
+                            </Button>
+                          )}
                           {onEdit && (
                             <Button
                               variant="outline"

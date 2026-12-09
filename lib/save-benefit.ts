@@ -1,10 +1,13 @@
 import { mergeUserBenefitWithHubDefaults } from "@/lib/hub-benefit-defaults";
+import { contactCompanyLogoForCategory } from "@/lib/benefit-contacts";
 import { resolvePersistedDocumentCategory } from "@/lib/document-category";
+import { mergeDisclaimersPayload } from "@/lib/disclaimer-constants";
 import {
   fetchClientOnce,
   invalidateClientCache,
   invalidateBenefitRowsCache,
 } from "@/lib/fetch-client";
+import { uploadDataUrlToR2 } from "@/lib/upload-to-r2";
 import type { BenefitsWizardState } from "@/lib/benefits-wizard-store";
 import type { BenefitsCategory } from "@/types/new-client-wizard";
 
@@ -16,10 +19,34 @@ export const DEFAULT_BENEFIT_CATEGORIES: {
   href: string;
   buttonText: string;
 }[] = [
-  { id: "retirement", title: "Retirement Plan Benefits", category: "Retirement", href: "/retirement", buttonText: "RETIREMENT BENEFITS>" },
-  { id: "health", title: "Health Insurance", category: "Group Health", href: "/health-insurance", buttonText: "HEALTH BENEFITS>" },
-  { id: "life", title: "Life Insurance", category: "Group Life", href: "/life-insurance", buttonText: "LIFE INSURANCE BENEFITS>" },
-  { id: "wellness", title: "Wellness Programs", category: "Company / Plan Sponsor", href: "/wellness-programs", buttonText: "WELLNESS BENEFITS>" },
+  {
+    id: "retirement",
+    title: "Retirement Plan Benefits",
+    category: "Retirement",
+    href: "/retirement",
+    buttonText: "RETIREMENT BENEFITS>",
+  },
+  {
+    id: "health",
+    title: "Health Insurance",
+    category: "Group Health",
+    href: "/health-insurance",
+    buttonText: "HEALTH BENEFITS>",
+  },
+  {
+    id: "life",
+    title: "Life Insurance",
+    category: "Group Life",
+    href: "/life-insurance",
+    buttonText: "LIFE INSURANCE BENEFITS>",
+  },
+  {
+    id: "wellness",
+    title: "Wellness Programs",
+    category: "Company / Plan Sponsor",
+    href: "/wellness-programs",
+    buttonText: "WELLNESS BENEFITS>",
+  },
 ];
 
 export function normalizeCategory(cat: string | null | undefined): string {
@@ -36,7 +63,10 @@ function isR2DocumentRow(doc: {
   if (sk) {
     return sk.startsWith("org/") || (sk.includes("/") && sk.length > 8);
   }
-  const f = (doc.file && String(doc.file)) || (doc.fileUrl && String(doc.fileUrl)) || "";
+  const f =
+    (doc.file && String(doc.file)) ||
+    (doc.fileUrl && String(doc.fileUrl)) ||
+    "";
   return f.trim() === "r2:stored";
 }
 
@@ -64,13 +94,26 @@ export async function saveBenefit(
 
   // Fallback: read plan video from dedicated per-category localStorage (zustand store may lose it during nav)
   const cat = step1Data?.benefitCategory || "Retirement";
-  const lsKey1 = typeof window !== "undefined" ? localStorage.getItem("benefits-plan-video-key-" + cat) : null;
+  const lsKey1 =
+    typeof window !== "undefined"
+      ? localStorage.getItem("benefits-plan-video-key-" + cat)
+      : null;
   // Also check old "Custom" key (renamed to "Company / Plan Sponsor")
-  const lsKey2 = cat === "Company / Plan Sponsor" && typeof window !== "undefined" ? localStorage.getItem("benefits-plan-video-key-Custom") : null;
+  const lsKey2 =
+    cat === "Company / Plan Sponsor" && typeof window !== "undefined"
+      ? localStorage.getItem("benefits-plan-video-key-Custom")
+      : null;
   const planVideo = step1Data?.planVideo || lsKey1 || lsKey2 || undefined;
-  const lsFn1 = typeof window !== "undefined" ? localStorage.getItem("benefits-plan-video-filename-" + cat) : null;
-  const lsFn2 = cat === "Company / Plan Sponsor" && typeof window !== "undefined" ? localStorage.getItem("benefits-plan-video-filename-Custom") : null;
-  const planVideoFileName = step1Data?.planVideoFileName || lsFn1 || lsFn2 || undefined;
+  const lsFn1 =
+    typeof window !== "undefined"
+      ? localStorage.getItem("benefits-plan-video-filename-" + cat)
+      : null;
+  const lsFn2 =
+    cat === "Company / Plan Sponsor" && typeof window !== "undefined"
+      ? localStorage.getItem("benefits-plan-video-filename-Custom")
+      : null;
+  const planVideoFileName =
+    step1Data?.planVideoFileName || lsFn1 || lsFn2 || undefined;
 
   if (!planId) {
     return { success: false, error: "Plan ID missing. Cannot complete setup." };
@@ -82,6 +125,26 @@ export async function saveBenefit(
     const client = await fetchClientOnce(planId);
     if (!client) throw new Error("Failed to fetch client data");
 
+    // Benefit logo fallback: the Key Contact the advisor built for this category carries
+    // the partner's company logo (Create Client → Key Contacts). When Branding never
+    // resolved one — a draft that skipped it, a publish from a later step — that logo is
+    // still the right default, and it must beat the static hub default. A logo the advisor
+    // uploaded or explicitly cleared for this category stays untouched.
+    const logoEditedForCategory = (
+      step1Data?.benefitLogoEditedCategories ?? []
+    ).includes(step1Data?.benefitCategory || "");
+    const categoryContactLogo =
+      !step1Data?.companyLogo?.url && !logoEditedForCategory
+        ? contactCompanyLogoForCategory(
+            Array.isArray(client.keyContacts)
+              ? client.keyContacts
+              : client.keyContacts?.contacts || [],
+            step1Data?.benefitCategory,
+            { primaryContactId: step1Data?.contactId },
+          )
+        : "";
+    const partnerLogoUrl = step1Data?.companyLogo?.url || categoryContactLogo;
+
     // 2. Edited category row: merge with hub defaults so image / copy / CTA match other cards
     // (saving only partial data was leaving the portal with empty description, image, and button text).
     const newBenefit = mergeUserBenefitWithHubDefaults(
@@ -90,8 +153,9 @@ export async function saveBenefit(
         title: step1Data?.benefitTitle,
         shortDescription: step1Data?.shortDescription,
         image: step1Data?.brandImages?.header?.url,
-        partnerLogo: step1Data?.companyLogo?.url,
-        innerHeaderImage: step1Data?.innerHeaderImage?.url,
+        partnerLogo: partnerLogoUrl,
+        landingCardImage: step1Data?.landingCardImage?.url,
+        landingCardBody: step1Data?.landingCardBody,
         contactId: step1Data?.contactId,
         category: step1Data?.benefitCategory,
         planVideo,
@@ -105,35 +169,52 @@ export async function saveBenefit(
         journeySubtitle: step1Data?.journeySubtitle,
         journeyBodyText: step1Data?.journeyBodyText,
         helpCards: step1Data?.helpCards,
+        helpCardColumns: step1Data?.helpCardColumns,
       },
       step1Data?.benefitCategory,
       { saveMode: true },
     ) as any;
     // Use the benefitVisibility toggle from Step 1 (default true = published)
-    newBenefit.isEnabled = (step1Data?.benefitVisibility ?? {})[step1Data?.benefitCategory || ""] ?? true;
+    newBenefit.isEnabled =
+      (step1Data?.benefitVisibility ?? {})[step1Data?.benefitCategory || ""] ??
+      true;
 
-    // Support contacts for this category, with the Step 1 primary always seeded in.
-    // Step 3 is where the advisor toggles contacts on/off, but when they never did,
-    // the category page would render nothing while My Benefits Team already showed
-    // that person. So the category's primary is persisted as a member here, and the
-    // same list is written to both the Benefit row and the legacy preview mirror so
-    // the two read paths can never disagree. Existing entries are left untouched.
+    // Support contacts for this category, with the Step 1 Key Contact always seeded
+    // in and marked as THE primary. Step 3 is where the advisor toggles contacts
+    // on/off, but when they never did, the category page would render nothing while
+    // My Benefits Team already showed that person — so the primary is persisted as
+    // a member here, and the same list is written to both the Benefit row and the
+    // legacy preview mirror so the two read paths cannot disagree.
+    //
+    // Exactly one entry carries `isPrimary`. This used to only *add* the primary
+    // when it was missing, so changing the Key Contact left the previous person
+    // flagged too, and the portal kept featuring them. The benefit's pick is what
+    // every hub resolves from (see `benefitPrimaryContactId`), so it has to be
+    // exclusive.
     const categorySupportContacts = (() => {
       // Read through a local: TypeScript will not carry the optional-chain
       // narrowing into the array spread.
       const rawStep3Contacts = step3Data?.supportContacts;
       const list = Array.isArray(rawStep3Contacts) ? [...rawStep3Contacts] : [];
       const primaryId = (step1Data?.contactId || "").trim();
-      if (primaryId && !list.some((sc: any) => sc?.contactId === primaryId)) {
-        list.unshift({
+      if (!primaryId) return list;
+      const withSinglePrimary = list.map((entry: any) => ({
+        ...entry,
+        isPrimary: String(entry?.contactId || "") === primaryId,
+      }));
+      if (withSinglePrimary.some((entry: any) => entry.isPrimary)) {
+        return withSinglePrimary;
+      }
+      return [
+        {
           contactId: primaryId,
           title: "",
           description: "",
           enabled: true,
           isPrimary: true,
-        });
-      }
-      return list;
+        },
+        ...withSinglePrimary,
+      ];
     })();
 
     // Include Step 3 FAQs and support contacts for this benefit category
@@ -151,7 +232,10 @@ export async function saveBenefit(
     }
 
     // 3. Always preserve all 4 categories: merge existing + default placeholders, then set the one we edited
-    const currentBenefits = client.employeePortalPreview?.benefits ?? client.employeePortalPreview?.previewData?.benefits ?? [];
+    const currentBenefits =
+      client.employeePortalPreview?.benefits ??
+      client.employeePortalPreview?.previewData?.benefits ??
+      [];
     const editingCategory = (step1Data?.benefitCategory || "").trim();
     const editingNorm = normalizeCategory(editingCategory);
 
@@ -162,11 +246,9 @@ export async function saveBenefit(
         (b: any) => normalizeCategory(b.category) === norm,
       );
       if (existing) {
-        return mergeUserBenefitWithHubDefaults(
-          existing,
-          d.category,
-          { saveMode: true },
-        ) as any;
+        return mergeUserBenefitWithHubDefaults(existing, d.category, {
+          saveMode: true,
+        }) as any;
       }
       return mergeUserBenefitWithHubDefaults(
         {
@@ -183,18 +265,27 @@ export async function saveBenefit(
     });
 
     // 4. Update keyContacts if we have new local ones or EDITED existing ones (like headshots)
-    const existingContacts = Array.isArray(client.keyContacts) ? client.keyContacts : (client.keyContacts?.contacts || []);
+    const existingContacts = Array.isArray(client.keyContacts)
+      ? client.keyContacts
+      : client.keyContacts?.contacts || [];
     const wizardPlanContacts = step1Data?.selectedPlan?.keyContacts;
-    const localContacts = Array.isArray(wizardPlanContacts) ? wizardPlanContacts : (wizardPlanContacts?.contacts || []);
+    const localContacts = Array.isArray(wizardPlanContacts)
+      ? wizardPlanContacts
+      : wizardPlanContacts?.contacts || [];
 
     // Merge: Prefer local (wizard) data for existing IDs, then add truly new ones
     const updatedContactsList = existingContacts.map((ec: any) => {
-      const localUpdate = localContacts.find((lc: any) => lc.id === ec.id || (lc.email === ec.email && ec.email));
+      const localUpdate = localContacts.find(
+        (lc: any) => lc.id === ec.id || (lc.email === ec.email && ec.email),
+      );
       return localUpdate ? { ...ec, ...localUpdate } : ec;
     });
 
-    const newContactsToAdd = localContacts.filter((lc: any) =>
-      !existingContacts.some((ec: any) => ec.id === lc.id || (lc.email === ec.email && ec.email))
+    const newContactsToAdd = localContacts.filter(
+      (lc: any) =>
+        !existingContacts.some(
+          (ec: any) => ec.id === lc.id || (lc.email === ec.email && ec.email),
+        ),
     );
 
     const finalContactsList = [...updatedContactsList, ...newContactsToAdd];
@@ -219,12 +310,13 @@ export async function saveBenefit(
     // editingHub to avoid duplicating other-category documents when concatenated with
     // retirementPlanDocuments below.
     const step4List = (step4Data?.documents || []) as any[];
-    const step4ForCurrentCategory = step4List.filter((d) =>
-      resolvePersistedDocumentCategory(
-        d.type || "Document",
-        d.category,
-        d.storageKey,
-      ) === editingHub
+    const step4ForCurrentCategory = step4List.filter(
+      (d) =>
+        resolvePersistedDocumentCategory(
+          d.type || "Document",
+          d.category,
+          d.storageKey,
+        ) === editingHub,
     );
     const fromApiThisHub = (currentDocuments as any[]).filter((d) => {
       // Accept both "Document" and the legacy "other" type so documents
@@ -240,21 +332,24 @@ export async function saveBenefit(
     // storageKey matches real-ID docs from the API (e.g., auto-persisted R2 uploads).
     // Without storageKey matching, both the temp-ID and real-ID versions would be
     // included, doubling the documents on every completion.
-    const step4IdSet = new Set(step4ForCurrentCategory.map((d) => String(d.id ?? "")));
+    const step4IdSet = new Set(
+      step4ForCurrentCategory.map((d) => String(d.id ?? "")),
+    );
     const step4KeySet = new Set(
       step4ForCurrentCategory
         .map((d) => (d.storageKey ? String(d.storageKey).trim() : ""))
         .filter(Boolean),
     );
-    const onlyOnServer = fromApiThisHub.filter(
-      (d) => {
-        if (step4IdSet.has(String(d.id))) return false;
-        const apiKey = (d.storageKey && String(d.storageKey).trim()) || "";
-        if (apiKey && step4KeySet.has(apiKey)) return false;
-        return true;
-      },
-    );
-    const mergedForCurrentCategory = [...step4ForCurrentCategory, ...onlyOnServer];
+    const onlyOnServer = fromApiThisHub.filter((d) => {
+      if (step4IdSet.has(String(d.id))) return false;
+      const apiKey = (d.storageKey && String(d.storageKey).trim()) || "";
+      if (apiKey && step4KeySet.has(apiKey)) return false;
+      return true;
+    });
+    const mergedForCurrentCategory = [
+      ...step4ForCurrentCategory,
+      ...onlyOnServer,
+    ];
 
     const newDocuments = mergedForCurrentCategory.map((doc: any) => {
       // `GET /api/clients` documents use `title`/`fileUrl`; wizard Step 4 uses `name`/`file`
@@ -289,7 +384,12 @@ export async function saveBenefit(
 
       const isR2 = isR2DocumentRow(doc);
       let fileData: string | undefined = doc.file;
-      if (!isR2 && fileData && !fileData.startsWith("data:") && !fileData.startsWith("/api/")) {
+      if (
+        !isR2 &&
+        fileData &&
+        !fileData.startsWith("data:") &&
+        !fileData.startsWith("/api/")
+      ) {
         fileData = `data:application/pdf;base64,${fileData}`;
       }
       if (isR2) {
@@ -349,8 +449,40 @@ export async function saveBenefit(
         ? step5Data.byCategory
         : undefined;
 
+    // Welcome-banner portrait (a PLAN-level field).
+    //
+    // The Key Contact Image card keeps a fresh crop as a DATA URL so the Portal
+    // Preview paints it immediately — this is the one place it becomes storage.
+    // Uploading here (and only here) means a cancelled edit never writes the
+    // image, and the base64 never lands in the Client row.
+    //
+    // `undefined` stays `undefined` so the key is omitted from the payload: a page
+    // that never loaded the portrait must not clear the saved one. An explicit ""
+    // (the card's Remove) is kept and clears it server-side.
+    const draftHeroPortrait =
+      typeof step1Data?.heroPortraitImage === "string"
+        ? step1Data.heroPortraitImage.trim()
+        : undefined;
+    let heroPortraitImage: string | undefined = draftHeroPortrait;
+    if (draftHeroPortrait && draftHeroPortrait.startsWith("data:")) {
+      heroPortraitImage =
+        (await uploadDataUrlToR2({
+          dataUrl: draftHeroPortrait,
+          fileName: "key-contact-image.png",
+          clientId: planId,
+          subPath: "key-contact-image",
+        })) ?? undefined;
+      if (!heroPortraitImage) {
+        throw new Error(
+          "Could not upload the key contact image. Please try again.",
+        );
+      }
+    }
+
     const updatePayload = {
       keyContacts: finalContactsList,
+      // See `heroPortraitImage` above: only sent when the draft actually carried one.
+      ...(heroPortraitImage !== undefined ? { heroPortraitImage } : {}),
       // Portal typography theme (Step 2 selection — see lib/typography-themes.ts).
       typographyTheme: step1Data?.typographyTheme,
       employeePortalPreview: {
@@ -360,7 +492,8 @@ export async function saveBenefit(
         insurancePlanId: step1Data?.insurancePlanId || "",
         insuranceLoginUrl: step1Data?.insuranceLoginUrl || "",
         insuranceBackgroundImage: step1Data?.insuranceBackgroundImage || "",
-        insuranceContainerBlockOpacity: step1Data?.insuranceContainerBlockOpacity ?? 0.8,
+        insuranceContainerBlockOpacity:
+          step1Data?.insuranceContainerBlockOpacity ?? 0.8,
         // Provider / recordkeeper for this category (rendered beside the
         // account-access block). Mirrored into the legacy preview too so both
         // read paths agree during the dual-write transition.
@@ -374,11 +507,14 @@ export async function saveBenefit(
         heroUseGradient: step1Data?.heroUseGradient ?? false,
       },
       categoryPortalVisibility: categoryPortalVisibilityForComplete,
+      // Merge over the stored envelope rather than replacing it: `footerBackground`
+      // (and any other slice written from another editor) must survive a publish, or
+      // the portal footer reverts to the primary colour on every page.
       ...(step5ByCategory
         ? {
-            disclaimers: {
+            disclaimers: mergeDisclaimersPayload((client as any).disclaimers, {
               byCategory: step5ByCategory,
-            },
+            }),
           }
         : {}),
     };
@@ -419,17 +555,28 @@ export async function saveBenefit(
       (updatePayload as any).documentsData = {
         retirementPlanDocuments: finalRetirementDocs,
         // Preserve other types
-        otherDocuments: currentDocuments.filter((d: any) => d.type !== "Document" && d.type !== "SPD" && d.type !== "SBC"),
-        spdFile: currentDocuments.find((d: any) => d.type === "SPD") ? {
-          fileName: currentDocuments.find((d: any) => d.type === "SPD")?.fileName,
-          file: currentDocuments.find((d: any) => d.type === "SPD")?.fileUrl,
-        } : null,
-        sbcFile: currentDocuments.find((d: any) => d.type === "SBC") ? {
-          fileName: currentDocuments.find((d: any) => d.type === "SBC")?.fileName,
-          file: currentDocuments.find((d: any) => d.type === "SBC")?.fileUrl,
-        } : null,
-      }
-    };
+        otherDocuments: currentDocuments.filter(
+          (d: any) =>
+            d.type !== "Document" && d.type !== "SPD" && d.type !== "SBC",
+        ),
+        spdFile: currentDocuments.find((d: any) => d.type === "SPD")
+          ? {
+              fileName: currentDocuments.find((d: any) => d.type === "SPD")
+                ?.fileName,
+              file: currentDocuments.find((d: any) => d.type === "SPD")
+                ?.fileUrl,
+            }
+          : null,
+        sbcFile: currentDocuments.find((d: any) => d.type === "SBC")
+          ? {
+              fileName: currentDocuments.find((d: any) => d.type === "SBC")
+                ?.fileName,
+              file: currentDocuments.find((d: any) => d.type === "SBC")
+                ?.fileUrl,
+            }
+          : null,
+      };
+    }
 
     const updateResponse = await fetch(`/api/clients/${planId}`, {
       method: "PUT",
@@ -438,7 +585,8 @@ export async function saveBenefit(
     });
 
     const updateResult = await updateResponse.json();
-    if (!updateResult.success) throw new Error(updateResult.error || "Failed to update client");
+    if (!updateResult.success)
+      throw new Error(updateResult.error || "Failed to update client");
     // The row just changed — drop the cached copy so any reader that follows (the
     // benefits PUT's dual-write below, or a step that mounts right after) sees it.
     invalidateClientCache(planId);
@@ -452,19 +600,33 @@ export async function saveBenefit(
         ? "Company / Plan Sponsor"
         : step1Data?.benefitCategory;
     if (benefitCategory) {
-      await fetch(
-        `/api/clients/${planId}/benefits/${encodeURIComponent(benefitCategory)}`,
+      const benefitResponse = await fetch(
+        `/api/clients/${planId}/benefits/${encodeURIComponent(
+          benefitCategory,
+        )}`,
         {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             title: step1Data?.benefitTitle || benefitCategory,
             shortDescription: step1Data?.shortDescription || null,
-            partnerLogo: step1Data?.companyLogo?.url || null,
+            partnerLogo: partnerLogoUrl || null,
             backgroundImage: step1Data?.brandImages?.header?.url || null,
-            innerHeaderImage: step1Data?.innerHeaderImage?.url || null,
+            landingCardImage: step1Data?.landingCardImage?.url || null,
+            landingCardBody: step1Data?.landingCardBody || null,
             planVideo: step1Data?.planVideo || null,
             planVideoFileName: step1Data?.planVideoFileName || null,
+            planVideoLabel: step1Data?.planVideoLabel || null,
+            planVideoThumbnail: step1Data?.planVideoThumbnail || null,
+            // Image shown instead of a video (editor's "Default Image" card). Null
+            // clears it back to the category's stock image.
+            planVideoFallbackImage: step1Data?.planVideoFallbackImage || null,
+            // "Show on page" — `undefined` leaves the stored value alone, so a save
+            // from a step that never touched the toggle cannot flip it off.
+            planVideoVisible: step1Data?.planVideoVisible,
+            // Section 8's key contact card style. Same patch semantics: a save that
+            // never opened the section leaves the stored style alone.
+            keyContactCardStyle: step1Data?.keyContactCardStyle,
             journeyHeader: step1Data?.journeyHeader || null,
             journeySubtitle: step1Data?.journeySubtitle || null,
             journeyBodyText: step1Data?.journeyBodyText || null,
@@ -474,6 +636,9 @@ export async function saveBenefit(
             insuranceContainerBlockOpacity:
               step1Data?.insuranceContainerBlockOpacity ?? null,
             helpCards: step1Data?.helpCards || null,
+            // 3 or 4 cards per row. Null means "the shipped default (3)", so a
+            // draft that never chose a value writes nothing meaningful.
+            helpCardColumns: step1Data?.helpCardColumns ?? null,
             // Persist Step 3 FAQs + support contacts to the Benefit row (the
             // source read by the wizard's Step 1 pre-population and by the live
             // hub pages) — they were previously only written to the legacy
@@ -488,7 +653,24 @@ export async function saveBenefit(
             providerContact: step1Data?.providerContact ?? null,
           }),
         },
-      ).catch(() => {});
+      );
+      // The response MUST be checked.
+      //
+      // This write is what creates the Benefit row, and that row is what the Benefits list
+      // reads a category's status from. Swallowing the failure left the row absent while the
+      // caller reported success — so the advisor saw "created successfully" next to a card
+      // still marked "Not Created". While this route was broken by the Postgres migration
+      // that is precisely what happened, and it took a report of "the 500 and the wrong
+      // status" to surface, because the two symptoms looked like separate bugs.
+      if (!benefitResponse.ok) {
+        const detail = await benefitResponse
+          .json()
+          .then((body: any) => body?.error)
+          .catch(() => null);
+        throw new Error(
+          detail || `Saving the benefit failed (${benefitResponse.status})`,
+        );
+      }
       // The benefits PUT writes the Benefit row and dual-writes
       // `employeePortalPreview.benefits`, so both cached reads are stale after it runs.
       invalidateClientCache(planId);
@@ -504,6 +686,9 @@ export async function saveBenefit(
 
     return { success: true };
   } catch (error: any) {
-    return { success: false, error: error?.message || "Failed to save benefit" };
+    return {
+      success: false,
+      error: error?.message || "Failed to save benefit",
+    };
   }
 }

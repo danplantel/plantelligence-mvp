@@ -4,10 +4,19 @@ import { ServiceType } from "@/types/wizard";
  * Single source of truth for primary service category labels.
  * Used in Step 2 (onboarding), Settings, and User.primaryServiceCategories.
  */
+/**
+ * Order is DISPLAY order, and it is the canonical one for the whole app: this array drives the
+ * Step 2 / Settings checkboxes directly, `canonicalIndex` sorts stored answers against it, and
+ * every other ordered list of benefit categories is expected to agree with it.
+ *
+ * Group Health before Group Life, deliberately — that is the order the rest of the product already
+ * used (the Benefits list, the portal nav, the contact and document pickers), so this list was the
+ * outlier rather than the reference.
+ */
 export const PRIMARY_SERVICE_CATEGORY_OPTIONS = [
   "Retirement",
-  "Group Life",
   "Group Health",
+  "Group Life",
   "Other",
 ] as const;
 
@@ -59,4 +68,34 @@ export function getDocumentCategoryDisplayLabel(category: string): string {
   if (category === "Other Benefits") return "Other";
   if (category && category.includes(",")) return "Multiple";
   return category || "";
+}
+
+/**
+ * Stored service-category labels → the labels Browse Benefits' "Your organization offers"
+ * strip renders: trimmed, de-duped, and presented in the canonical order above, so the chip
+ * order cannot drift with whatever order the record happens to hold.
+ *
+ * Unknown-but-stored labels are KEPT, not dropped — the stored value is what the
+ * organization actually offers, so hiding one would understate the list.
+ *
+ * This lives in a plain module rather than in the strip's component because the Benefits
+ * page resolves it while rendering on the SERVER, and a `"use client"` module's exports are
+ * client references that cannot be called there.
+ */
+export function normalizePrimaryServiceCategories(values: unknown): string[] {
+  const labels = (Array.isArray(values) ? values : [])
+    .map((value) => String(value ?? "").trim())
+    .filter(Boolean);
+
+  const canonicalIndex = (label: string) =>
+    PRIMARY_SERVICE_CATEGORY_OPTIONS.indexOf(label as PrimaryServiceCategory);
+
+  return Array.from(new Set(labels)).sort((a, b) => {
+    const ai = canonicalIndex(a);
+    const bi = canonicalIndex(b);
+    if (ai === -1 && bi === -1) return 0;
+    if (ai === -1) return 1;
+    if (bi === -1) return -1;
+    return ai - bi;
+  });
 }

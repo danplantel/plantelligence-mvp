@@ -7,8 +7,21 @@ import { BenefitsEditorPanel } from "./benefits-editor-panel";
 import { useBenefitsEditorState } from "./hooks/use-benefits-editor-state";
 import { useBenefitsLenisScroll } from "./hooks/use-benefits-lenis-scroll";
 import { useBenefitsWizardStore } from "@/lib/benefits-wizard-store";
-import { applyTypographyToElement } from "@/lib/typography-themes";
+import {
+  beginBenefitsSave,
+  failBenefitsSave,
+  finishBenefitsSave,
+} from "@/lib/benefits-save-status";
+import {
+    applyTypographyToElement,
+    getPortalShapeCssVars,
+} from "@/lib/typography-themes";
 import { fetchClientOnce } from "@/lib/fetch-client";
+import { usePreviewEditorLayout } from "@/lib/preview-editor-layout";
+import {
+    PREVIEW_SAFE_AREA_BOTTOM,
+    PREVIEW_SAFE_AREA_TOP,
+} from "@/lib/preview-safe-areas";
 import { PortalHeader } from "@/components/pages/client-portal/sections/portal-header";
 import { Smartphone, Monitor } from "lucide-react";
 
@@ -86,6 +99,8 @@ export function MobilePreviewFrame({
 
     // Re-sync the root CSS variables (typography theme) into the iframe whenever
     // the theme changes, so the mobile preview updates live without a remount.
+    // The corner radius is set explicitly: it lives on the preview containers,
+    // never on the parent <html>, precisely so it cannot reshape the dashboard.
     useEffect(() => {
         const doc = iframeRef.current?.contentDocument;
         if (!doc) return;
@@ -95,6 +110,10 @@ export function MobilePreviewFrame({
             .forEach((k) =>
                 doc.documentElement.style.setProperty(k, rootStyles.getPropertyValue(k)),
             );
+        const shape = getPortalShapeCssVars(themeKey);
+        (Object.entries(shape) as [string, string][]).forEach(([key, value]) => {
+            doc.documentElement.style.setProperty(key, value);
+        });
     }, [themeKey]);
 
     const height = Math.round(width * MOBILE_ASPECT_RATIO);
@@ -109,25 +128,47 @@ export function MobilePreviewFrame({
                 border: "none",
                 background: "white",
                 flexShrink: 0,
-                maxHeight: "100%",
             }}
         >
             {mountNode &&
                 createPortal(
+                    /* The scrolling page, then the home-indicator strip. The strip
+                     * sits outside the scroll container, so the page's final row
+                     * stops above the bottom curve. The top safe area is NOT drawn
+                     * here: it belongs to the host's sticky header block, so the
+                     * notch's band and the chrome are one opaque surface and nothing
+                     * can slide through the seam between them. The screen keeps its
+                     * own rounded clip too, so the page is cut by a phone-shaped
+                     * screen rather than by the outer bezel. */
                     <div
                         style={{
                             width: `${REFERENCE_MOBILE_WIDTH}px`,
                             height: `${innerHeight}px`,
                             transform: `scale(${scale})`,
                             transformOrigin: "top left",
-                            overflowY: "auto",
-                            overflowX: "hidden",
-                            scrollbarWidth: "none",
-                            msOverflowStyle: "none",
+                            display: "flex",
+                            flexDirection: "column",
+                            overflow: "hidden",
+                            background: "white",
                         }}
-                        className="[&::-webkit-scrollbar]:hidden"
                     >
-                        {children}
+                        <div
+                            className="[&::-webkit-scrollbar]:hidden"
+                            style={{
+                                flex: "1 1 auto",
+                                minHeight: 0,
+                                overflowY: "auto",
+                                overflowX: "hidden",
+                                scrollbarWidth: "none",
+                                msOverflowStyle: "none",
+                            }}
+                        >
+                            {children}
+                        </div>
+                        <div
+                            aria-hidden
+                            style={{ height: PREVIEW_SAFE_AREA_BOTTOM, flexShrink: 0 }}
+                        />
                     </div>,
                     mountNode,
                 )}
@@ -162,6 +203,10 @@ export function BenefitsStep2() {
 
     const previewContentRef = useRef<HTMLDivElement>(null);
     const [scale, setScale] = useState(1);
+    // The layout width the portal is rendered at before `scale` is applied — see `updateScale`.
+    // It is the 1400px desktop reference, or the container's own width when there is more room
+    // than that.
+    const [referenceWidth, setReferenceWidth] = useState(DESKTOP_WIDTH);
     const [scaledHeight, setScaledHeight] = useState<number | undefined>(undefined);
 
     // Refs for the scrollable preview area and its container
@@ -243,7 +288,27 @@ export function BenefitsStep2() {
         if (!content || !scrollable) return;
 
         const availableWidth = scrollable.clientWidth;
-        const newScale = Math.min(availableWidth / DESKTOP_WIDTH, 1);
+
+        /**
+         * The layout width the portal is rendered at, and the scale that makes that layout
+         * span the container exactly.
+         *
+         * The two have to agree, and that agreement is what removes the gutters. Rendering the
+         * content at the container's own width and *then* scaling it by
+         * `availableWidth / DESKTOP_WIDTH` left the box `availableWidth² / 1400` wide, so every
+         * container narrower than the 1400px reference showed background down both sides —
+         * which is what happened whenever the Editing Panel was closed, since that is when the
+         * container is widest.
+         *
+         * Rendering at the reference width and scaling by `availableWidth / referenceWidth`
+         * fills the container in every case. Taking `max` for the reference also means a window
+         * with more room than the reference renders 1:1 rather than being scaled *up*, so the
+         * portal is never magnified past its true size.
+         */
+        const referenceWidth = Math.max(availableWidth, DESKTOP_WIDTH);
+        setReferenceWidth(referenceWidth);
+
+        const newScale = availableWidth / referenceWidth;
         setScale(newScale);
 
         const contentHeight = content.scrollHeight;
@@ -296,6 +361,24 @@ export function BenefitsStep2() {
     }, [previewMode]);
 
     const editorIsOpen = editorState.isEditorOpen || editorState.isEditorAnimating;
+
+    /**
+     * Reserve a column for the Editing Panel *beside* the sidebar, and ask the sidebar
+     * to rail-collapse while it is open.
+     *
+     * The wizard widens `--sidebar-width` to 36rem for the steps whose panel is pinned
+     * to the left edge (see `BenefitsWizard`). That moved everything else out of the
+     * panel's way but left the panel itself painted over the nav, so the sidebar
+     * disappeared for the whole step. This is the shared contract the Preview pages use
+     * (see `lib/preview-editor-layout.ts`): `--editor-inset` carries the panel's width,
+     * the Sidebar listens for the event and collapses to its icon rail so the nav stays
+     * visible, and anything that must clear both is written as
+     * `calc(var(--sidebar-width) + var(--editor-inset))`.
+     *
+     * That is also why `BenefitsWizard` skips its widening on this step: with both in
+     * play the panel and the preview would each be pushed out by another 36rem.
+     */
+    usePreviewEditorLayout(editorIsOpen);
 
     // Total fixed vertical space: header + toggle button bar + bottom nav
     const totalFixedHeight = HEADER_HEIGHT + barHeight + BOTTOM_NAV_HEIGHT;
@@ -359,6 +442,49 @@ export function BenefitsStep2() {
         store.saveStepData(1, { ...latest, typographyTheme: savedTheme });
     }, [planDetails?.typographyTheme]);
 
+    // The welcome banner's chosen portrait is a PLAN-level setting (the banner is
+    // the plan's), so seed it from the plan the same way the theme is seeded, and
+    // write it back below when the advisor changes it here.
+    useEffect(() => {
+        const savedPortrait = (planDetails as any)?.heroPortraitImage;
+        if (!savedPortrait) return;
+        const store = useBenefitsWizardStore.getState();
+        const latest = store.stepData.step1;
+        if (!latest || latest.heroPortraitImage) return;
+        store.saveStepData(1, { ...latest, heroPortraitImage: savedPortrait });
+    }, [(planDetails as any)?.heroPortraitImage]);
+
+    // Persist a change to that portrait straight onto the plan. The wizard's own
+    // draft only carries it until Finish, and the banner renders from the Client
+    // row on every live hub — so without this the advisor would not see their
+    // image on the portal until the whole benefit was published.
+    //
+    // A freshly cropped portrait is a DATA URL: it is only meant to drive the
+    // in-page preview, and Save Changes (`saveBenefit`) uploads it and writes the
+    // key. PUT-ing it here would store the base64 itself in the Client row, so the
+    // deferred values are skipped.
+    useEffect(() => {
+        const planId = step1Data?.planId;
+        const portrait = String(step1Data?.heroPortraitImage || "");
+        const savedOnPlan = String((planDetails as any)?.heroPortraitImage || "");
+        if (!planId || portrait === savedOnPlan) return;
+        if (portrait.startsWith("data:")) return;
+
+        const timer = setTimeout(async () => {
+            try {
+                await fetch(`/api/clients/${planId}`, {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ heroPortraitImage: portrait }),
+                });
+            } catch (error) {
+                console.error("Key contact image save error:", error);
+            }
+        }, 600);
+
+        return () => clearTimeout(timer);
+    }, [step1Data?.planId, step1Data?.heroPortraitImage, (planDetails as any)?.heroPortraitImage]);
+
     const resolveCompanyLogo = (p: any): string | undefined => {
         if (!p) return undefined;
         return typeof p.companyLogo === "object"
@@ -395,12 +521,13 @@ export function BenefitsStep2() {
             return;
 
         const timer = setTimeout(async () => {
+            const category =
+                categoryRaw === "Custom"
+                    ? "Company / Plan Sponsor"
+                    : categoryRaw;
+            beginBenefitsSave();
             try {
-                const category =
-                    categoryRaw === "Custom"
-                        ? "Company / Plan Sponsor"
-                        : categoryRaw;
-                await fetch(
+                const response = await fetch(
                     `/api/clients/${planId}/benefits/${encodeURIComponent(category)}?updateOnly=1`,
                     {
                         method: "PUT",
@@ -408,7 +535,16 @@ export function BenefitsStep2() {
                         body: JSON.stringify({ helpCards }),
                     },
                 );
+                if (!response.ok) {
+                    throw new Error(`Could not save these cards (${response.status})`);
+                }
+                finishBenefitsSave();
             } catch (error) {
+                failBenefitsSave(
+                    error instanceof Error
+                        ? error.message
+                        : "Could not save these cards.",
+                );
                 console.error("Help cards auto-save error:", error);
             }
         }, 600);
@@ -445,7 +581,9 @@ export function BenefitsStep2() {
                 "brandImages.header": "branding",
                 benefitTitle: "messaging",
                 shortDescription: "messaging",
-                insuranceLoginUrl: "insurance",
+                // The required login URL now lives on the Account Access card in
+                // Section 4 ("How Can We Help You Today?").
+                insuranceLoginUrl: "helpCards",
             };
             const firstMissing = step2Fields.find((f) => fields.includes(f));
             if (!firstMissing) return;
@@ -499,8 +637,16 @@ export function BenefitsStep2() {
             <div
                 className="fixed top-0 z-[45]"
                 style={{
-                    left: "var(--sidebar-width, 18rem)",
-                    width: "calc(100% - var(--sidebar-width, 18rem))",
+                    // Sidebar + the panel's reserved column — same offsets as the preview —
+                    // LESS the rail's reserved column. Without that term this bar runs on under
+                    // the rail and its right-hand Mobile/Desktop toggle lands on the rail's own
+                    // header and close button. It used to lean on `z-[45]` beating the rail's
+                    // `z-40`; either rail now claims `z-50`, so clearing the column is what keeps
+                    // the controls off it. The `max` covers the Messages rail, which takes the
+                    // same column, and it also lines the bar up with the wizard footer.
+                    left: "calc(var(--sidebar-width, 16rem) + var(--editor-inset, 0px))",
+                    width:
+                        "calc(100% - var(--sidebar-width, 16rem) - var(--editor-inset, 0px) - max(var(--comments-inset, 0px), var(--messages-inset, 0px)))",
                 }}
             >
                 {/* Spacer to clear the fixed header */}
@@ -566,6 +712,9 @@ export function BenefitsStep2() {
                 isOpen={editorState.isEditorOpen}
                 isAnimating={editorState.isEditorAnimating}
                 onClose={editorState.handleCloseEditor}
+                // Sit beside the (rail-collapsed) sidebar rather than over it. The
+                // wrapper's class-level `left-0` is what hid the nav on this step.
+                leftOffset="var(--sidebar-width, 16rem)"
                 activeSection={editorState.activeSection}
                 highlightedField={editorState.highlightedField}
                 planCompanyName={planCompanyName}
@@ -596,8 +745,15 @@ export function BenefitsStep2() {
                 className="fixed z-40 flex flex-col"
                 style={{
                     top: `${HEADER_HEIGHT + barHeight}px`,
-                    left: "var(--sidebar-width, 18rem)",
-                    width: "calc(100% - var(--sidebar-width, 18rem))",
+                    // Clears the sidebar, the Editing Panel's reserved column *and* the rail's —
+                    // whichever of the two rails is open, they share it — so the preview sits
+                    // beside whichever is open rather than being covered by it. It is a scaled
+                    // render rather than reflowing content, so being pushed degrades it
+                    // gracefully — it gets smaller — which is what makes pushing the right answer
+                    // here instead of letting the rail overlay it.
+                    left: "calc(var(--sidebar-width, 16rem) + var(--editor-inset, 0px))",
+                    width:
+                        "calc(100% - var(--sidebar-width, 16rem) - var(--editor-inset, 0px) - max(var(--comments-inset, 0px), var(--messages-inset, 0px)))",
                     height: `calc(100vh - ${totalFixedHeight}px)`,
                 }}
             >
@@ -612,9 +768,14 @@ export function BenefitsStep2() {
                             clientId={step1Data?.planId}
                             categoryPortalVisibility={step1Data?.benefitVisibility ?? null}
                             benefits={(step1Data?.selectedPlan as any)?.employeePortalPreview?.benefits ?? null}
+                            // The header button chosen in Section 1, live — the
+                            // preview must not wait for the debounced plan PUT.
+                            headerCta={step1Data?.headerCta}
                             enableNavigation={false}
                             scale={scale}
-                            referenceWidth={DESKTOP_WIDTH}
+                            // Same reference the body below is laid out at, so the header and the
+                            // page under it are always at one scale.
+                            referenceWidth={referenceWidth}
                         />
                     </div>
                 )}
@@ -623,29 +784,45 @@ export function BenefitsStep2() {
                 <div
                     ref={scrollableRef}
                     data-preview-scroll-container
-                    className={`flex-1 overflow-x-hidden bg-gray-300 dark:bg-gray-950 flex flex-col items-center ${
-                        previewMode === "mobile" ? "overflow-y-hidden justify-center" : "overflow-y-auto"
-                    }`}
+                    className="flex-1 overflow-x-hidden overflow-y-auto bg-gray-300 dark:bg-gray-950 flex flex-col items-center"
                 >
                     {previewMode === "mobile" ? (
-                        /* ── Mobile phone frame — centered without scrolling ── */
-                        <div className="flex items-center justify-center w-full py-6 px-4 flex-shrink-0">
+                        /* ── Mobile phone frame ──
+                         * Centred by its own auto margins rather than by the
+                         * container's `justify-center`: an auto margin resolves to 0
+                         * once the device is taller than the viewport, so a short
+                         * window scrolls the whole bezel instead of slicing its top
+                         * and bottom edges off an un-scrollable overhang. */
+                        <div className="my-auto flex w-full flex-shrink-0 items-center justify-center px-4 py-6">
                             <div
-                                className="relative rounded-[36px] border-[4px] border-gray-800 dark:border-gray-700 bg-gray-900 shadow-2xl flex-shrink-0 overflow-hidden"
+                                className="relative rounded-[36px] border-[4px] border-gray-800 dark:border-gray-700 bg-gray-900 p-[4px] shadow-2xl flex-shrink-0"
                                 style={{ width: MOBILE_WIDTH + 20 }}
                             >
-                                {/* Phone notch */}
+                                {/* Phone notch — over the screen's status strip, never the header. */}
                                 <div className="absolute top-[7px] left-1/2 -translate-x-1/2 w-[90px] h-[5px] bg-gray-900 dark:bg-gray-800 rounded-full z-50" />
                                 {/* Side buttons (decorative) */}
                                 <div className="absolute top-24 -left-[3px] w-[3px] h-8 bg-gray-700 dark:bg-gray-600 rounded-l" />
                                 <div className="absolute top-36 -left-[3px] w-[3px] h-12 bg-gray-700 dark:bg-gray-600 rounded-l" />
                                 <div className="absolute top-20 -right-[3px] w-[3px] h-10 bg-gray-700 dark:bg-gray-600 rounded-r" />
-                                <div className="flex items-center justify-center py-2">
+                                {/* The screen carries the rounded clip, so the page is cut
+                                    by a phone-shaped screen rather than by the outer bezel.
+                                    The bezel keeps no clip of its own, which is what lets
+                                    the decorative side buttons sit outside its edge. */}
+                                <div className="overflow-hidden rounded-[25px] bg-white">
                                     <MobilePreviewFrame
                                         width={MOBILE_WIDTH}
                                         themeKey={step1Data?.typographyTheme}
                                     >
-                                        <div className="sticky top-0 w-full z-50 shrink-0">
+                                        {/* The screen's top safe area rides WITH the
+                                            header: one sticky, opaque surface flush with
+                                            the screen's top edge. As a separate band it
+                                            left a seam the page scrolled through, so
+                                            section content showed above the header. */}
+                                        <div className="sticky top-0 w-full z-50 shrink-0 bg-white">
+                                            <div
+                                                aria-hidden
+                                                style={{ height: PREVIEW_SAFE_AREA_TOP }}
+                                            />
                                             <PortalHeader
                                                 companyData={{ companyLogo: planCompanyLogo }}
                                                 brandColor={brandColor}
@@ -653,6 +830,8 @@ export function BenefitsStep2() {
                                                 clientId={step1Data?.planId}
                                                 categoryPortalVisibility={step1Data?.benefitVisibility ?? null}
                                                 benefits={(step1Data?.selectedPlan as any)?.employeePortalPreview?.benefits ?? null}
+                                                headerCta={step1Data?.headerCta}
+                                                typographyTheme={step1Data?.typographyTheme}
                                                 enableNavigation={false}
                                             />
                                         </div>
@@ -675,7 +854,10 @@ export function BenefitsStep2() {
                                 style={{
                                     transform: `scale(${scale})`,
                                     transformOrigin: "center top",
-                                    width: editorIsOpen ? `${DESKTOP_WIDTH}px` : "100%",
+                                    // Always the reference width `scale` was computed from, so the
+                                    // scaled result spans the container instead of leaving
+                                    // background down the sides.
+                                    width: `${referenceWidth}px`,
                                     overflowX: "hidden",
                                 }}
                             >

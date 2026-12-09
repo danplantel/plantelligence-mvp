@@ -5,6 +5,8 @@ import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
+import type { SaveStatus } from "@/components/layout/save-status-badge";
+import { HeaderSaveStatus } from "@/components/layout/header-save-status";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -23,6 +25,10 @@ import {
 } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import {
+  CollaboratorCategoryAccordions,
+  type CollaboratorCategoryGroup,
+} from "@/components/teammates/collaborator-category-accordions";
+import {
   Plus,
   Users,
   Shield,
@@ -37,6 +43,8 @@ import {
   Image as ImageIcon,
   Trash2,
   Info,
+  UserRoundPlus,
+  ArrowRight,
 } from "lucide-react";
 import {
   EditClientHeader,
@@ -44,12 +52,39 @@ import {
   EditClientLoading,
   EditClientError,
 } from "@/components/pages/edit-client";
+// Shared with the wizard's Key Contacts step, Add/Edit Benefit and Settings → Team
+// Members — one dialog, so the invite cannot mean something different here.
+import {
+  InviteCollaboratorDialog,
+  type InviteCustomBenefitOption,
+} from "@/components/teammates/invite-collaborator-dialog";
+import {
+  CUSTOM_BENEFIT_CATEGORY,
+  isPlaceholderBenefitName,
+} from "@/lib/benefit-custom-name";
+// "Give Team Seat" — the same seat grant the Edit Benefit Contacts tab offers, posting to the
+// same endpoint with the same access picker.
+import { GiveTeamSeatDialog } from "@/components/wizard/benefits-steps/give-team-seat-dialog";
+import {
+  CollaboratorDetailDialog,
+  type CollaboratorDetailPerson,
+} from "@/components/teammates/collaborator-detail-dialog";
+import { useViewerAccess } from "@/hooks/useViewerAccess";
 import { SaveButton } from "@/components/pages/edit-client/save-button";
 import { useEditClient } from "@/hooks/useEditClient";
+import { useAutosave } from "@/hooks/useAutosave";
 // Import components from new-client-steps
 import { UniversalImageEditorModal } from "@/components/ui/universal-image-editor-modal";
 import { ContactFormFields } from "@/components/ui/contact-form-fields";
 import { ContactFormPage } from "@/components/pages/contact-form-page";
+import { ContactEmailConflictNotice } from "@/components/ui/contact-email-conflict-notice";
+import { useContactEmailConflict } from "@/hooks/useContactEmailConflict";
+import type { ContactEmailEntry } from "@/lib/contact-email-conflict";
+import {
+  ContactCard,
+  formatContactPhone,
+  type SeatStatus,
+} from "@/components/contacts/contact-card";
 import { buildContactFormHref } from "@/lib/contact-form-link";
 import { ContactFormTopicBuilder } from "@/components/ui/contact-form-topic-builder";
 import { SupportIconPicker } from "@/components/ui/support-icon-picker";
@@ -59,9 +94,27 @@ import {
   resolveContactFormTopics,
 } from "@/lib/contact-form-topics";
 import type { ContactFormTopic } from "@/lib/contact-form-topics";
+import {
+  CONTACT_METHOD_HELPER_TEXT,
+  CONTACT_VISIBILITY_FIELD,
+  CONTACT_VISIBILITY_HELPER_TEXT,
+  hasReachableMethod,
+} from "@/lib/contact-form-copy";
+import {
+  toContactCtaOptions,
+  toStoredCtaTypes,
+  type ContactCtaOption,
+} from "@/lib/contact-cta";
+import { ContactCtaPicker } from "@/components/ui/contact-cta-picker";
 import { normalizeSupportIconId } from "@/lib/support-icons";
 import type { SupportIconId } from "@/lib/support-icons";
 import { SmallVerticalCard } from "@/components/pages/my-benefits-team/small-vertical-card";
+import { ChipTypeahead } from "@/components/ui/chip-typeahead";
+import {
+  designationAcronym,
+  designationLabel,
+  getDesignationOptions,
+} from "@/config/onboarding/designations";
 import { BrandImagesSection } from "@/components/wizard/new-client-steps/sections/brand-images-section";
 import { ComplianceDocumentsUpload } from "@/components/pages/documents/components/compliance-documents-upload";
 import { DocumentPreviewTab } from "@/components/pages/documents/tabs/document-preview-tab";
@@ -88,15 +141,83 @@ import { PlanMeetingsSection } from "@/components/pages/edit-client/plan-meeting
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
+import {
+  HEADER_TAB_TRIGGER_CLASS,
+  HEADER_TABS_LIST_CLASS,
+} from "@/lib/header-tabs";
 import { isLoggedInUserContact } from "@/lib/resolve-contact-company-name";
 import { isOnboardingAdvisorContactId } from "@/lib/seed-onboarding-advisor-contacts";
+import {
+  contactCategories as contactCategoriesOf,
+  mergeContactCategoryLists,
+} from "@/lib/benefit-contacts";
+
+/** Case-insensitive address used to match a contact row to a person. */
+const contactEmailKey = (value: string | null | undefined): string =>
+  (value || "").trim().toLowerCase();
+
+/**
+ * Write the footer-background preference into the SAME payload the portal reads.
+ *
+ * The portal resolves the footer colour from `Client.disclaimers` (`footerBackground`) —
+ * see `app/(portal)/[id]/layout.tsx` and `ClientPortal` — never from company basics. Saving
+ * the choice anywhere else is why changing it here had no effect on the live portal.
+ *
+ * `raw` is the current editor state: the stored JSON envelope, or plain text once the
+ * advisor has typed (the textarea writes a bare string). A text edit is stored as
+ * `disclosuresText` with the structured rows cleared, because the portal prefers those rows
+ * over the single string — this preserves the editor's existing "one text for the plan"
+ * behaviour while keeping `footerBackground` alongside it.
+ */
+function mergeDisclaimersEnvelope(
+  // `unknown`: the API returns the stored disclaimers as an object or a string, and the
+  // editor's state holds the plain text once it has been typed in.
+  raw: unknown,
+  patch: {
+    footerBackground?: { mode: string; customColor: string };
+    text?: string;
+  },
+): string {
+  let parsed: Record<string, any> | null = null;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    parsed = raw as Record<string, any>;
+  } else if (typeof raw === "string" && raw.trim()) {
+    try {
+      const candidate = JSON.parse(raw);
+      if (
+        candidate &&
+        typeof candidate === "object" &&
+        !Array.isArray(candidate)
+      ) {
+        parsed = candidate as Record<string, any>;
+      }
+    } catch {
+      parsed = null;
+    }
+  }
+
+  const next: Record<string, any> = parsed ? { ...parsed } : {};
+
+  if (patch.text !== undefined) {
+    next.disclaimers = [];
+    next.disclosuresText = patch.text;
+  } else if (!parsed && typeof raw === "string" && raw.trim()) {
+    // Legacy plain text with no envelope yet — keep it readable as the saved text.
+    next.disclosuresText = raw;
+  }
+
+  if (patch.footerBackground) {
+    next.footerBackground = patch.footerBackground;
+  }
+
+  return JSON.stringify(next);
+}
 import { ContactCardLayoutPreviewModal } from "@/components/pages/edit-client/contact-card-layout-preview-modal";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Building2,
   Globe,
-  Eye,
   X,
   Loader2,
   Check,
@@ -109,6 +230,9 @@ import { PRIMARY_SERVICE_CATEGORY_OPTIONS } from "@/lib/service-categories";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { MISSION_STATEMENT_PRESETS } from "@/components/wizard/new-client-steps/constants/welcome-statements";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { TabCount } from "@/components/ui/tab-count";
+import { CommentAnchor } from "@/components/comments/comment-anchor";
+import { useCommentSurface } from "@/components/comments/comment-mode-provider";
 import type {
   CompanyBasicsData,
   CompanyLogoData,
@@ -119,17 +243,24 @@ import type {
   Document,
 } from "@/types/new-client-wizard";
 import { EditPlanPreviewSection } from "@/components/wizard/new-client-steps/sections/edit-plan-preview-section";
+import { resolvePortalPrimaryContact } from "@/lib/portal-primary-contact";
 import { BrandColorsSection } from "@/components/wizard/new-client-steps/sections/brand-colors-section";
 import { CardSelectionModal } from "@/components/ui/card-selection-modal";
 import { PortalDisclaimers } from "@/components/pages/client-portal/sections/portal-disclaimers";
+import { parseFooterBackgroundPreference } from "@/lib/portal-footer-color";
+import { portalLegalHref } from "@/lib/legal/legal-config";
 import { uploadBrandingToR2 } from "@/lib/branding-r2";
+import { lightSurfaceTextColor } from "@/lib/color-utils";
 import {
   getR2ObjectProxyUrl,
   toR2BrandingKey,
 } from "@/lib/branding-image-url";
 import {
   resolveDefaultDisclosuresText,
+  resolveDisclaimerText,
   ensurePlanTelligenceTrademark,
+  stripDisclaimerCopyright,
+  stripDisclaimerCopyrightForEditing,
 } from "@/lib/disclaimer-constants";
 import { DisclaimerUpdateConfirmDialog } from "@/components/pages/settings/disclaimer-update-confirm-dialog";
 import { fetchProfileOnce } from "@/lib/fetch-profile";
@@ -137,14 +268,6 @@ import { fetchProfileOnce } from "@/lib/fetch-profile";
 // ============================================================================
 // Helper Components
 // ============================================================================
-
-/** Format a 10-digit phone as (XXX)-XXX-XXXX (e.g. 3333333333 → (333)-333-3333). */
-const formatContactPhone = (phone?: string): string => {
-  const digits = (phone || "").replace(/\D/g, "");
-  const national = digits.length > 10 ? digits.slice(1) : digits;
-  if (national.length !== 10) return phone || "";
-  return `(${national.slice(0, 3)})-${national.slice(3, 6)}-${national.slice(6, 10)}`;
-};
 
 // Accordion metadata for each benefit category (icons used in the trigger header).
 const CATEGORY_ACCORDIONS: {
@@ -178,6 +301,30 @@ const CATEGORY_ACCORDIONS: {
     icon: <Gift className="w-5 h-5 text-accent-blue" />,
   },
 ];
+
+/** The most designations one contact may carry — the same cap every other editor applies. */
+const MAX_DESIGNATIONS = 5;
+
+/**
+ * The dictionary the picker offers — the same list, and the same acronym-first row
+ * labels, the wizard's contact forms and the advisor's own profile use. Values are
+ * ids; `designationLabel` renders them and free text passes through untouched.
+ */
+const DESIGNATION_OPTIONS = getDesignationOptions().map((option) => ({
+  value: option.value,
+  label: `${option.acronym} – ${option.label}`,
+  keywords: [option.acronym, option.value, option.label],
+}));
+
+/**
+ * Trim, drop blanks and cap the list — the same cleaning the other contact editors
+ * apply, so no card can receive more entries (or longer ones) than they can show.
+ */
+const cleanDesignations = (values: string[]): string[] =>
+  values
+    .map((value) => value.trim().slice(0, 80))
+    .filter(Boolean)
+    .slice(0, MAX_DESIGNATIONS);
 
 // Category options offered when creating a brand-new contact.
 const ADD_CONTACT_CATEGORY_OPTIONS: { id: BenefitsCategory; label: string }[] = [
@@ -219,12 +366,15 @@ function ContactRow({
   onTogglePrimary,
   onEdit,
   onDelete,
+  onInvite,
 }: {
   contact: KeyContact;
   isPrimary?: boolean;
   onTogglePrimary?: () => void;
   onEdit: () => void;
   onDelete?: () => void;
+  /** Hands this contact to the invite dialog, pre-filled from their saved details. */
+  onInvite?: () => void;
 }) {
   const displayName =
     contact.firstName || contact.lastName
@@ -304,6 +454,17 @@ function ContactRow({
             <Star className={cn("w-3.5 h-3.5", isPrimary && "fill-amber-500")} />
           </Button>
         )}
+        {onInvite && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-8 w-8 p-0 shrink-0 text-muted-foreground hover:text-foreground"
+            onClick={onInvite}
+            title="Invite this contact to complete their sections"
+          >
+            <UserRoundPlus className="w-3.5 h-3.5" />
+          </Button>
+        )}
         <Button
           size="sm"
           variant="ghost"
@@ -329,6 +490,30 @@ function ContactRow({
   );
 }
 
+/**
+ * One person assigned to this plan, as `/api/teammates/plan-assignments` returns it. Mirrors
+ * the same-named interface in `BenefitsStep3`, so the seat ladder below reads the same fields.
+ */
+interface PlanCollaboratorRow {
+  assignmentId: string;
+  profileId: string;
+  name: string;
+  email: string;
+  headshot: string | null;
+  /** The seat's own details, shown on the card — see `PlanAssignmentRow`. */
+  jobTitle?: string | null;
+  phone?: string | null;
+  phoneExtension?: string | null;
+  role: string;
+  categoryScope: "all" | "selected";
+  categories: string[];
+  personType?: string;
+  companyName?: string | null;
+  state?: string;
+  deactivatedAt?: string | null;
+  inviteDueDate?: string | null;
+}
+
 // ── Edit Contact Dialog — mini contact form (mirrors the Create Key Contact
 //    modal) with a live Portal Preview ──
 function EditContactDialog({
@@ -348,6 +533,7 @@ function EditContactDialog({
   addContactType = "individual",
   addExternal = false,
   addDefaults,
+  existingContacts,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -369,6 +555,8 @@ function EditContactDialog({
   addExternal?: boolean;
   /** Base field values for a newly created contact (orgType, description, logo…). */
   addDefaults?: Partial<KeyContact>;
+  /** The plan's other contacts, so a reused email can be named on the spot. */
+  existingContacts?: ContactEmailEntry[];
 }) {
   const isAddMode = mode === "add";
 
@@ -391,7 +579,8 @@ function EditContactDialog({
     companyLogoFileName: string;
     isPrimary: boolean;
     enableContactButton: boolean;
-    ctaType: "schedule" | "call" | "email" | "contact";
+    /** The actions the card offers, in the advisor's order — up to two. */
+    ctaTypes: ContactCtaOption[];
     schedulingUrl: string;
     websiteUrl: string;
     displayEmail: boolean;
@@ -400,6 +589,8 @@ function EditContactDialog({
     contactFormTopics: ContactFormTopic[];
     /** Badge icon for Team / Support Line cards. */
     supportIcon: SupportIconId;
+    /** Free-text designations, each rendered as an acronym pill on the card. */
+    designations: string[];
   }>({
     contactType: "individual",
     benefitsCategory: null,
@@ -419,7 +610,7 @@ function EditContactDialog({
     companyLogoFileName: "",
     isPrimary: false,
     enableContactButton: false,
-    ctaType: "schedule",
+    ctaTypes: ["schedule"],
     schedulingUrl: "",
     websiteUrl: "",
     // "Show on contact card" starts unchecked — adding an email/phone must not
@@ -428,6 +619,7 @@ function EditContactDialog({
     displayPhone: false,
     contactFormTopics: [],
     supportIcon: normalizeSupportIconId(undefined),
+    designations: [],
   });
   const [errors, setErrors] = useState<string[]>([]);
   // Whether the live Plantelligence /contact page preview modal is open.
@@ -461,6 +653,21 @@ function EditContactDialog({
   const isPlanSponsorContact = isAddMode
     ? form.benefitsCategory === "Company / Plan Sponsor"
     : contactCategories.includes("Company / Plan Sponsor");
+
+  /**
+   * A contact's email must be unique across the plan and must not belong to the
+   * organization owner or a Team Member: the seat ladder matches contacts to seats by
+   * email alone, so a shared address would mislabel this card. The hook checks the
+   * roster passed in, then the owner/assignment list; `handleSave` refuses a
+   * conflicted address and the notice below names the holder.
+   */
+  const { conflict: emailConflict } = useContactEmailConflict({
+    planId,
+    email: form.email,
+    excludeContactId: contact?.id,
+    originalEmail: contact?.email,
+    contacts: existingContacts,
+  });
 
   // Derived values used to build the first-party /contact CTA link.
   const ctaName =
@@ -516,7 +723,7 @@ function EditContactDialog({
         companyLogoFileName: "",
         isPrimary: false,
         enableContactButton: false,
-        ctaType: "schedule",
+        ctaTypes: ["schedule"],
         schedulingUrl: "",
         websiteUrl: "",
         // "Show on contact card" starts unchecked (no auto-enable on email/phone).
@@ -525,6 +732,8 @@ function EditContactDialog({
         // Pre-load the suggested topics for the preset category.
         contactFormTopics: resolveContactFormTopics(addCategory, undefined),
         supportIcon: normalizeSupportIconId(undefined),
+        // A new contact has no designations yet; the picker below adds them.
+        designations: [],
       });
       setErrors([]);
       return;
@@ -552,14 +761,9 @@ function EditContactDialog({
       companyLogoFileName: (contact as any).companyLogoFileName || "",
       isPrimary: contact.isPrimaryOverall ?? contact.isPrimary ?? false,
       enableContactButton: contact.enableContactButton ?? false,
-      ctaType:
-        contact.contactButtonType === "phone"
-          ? "call"
-          : contact.contactButtonType === "email"
-            ? "email"
-            : contact.contactButtonType === "url"
-              ? "contact"
-              : "schedule",
+      // Every saved action (the array, else the legacy single value), capped at
+      // two by the shared helper so re-opening the editor cannot drop a button.
+      ctaTypes: toContactCtaOptions(contact),
       schedulingUrl: contact.schedulingUrl || "",
       websiteUrl: contact.websiteUrl || "",
       // Preserve an explicit saved preference, but never auto-enable based on
@@ -572,6 +776,7 @@ function EditContactDialog({
         (contact as any).contactFormTopics,
       ),
       supportIcon: normalizeSupportIconId((contact as any).supportIcon),
+      designations: cleanDesignations(contact.designations || []),
     });
     setErrors([]);
   }, [
@@ -629,7 +834,7 @@ function EditContactDialog({
     }
     if (
       form.enableContactButton &&
-      form.ctaType === "schedule" &&
+      form.ctaTypes.includes("schedule") &&
       !form.schedulingUrl.trim()
     ) {
       errors.push("schedulingUrl");
@@ -637,8 +842,28 @@ function EditContactDialog({
     // The "Contact Form" CTA opens the Plantelligence-branded /contact page,
     // which emails the submission to this contact — so a valid email is required
     // whenever the Contact Form CTA is selected (the URL is derived from it).
-    if (form.enableContactButton && form.ctaType === "contact" && !emailValid) {
+    if (
+      form.enableContactButton &&
+      form.ctaTypes.includes("contact") &&
+      !emailValid
+    ) {
       if (!errors.includes("email")) errors.push("email");
+    }
+
+    // The card must surface at least one way to reach the contact — the email,
+    // the phone, or the CTA button. Save is disabled until then; this is the
+    // backstop for anything that bypasses it.
+    if (
+      !hasReachableMethod({
+        displayEmail: form.displayEmail,
+        displayPhone: form.displayPhone,
+        // An enabled section with nothing selected draws no button, so it is
+        // not a way to reach the contact.
+        enableContactButton:
+          form.enableContactButton && form.ctaTypes.length > 0,
+      })
+    ) {
+      errors.push(CONTACT_VISIBILITY_FIELD);
     }
 
     if (errors.length > 0) {
@@ -656,18 +881,36 @@ function EditContactDialog({
       toast.error(
         isAddMode && !addExternal && !form.benefitsCategory
           ? "Choose a benefits category for this contact."
-          : form.enableContactButton &&
-              form.ctaType === "contact" &&
-              !emailValid
-            ? "Selecting the Contact Form CTA requires this contact's email, since form submissions are delivered to it."
-            : "Please fill out all required fields",
+          : errors.includes(CONTACT_VISIBILITY_FIELD)
+            ? CONTACT_VISIBILITY_HELPER_TEXT
+            : form.enableContactButton &&
+                form.ctaTypes.includes("contact") &&
+                !emailValid
+              ? "Selecting the Contact Form CTA requires this contact's email, since form submissions are delivered to it."
+              : "Please fill out all required fields",
       );
+      return;
+    }
+
+    // A reused OWNER / TEAM MEMBER address would make this contact read as that person
+    // (the seat ladder matches by email), so it is a blocking error, reported at the
+    // field. A duplicate CONTACT is not: that is the same person being added under another
+    // category, and `handleSaveContact` folds the category into their existing row.
+    if (emailConflict && emailConflict.kind !== "contact") {
+      setErrors(["email"]);
+      emailRef.current?.focus();
+      toast.error(emailConflict.message);
       return;
     }
 
     // Contacts are no longer force-promoted to primary just for being a
     // Company / Plan Sponsor — the editor opts in with the primary toggle.
     const shouldBePrimary = form.isPrimary;
+
+    // Both actions the card will draw (at most two), in the advisor's order.
+    const storedCtaTypes = form.enableContactButton
+      ? toStoredCtaTypes(form.ctaTypes)
+      : [];
 
     const base: KeyContact =
       contact ??
@@ -693,14 +936,18 @@ function EditContactDialog({
         name: "",
       } as KeyContact);
 
+    // Keep every category the contact already served: the dialog edits ONE category, and
+    // replacing the list would silently drop the others (they used to live in separate
+    // rows, so each edit only ever saw its own).
+    const updatedCategories = form.benefitsCategory
+      ? mergeContactCategoryLists(contactCategories, [form.benefitsCategory])
+      : base.benefitsCategories;
     const updated: KeyContact = {
       ...base,
       ...(isAddMode && addDefaults ? addDefaults : {}),
       contactType: form.contactType,
-      benefitsCategories: form.benefitsCategory
-        ? [form.benefitsCategory]
-        : base.benefitsCategories,
-      benefitsCategory: (form.benefitsCategory ?? base.benefitsCategory) as any,
+      benefitsCategories: updatedCategories as BenefitsCategory[],
+      benefitsCategory: (updatedCategories[0] ?? form.benefitsCategory ?? base.benefitsCategory) as any,
       role: addExternal ? "Other" : base.role,
       roleOther: addExternal ? "External HR / Administrator" : base.roleOther,
       firstName:
@@ -746,28 +993,18 @@ function EditContactDialog({
       isPrimaryOverall: shouldBePrimary,
       displayEmail: form.displayEmail,
       displayPhone: form.displayPhone,
-      displayUrl: form.enableContactButton
-        ? form.ctaType === "contact"
-        : false,
-      displayScheduleAppointment: form.enableContactButton
-        ? form.ctaType === "schedule"
-        : false,
-      enableContactButton: form.enableContactButton,
-      contactButtonType: form.enableContactButton
-        ? ((form.ctaType === "schedule"
-            ? "calendar"
-            : form.ctaType === "call"
-              ? "phone"
-              : form.ctaType === "email"
-                ? "email"
-                : "url") as "calendar" | "phone" | "email" | "url")
+      displayUrl: storedCtaTypes.includes("url"),
+      displayScheduleAppointment: storedCtaTypes.includes("calendar"),
+      enableContactButton: storedCtaTypes.length > 0,
+      // The array is the source of truth; the single value keeps older readers
+      // working and always mirrors the first choice (see `lib/contact-cta`).
+      contactButtonType: storedCtaTypes[0],
+      contactButtonTypes: storedCtaTypes,
+      schedulingUrl: storedCtaTypes.includes("calendar")
+        ? form.schedulingUrl || undefined
         : undefined,
-      schedulingUrl:
-        form.enableContactButton && form.ctaType === "schedule"
-          ? form.schedulingUrl || undefined
-          : undefined,
       websiteUrl:
-        form.enableContactButton && form.ctaType === "contact"
+        storedCtaTypes.includes("url")
           ? buildContactFormHref(
               form.email,
               ctaCompany,
@@ -785,11 +1022,23 @@ function EditContactDialog({
       contactFormTopics: form.contactFormTopics,
       supportIcon:
         form.contactType === "team_support" ? form.supportIcon : undefined,
+      // Designations are a person's credentials, so a Team / Support Line never
+      // carries them (their cards hide the row too).
+      designations:
+        form.contactType === "individual" && form.designations.length > 0
+          ? cleanDesignations(form.designations)
+          : undefined,
     };
 
     onSave(updated);
     onOpenChange(false);
   };
+
+  // Same two-action shape the saved contact gets, so the preview cannot show
+  // one button while the card will show two.
+  const previewCtaTypes = form.enableContactButton
+    ? toStoredCtaTypes(form.ctaTypes)
+    : [];
 
   const previewContact = {
     id: contact?.id || "preview",
@@ -829,22 +1078,14 @@ function EditContactDialog({
     isPrimary: form.isPrimary,
     displayEmail: form.displayEmail,
     displayPhone: form.displayPhone,
-    enableContactButton: form.enableContactButton,
-    contactButtonType: form.enableContactButton
-      ? (form.ctaType === "schedule"
-          ? "calendar"
-          : form.ctaType === "call"
-            ? "phone"
-            : form.ctaType === "email"
-              ? "email"
-              : "url")
+    enableContactButton: previewCtaTypes.length > 0,
+    contactButtonType: previewCtaTypes[0],
+    contactButtonTypes: previewCtaTypes,
+    schedulingUrl: previewCtaTypes.includes("calendar")
+      ? form.schedulingUrl
       : undefined,
-    schedulingUrl:
-      form.enableContactButton && form.ctaType === "schedule"
-        ? form.schedulingUrl
-        : undefined,
     websiteUrl:
-      form.enableContactButton && form.ctaType === "contact"
+      previewCtaTypes.includes("url")
         ? buildContactFormHref(
             form.email,
             ctaCompany,
@@ -863,6 +1104,11 @@ function EditContactDialog({
     planId,
     // Badge icon for Team / Support Line cards.
     supportIcon: form.supportIcon,
+    // The pills the preview card shows, straight from the field above.
+    designations:
+      form.contactType === "individual"
+        ? cleanDesignations(form.designations)
+        : undefined,
   };
 
   // Upload Contact Company Logo — non-Plan-Sponsor only. Hoisted into a variable
@@ -893,7 +1139,7 @@ function EditContactDialog({
           })
         }
         placeholder="Upload Contact Company Logo"
-        modalTitle="Edit Contact Company Logo"
+        modalTitle="Contact Company Logo"
         modalDescription="Upload a logo for this contact's portal card."
         saveButtonText="Save Logo"
         type="logo"
@@ -1064,6 +1310,38 @@ function EditContactDialog({
               errorFields={errors}
             />
 
+            {/* Designations — individual contacts only: a Team / Support Line's
+                cards suppress the row, the same way the other editors hide the
+                field for them. Same dictionary, chips and 5-item cap as Step 4's
+                profile picker and the wizard's contact forms. */}
+            {form.contactType === "individual" && (
+              <div className="space-y-1 pt-1 border-t border-gray-100 dark:border-gray-700">
+                <Label className="dark:text-gray-300 text-xs font-medium">
+                  Designations (optional)
+                </Label>
+                <ChipTypeahead
+                  options={DESIGNATION_OPTIONS}
+                  selectedValues={form.designations}
+                  valueLabel={designationLabel}
+                  chipLabel={designationAcronym}
+                  onChange={(values) =>
+                    updateForm({ designations: cleanDesignations(values) })
+                  }
+                  placeholder="Type a designation, e.g. CFP®…"
+                  allowCustom
+                  customOptionLabel={(query) =>
+                    `Add as custom designation: “${query}”`
+                  }
+                  maxSelections={MAX_DESIGNATIONS}
+                  dataField="designations"
+                />
+                <p className="text-[10px] text-gray-400 dark:text-gray-500">
+                  Up to {MAX_DESIGNATIONS}. They display in this order. Drag to
+                  reorder.
+                </p>
+              </div>
+            )}
+
             {/* Upload Contact Company Logo first for Team/Support Line contacts,
                 above the Company / Organization input. */}
             {form.contactType === "team_support" && contactCompanyLogoInput}
@@ -1105,11 +1383,10 @@ function EditContactDialog({
               </div>
             )}
 
-            {/* Phone / Email — at least one required */}
+            {/* Phone / Email — one of them must exist on the contact itself */}
             <div className="space-y-1.5">
               <p className="text-[10px] text-gray-400 dark:text-gray-500">
-                Provide at least one of the following so employees can reach
-                this contact: <b>Phone or Email.</b>
+                {CONTACT_METHOD_HELPER_TEXT}
               </p>
               <div className="space-y-1">
                 <Label className="dark:text-gray-300 text-xs font-medium">
@@ -1170,7 +1447,9 @@ function EditContactDialog({
                   placeholder="e.g. john@company.com"
                   className={cn(
                     "h-8 text-sm",
-                    errors.includes("email") && "border-red-500",
+                    (errors.includes("email") ||
+                      (emailConflict && emailConflict.kind !== "contact")) &&
+                      "border-red-500",
                   )}
                 />
                 {errors.includes("email") && (
@@ -1178,6 +1457,9 @@ function EditContactDialog({
                     Please enter a valid email address (or provide a phone)
                   </p>
                 )}
+                {emailConflict && emailConflict.kind !== "contact" ? (
+                  <ContactEmailConflictNotice conflict={emailConflict} />
+                ) : null}
               </div>
             </div>
 
@@ -1191,9 +1473,17 @@ function EditContactDialog({
                 <Checkbox
                   id="edit-contact-cta"
                   checked={form.enableContactButton}
-                  onCheckedChange={(checked) =>
-                    updateForm({ enableContactButton: checked === true })
-                  }
+                  onCheckedChange={(checked) => {
+                    const enabled = checked === true;
+                    updateForm({
+                      enableContactButton: enabled,
+                      // Re-opening the section with nothing chosen starts from
+                      // the familiar action rather than an empty button row.
+                      ...(enabled && form.ctaTypes.length === 0
+                        ? { ctaTypes: ["schedule" as const] }
+                        : {}),
+                    });
+                  }}
                 />
                 <Label
                   htmlFor="edit-contact-cta"
@@ -1205,34 +1495,15 @@ function EditContactDialog({
 
               {form.enableContactButton && (
                 <>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(
-                      [
-                        { value: "schedule", label: "Schedule Appt." },
-                        { value: "call", label: "Call" },
-                        { value: "email", label: "Email" },
-                        { value: "contact", label: "Contact Form" },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => updateForm({ ctaType: opt.value })}
-                        className={cn(
-                          "flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-left transition-all",
-                          form.ctaType === opt.value
-                            ? "border-[#23919C] bg-[#23919C]/5 shadow-sm"
-                            : "border-gray-200 bg-white hover:border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:hover:border-gray-500",
-                        )}
-                      >
-                        <span className="text-[11px] font-medium">
-                          {opt.label}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+                  {/* The shared two-CTA control — the same rule and wording as
+                      every other contact editor. The first pick is the card's
+                      primary button. */}
+                  <ContactCtaPicker
+                    value={form.ctaTypes}
+                    onChange={(next) => updateForm({ ctaTypes: next })}
+                  />
 
-                  {form.ctaType === "schedule" && (
+                  {form.ctaTypes.includes("schedule") && (
                     <div className="space-y-1">
                       <Label className="dark:text-gray-300 text-xs font-medium">
                         Scheduling URL <span className="text-red-500">*</span>
@@ -1261,7 +1532,7 @@ function EditContactDialog({
                     </div>
                   )}
 
-                  {form.ctaType === "contact" && (
+                  {form.ctaTypes.includes("contact") && (
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
                         <Label className="dark:text-gray-300 text-xs font-medium">
@@ -1302,7 +1573,7 @@ function EditContactDialog({
                     </div>
                   )}
 
-                  {form.ctaType === "call" && (
+                  {form.ctaTypes.includes("call") && (
                     <p className="text-[11px] text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-700/50 rounded px-2.5 py-1.5">
                       {form.phone
                         ? `${formatPhoneNumber(form.phone)}${
@@ -1314,7 +1585,7 @@ function EditContactDialog({
                     </p>
                   )}
 
-                  {form.ctaType === "email" && (
+                  {form.ctaTypes.includes("email") && (
                     <p className="text-[11px] text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-700/50 rounded px-2.5 py-1.5">
                       {form.email || "Complete the Email field above first"}
                     </p>
@@ -1328,6 +1599,16 @@ function EditContactDialog({
               <Label className="dark:text-gray-300 text-xs font-medium">
                 Show on contact card
               </Label>
+              <p
+                className={cn(
+                  "text-[10px]",
+                  errors.includes(CONTACT_VISIBILITY_FIELD)
+                    ? "text-red-500"
+                    : "text-gray-400 dark:text-gray-500",
+                )}
+              >
+                {CONTACT_VISIBILITY_HELPER_TEXT}
+              </p>
               <div className="flex items-center space-x-2">
                 <Checkbox
                   id="edit-contact-display-email"
@@ -1377,6 +1658,7 @@ function EditContactDialog({
               baselineBackgroundColor="#ffffff"
               compact
               previewPlaceholders
+              disableContactFormButton
             />
           </div>
         </div>
@@ -1385,7 +1667,16 @@ function EditContactDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={handleSave}>
+          <Button
+            onClick={handleSave}
+            disabled={
+              !hasReachableMethod({
+                displayEmail: form.displayEmail,
+                displayPhone: form.displayPhone,
+                enableContactButton: form.enableContactButton,
+              })
+            }
+          >
             {isAddMode ? "Add Contact" : "Save Changes"}
           </Button>
         </DialogFooter>
@@ -1431,6 +1722,7 @@ function EditKeyContactsSection({
   onHeadshotRemove,
   validationErrors = {},
   onAddContact,
+  onInviteContact,
   planId = "",
 }: {
   contacts: KeyContact[];
@@ -1450,11 +1742,173 @@ function EditKeyContactsSection({
   ) => void;
   /** Plan (client) id passed to the contact editor so /contact links resolve. */
   planId?: string;
+  /**
+   * Hands an existing contact to the invite dialog — the same T5 action the Create
+   * Plan wizard raises, re-hosted on a saved plan. Optional so the section still
+   * renders anywhere that has no invite host.
+   */
+  onInviteContact?: (contact: KeyContact) => void;
 }) {
   const [editingContact, setEditingContact] = useState<KeyContact | null>(null);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   // Contact pending deletion (awaiting confirmation dialog)
   const [deleteContact, setDeleteContact] = useState<KeyContact | null>(null);
+
+  /* ── Seats (T3/T4) ──────────────────────────────────────────────
+     The same read the Edit Benefit Contacts tab makes, so a contact's seat status here matches
+     what that tab shows: the plan's assignments (looked up by email) plus the organization
+     owner's addresses — the owner is deliberately NOT a teammate, so they appear only in the
+     latter. `teammateByEmail` reads the unfiltered list on purpose: it answers "does this
+     contact already hold a seat or an invitation", which is exactly what the card reports. */
+  const [contactPendingSeat, setContactPendingSeat] = useState<KeyContact | null>(null);
+  const [seatRefreshKey, setSeatRefreshKey] = useState(0);
+
+  /* ── The plan's Custom benefit name ─────────────────────────────
+     "Other Benefits" is where a Custom benefit's people live: the benefit itself is stored
+     as a Benefit row under the "Company / Plan Sponsor" key, and the advisor named it on
+     Create Benefit. That name — not the generic category label — is what the row should say,
+     so this is the same read the Add/Edit Contact dialog makes (which names the benefit in
+     the Contact Form topic list). `isPlaceholderBenefitName` drops a stored hub label or a
+     generated headline, which are not names anybody chose. */
+  const { data: customBenefitResponse } = useSWR(
+    planId
+      ? `/api/clients/${planId}/benefits/${encodeURIComponent(
+          CUSTOM_BENEFIT_CATEGORY,
+        )}`
+      : null,
+    (url: string) => fetch(url).then((r) => r.json()),
+    { revalidateOnFocus: false },
+  );
+  const customBenefitName = (() => {
+    const title = String(customBenefitResponse?.benefit?.title ?? "").trim();
+    return title && !isPlaceholderBenefitName(title) ? title : "";
+  })();
+
+  /**
+   * The plan's contacts in the SAME order the public hub renders them.
+   *
+   * "Main Contact" is not a stored flag — My Benefits Team features the FIRST card
+   * of the rebuilt list (teammate profile + plan assignment, oldest first). This
+   * editor used to guess from `isPrimaryOverall` on the authoring blob, which is
+   * why it could name a different person than the portal. Reading the portal's own
+   * order keeps the two surfaces in step.
+   */
+  const { data: portalContactsResponse } = useSWR(
+    planId ? `/api/clients/${planId}/portal-contacts` : null,
+    (url: string) => fetch(url, { cache: "no-store" }).then((r) => r.json()),
+    { revalidateOnFocus: false },
+  );
+  const portalMainContact = (
+    portalContactsResponse as
+      | { contacts?: { id?: string; email?: string }[] }
+      | undefined
+  )?.contacts?.[0];
+
+  /**
+   * What a category row is called.
+   *
+   * Every category names itself except "Other Benefits", which is the Custom benefit's
+   * home: it reads the advisor's own name for that benefit, falling back to the category
+   * label while the plan has no named Custom benefit yet.
+   */
+  const categoryDisplayLabel = (category: {
+    id: BenefitsCategory;
+    label: string;
+  }): string =>
+    category.id === "Other Benefits" && customBenefitName
+      ? customBenefitName
+      : category.label;
+  const [seatCollaborators, setSeatCollaborators] = useState<PlanCollaboratorRow[]>([]);
+  const [seatOwnerEmails, setSeatOwnerEmails] = useState<string[]>([]);
+  const [seatStatusResolved, setSeatStatusResolved] = useState(false);
+
+  useEffect(() => {
+    if (!planId) {
+      setSeatCollaborators([]);
+      setSeatOwnerEmails([]);
+      // Nothing to wait for: without a plan there are no seats to look up.
+      setSeatStatusResolved(true);
+      return;
+    }
+
+    let cancelled = false;
+    // Back to "unknown" on every run, including the refresh that follows a grant: the seat that
+    // grant just created is exactly what the card is about to report.
+    setSeatStatusResolved(false);
+
+    (async () => {
+      try {
+        const response = await fetch(
+          `/api/teammates/plan-assignments?planId=${encodeURIComponent(planId)}`,
+          { cache: "no-store" },
+        );
+        if (!response.ok) {
+          // No access to the plan (or it is gone): show nobody rather than an error state.
+          if (!cancelled) {
+            setSeatCollaborators([]);
+            setSeatOwnerEmails([]);
+          }
+          return;
+        }
+        const body = (await response.json().catch(() => ({}))) as {
+          assignments?: PlanCollaboratorRow[];
+          ownerEmails?: string[];
+        };
+        if (!cancelled) {
+          setSeatCollaborators(body.assignments ?? []);
+          setSeatOwnerEmails(body.ownerEmails ?? []);
+        }
+      } catch {
+        if (!cancelled) {
+          setSeatCollaborators([]);
+          setSeatOwnerEmails([]);
+        }
+      } finally {
+        // Every path settles: a failed read falls back to the button rather than spinning.
+        if (!cancelled) setSeatStatusResolved(true);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [planId, seatRefreshKey]);
+
+  const seatOwnerEmailSet = useMemo(
+    () => new Set(seatOwnerEmails.map((address) => address.trim().toLowerCase())),
+    [seatOwnerEmails],
+  );
+  const seatTeammateByEmail = useMemo(() => {
+    const map = new Map<string, PlanCollaboratorRow>();
+    for (const person of seatCollaborators) {
+      const address = person.email?.trim().toLowerCase();
+      // First wins: `listPlanAssignments` orders by createdAt, so the earliest assignment is
+      // the one the invitation was raised against.
+      if (address && !map.has(address)) map.set(address, person);
+    }
+    return map;
+  }, [seatCollaborators]);
+
+  /** What the seat control on a contact card should show. */
+  const seatForContact = (
+    contact: KeyContact,
+  ): { status: SeatStatus; inviteDueDate: string | null } => {
+    const email = (contact.email || "").trim().toLowerCase();
+    if (!email) return { status: null, inviteDueDate: null };
+    if (seatOwnerEmailSet.has(email)) return { status: "owner", inviteDueDate: null };
+    const teammate = seatTeammateByEmail.get(email);
+    if (teammate?.deactivatedAt) return { status: "deactivated", inviteDueDate: null };
+    if (teammate?.state === "invited") {
+      return {
+        status: "invited",
+        inviteDueDate: teammate.inviteDueDate
+          ? new Date(teammate.inviteDueDate).toLocaleDateString()
+          : null,
+      };
+    }
+    if (teammate?.state === "active") return { status: "active", inviteDueDate: null };
+    return { status: null, inviteDueDate: null };
+  };
 
   // Company / Plan Sponsor contacts — listed in their own accordion. The primary
   // contact populates this section whenever it's a Company / Plan Sponsor contact.
@@ -1543,7 +1997,19 @@ function EditKeyContactsSection({
   // let an advisor Retirement row shadow the Company / Plan Sponsor the user
   // actually promoted as primary. Fall back to the first contact so the section
   // always has something to show.
+  // Match the portal's Main Contact first (by id, then by email — a mirrored card
+  // keeps the contact id, but an older row may only share its address). The flag
+  // and first-row fallbacks stay for plans the portal list has not answered for
+  // yet.
+  const portalMainMatches = (c: KeyContact): boolean => {
+    if (!portalMainContact) return false;
+    const id = portalMainContact.id ? String(portalMainContact.id) : "";
+    if (id && String(c.id) === id) return true;
+    const email = contactEmailKey(portalMainContact.email);
+    return !!email && contactEmailKey(c.email) === email;
+  };
   const primaryContact =
+    contacts.find(portalMainMatches) ||
     contacts.find((c) => c.isPrimaryOverall) ||
     contacts.find((c) => c.isPrimary) ||
     contacts[0] ||
@@ -1573,6 +2039,34 @@ function EditKeyContactsSection({
   };
 
   const handleSaveContact = (updated: KeyContact) => {
+    // A NEW row whose address already belongs to a contact is the same PERSON being added
+    // under another category: fold the category into that row instead of appending a
+    // second card for them.
+    const samePerson = contacts.find(
+      (c) =>
+        c.id !== updated.id &&
+        contactEmailKey(updated.email) !== "" &&
+        contactEmailKey(c.email) === contactEmailKey(updated.email),
+    );
+    if (samePerson && !contacts.some((c) => c.id === updated.id)) {
+      const mergedCategories = mergeContactCategoryLists(
+        contactCategoriesOf(samePerson),
+        contactCategoriesOf(updated),
+      );
+      onContactsChange(
+        contacts.map((c) =>
+          c.id === samePerson.id
+            ? {
+                ...samePerson,
+                benefitsCategories: mergedCategories as BenefitsCategory[],
+                benefitsCategory: (mergedCategories[0] ??
+                  samePerson.benefitsCategory) as BenefitsCategory,
+              }
+            : c,
+        ),
+      );
+      return;
+    }
     onContactsChange(
       contacts.map((c) => (c.id === updated.id ? updated : c))
     );
@@ -1685,6 +2179,11 @@ function EditKeyContactsSection({
             isPrimary
             onEdit={() => handleOpenEdit(primaryContact)}
             onDelete={() => handleDeleteContact(primaryContact)}
+            onInvite={
+              onInviteContact
+                ? () => onInviteContact(primaryContact)
+                : undefined
+            }
           />
         ) : (
           <p className="text-xs text-muted-foreground text-center py-4">
@@ -1741,16 +2240,28 @@ function EditKeyContactsSection({
                 No Company / Plan Sponsor contacts assigned. Click &ldquo;Add&rdquo; to create one.
               </p>
             ) : (
-              companyPlanSponsorContacts.map((contact) => (
-                <ContactRow
-                  key={contact.id}
-                  contact={contact}
-                  isPrimary={!!(contact.isPrimaryOverall || contact.isPrimary)}
-                  onTogglePrimary={() => handleTogglePrimary(contact)}
-                  onEdit={() => handleOpenEdit(contact)}
-                  onDelete={() => handleDeleteContact(contact)}
-                />
-              ))
+              <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {companyPlanSponsorContacts.map((contact) => {
+                  const seat = seatForContact(contact);
+                  return (
+                    <ContactCard
+                      key={contact.id}
+                      contact={contact}
+                      isPrimary={!!(contact.isPrimaryOverall || contact.isPrimary)}
+                      seatStatus={seat.status}
+                      seatStatusResolved={seatStatusResolved}
+                      inviteDueDate={seat.inviteDueDate}
+                      onTogglePrimary={() => handleTogglePrimary(contact)}
+                      onEdit={() => handleOpenEdit(contact)}
+                      onDelete={() => handleDeleteContact(contact)}
+                      onInvite={
+                        onInviteContact ? () => onInviteContact(contact) : undefined
+                      }
+                      onGiveSeat={() => setContactPendingSeat(contact)}
+                    />
+                  );
+                })}
+              </div>
             )}
           </AccordionContent>
         </AccordionItem>
@@ -1771,7 +2282,9 @@ function EditKeyContactsSection({
                   <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
                     {categoryContacts.length}
                   </Badge>
-                  <span className="text-base font-semibold">{category.label}</span>
+                  <span className="text-base font-semibold">
+                    {categoryDisplayLabel(category)}
+                  </span>
                 </div>
                 <Button
                   size="sm"
@@ -1792,16 +2305,30 @@ function EditKeyContactsSection({
                     No contacts assigned to {category.label}. Click &ldquo;Add&rdquo; to create one.
                   </p>
                 ) : (
-                  categoryContacts.map((contact) => (
-                    <ContactRow
-                      key={contact.id}
-                      contact={contact}
-                      isPrimary={!!(contact.isPrimaryOverall || contact.isPrimary)}
-                      onTogglePrimary={() => handleTogglePrimary(contact)}
-                      onEdit={() => handleOpenEdit(contact)}
-                      onDelete={() => handleDeleteContact(contact)}
-                    />
-                  ))
+                  <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    {categoryContacts.map((contact) => {
+                      const seat = seatForContact(contact);
+                      return (
+                        <ContactCard
+                          key={contact.id}
+                          contact={contact}
+                          isPrimary={!!(contact.isPrimaryOverall || contact.isPrimary)}
+                          seatStatus={seat.status}
+                          seatStatusResolved={seatStatusResolved}
+                          inviteDueDate={seat.inviteDueDate}
+                          onTogglePrimary={() => handleTogglePrimary(contact)}
+                          onEdit={() => handleOpenEdit(contact)}
+                          onDelete={() => handleDeleteContact(contact)}
+                          onInvite={
+                            onInviteContact
+                              ? () => onInviteContact(contact)
+                              : undefined
+                          }
+                          onGiveSeat={() => setContactPendingSeat(contact)}
+                        />
+                      );
+                    })}
+                  </div>
                 )}
               </AccordionContent>
             </AccordionItem>
@@ -1843,16 +2370,28 @@ function EditKeyContactsSection({
                 No external HR contacts. Click &ldquo;Add&rdquo; to create one.
               </p>
             ) : (
-              externalContacts.map((contact) => (
-                <ContactRow
-                  key={contact.id}
-                  contact={contact}
-                  isPrimary={!!(contact.isPrimaryOverall || contact.isPrimary)}
-                  onTogglePrimary={() => handleTogglePrimary(contact)}
-                  onEdit={() => handleOpenEdit(contact)}
-                  onDelete={() => handleDeleteContact(contact)}
-                />
-              ))
+              <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {externalContacts.map((contact) => {
+                  const seat = seatForContact(contact);
+                  return (
+                    <ContactCard
+                      key={contact.id}
+                      contact={contact}
+                      isPrimary={!!(contact.isPrimaryOverall || contact.isPrimary)}
+                      seatStatus={seat.status}
+                      seatStatusResolved={seatStatusResolved}
+                      inviteDueDate={seat.inviteDueDate}
+                      onTogglePrimary={() => handleTogglePrimary(contact)}
+                      onEdit={() => handleOpenEdit(contact)}
+                      onDelete={() => handleDeleteContact(contact)}
+                      onInvite={
+                        onInviteContact ? () => onInviteContact(contact) : undefined
+                      }
+                      onGiveSeat={() => setContactPendingSeat(contact)}
+                    />
+                  );
+                })}
+              </div>
             )}
           </AccordionContent>
         </AccordionItem>
@@ -1863,12 +2402,25 @@ function EditKeyContactsSection({
         open={isEditModalOpen}
         onOpenChange={setIsEditModalOpen}
         contact={editingContact}
+        existingContacts={contacts}
         onSave={handleSaveContact}
         companyName={companyData.companyName || ""}
         companyLogo={companyData.companyLogo?.url || ""}
         brandColor={companyData.primaryColor || "#1F3A60"}
         secondaryColor={companyData.secondaryColor || "#6B7280"}
         appointmentLink={companyData.appointmentLink || ""}
+        planId={planId}
+      />
+
+      {/* "Give Team Seat" — promotes a Key Contact into a paid Team Member seat. The same dialog
+          and endpoint the Edit Benefit Contacts tab uses, so a person added here and a person
+          added there are granted identically. */}
+      <GiveTeamSeatDialog
+        contact={contactPendingSeat}
+        onOpenChange={(open) => {
+          if (!open) setContactPendingSeat(null);
+        }}
+        onGranted={() => setSeatRefreshKey((key) => key + 1)}
         planId={planId}
       />
 
@@ -1984,8 +2536,8 @@ function EditComplianceDocumentsSection({
   // Preview tab: only benefit categories (no "All Docs" - hub preview shows by category)
   const benefitCategories: BenefitsCategory[] = [
     "Retirement",
-    "Group Life",
     "Group Health",
+    "Group Life",
     "Other Benefits",
   ];
 
@@ -2444,7 +2996,10 @@ function EditComplianceDocumentsSection({
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="upload">Upload</TabsTrigger>
-          <TabsTrigger value="list" disabled={isUploading}>List</TabsTrigger>
+          <TabsTrigger value="list" disabled={isUploading}>
+            List
+            <TabCount count={sortedDocuments.length} />
+          </TabsTrigger>
           <TabsTrigger value="preview" disabled={isUploading}>Preview</TabsTrigger>
         </TabsList>
 
@@ -2660,7 +3215,7 @@ const EDIT_TABS = [
   { id: "preview", label: "Preview" },
   { id: "contacts", label: "Key Contacts" },
   { id: "documents", label: "Documents" },
-  { id: "disclaimers", label: "Disclaimers" },
+  { id: "disclaimers", label: "Disclosures" },
 ] as const;
 
 type EditTabId = (typeof EDIT_TABS)[number]["id"];
@@ -2704,6 +3259,18 @@ export default function EditClientPage() {
     setCategoryPortalVisibility,
   } = useEditClient();
 
+  // Owner/Admin only: the seat grant is offered only to a viewer who may manage the team.
+  // The API refuses anyone else regardless of what is rendered.
+  const { canManageTeam } = useViewerAccess();
+
+  // Comments: the whole plan is a comment surface, anchored per tab (see the
+  // CommentAnchor around <Tabs> below). A saved plan — including a Draft — always exists.
+  useCommentSurface({
+    clientId: clientId || "",
+    targetType: "plan",
+    persisted: true,
+  });
+
   const [activeTab, setActiveTab] = useState<EditTabId>("company");
   // Deep links may target a tab, e.g. "/edit-client/<id>?tab=disclaimers" from the
   // dashboard's Needs Attention panel, or "?tab=contacts" from the client list. Read via
@@ -2738,6 +3305,254 @@ export default function EditClientPage() {
   const [step1ScrollTarget, setStep1ScrollTarget] = useState<string | null>(null);
   // Tab 2 (Preview) field to scroll to after a failed Save.
   const [tab2ScrollField, setTab2ScrollField] = useState<string | null>(null);
+
+  // Invite Collaborator (T5's action, hosted on the saved plan). The tab header opens
+  // it empty; a contact's own row opens it pre-filled from what that contact already
+  // covers, so the invite starts where the advisor was looking.
+  const [isInviteOpen, setIsInviteOpen] = useState(false);
+  const [invitePrefill, setInvitePrefill] = useState<{
+    name?: string | null;
+    email?: string | null;
+    categories?: string[];
+  } | null>(null);
+
+  const openInviteForContact = useCallback((contact: KeyContact) => {
+    // A contact can carry several categories; both spellings are read because older
+    // rows only ever set the singular field.
+    const categories =
+      (contact.benefitsCategories ?? []).length > 0
+        ? (contact.benefitsCategories as string[])
+        : contact.benefitsCategory
+          ? [contact.benefitsCategory as string]
+          : [];
+    setInvitePrefill({
+      name:
+        [contact.firstName, contact.lastName].filter(Boolean).join(" ").trim() ||
+        contact.name ||
+        null,
+      email: contact.email ?? null,
+      categories,
+    });
+    setIsInviteOpen(true);
+  }, []);
+
+  /**
+   * The plan's Custom benefit, as the Invite dialog's "Which sections may they complete?"
+   * list offers it.
+   *
+   * A Custom benefit is a `Benefit` row stored under "Company / Plan Sponsor" and named by
+   * the advisor, so it is read from that same row — the source `listPlanCustomBenefits`
+   * feeds the Manage Access picker, which is the list this one is meant to match.
+   * `isPlaceholderBenefitName` keeps the hub's storage label and its generated
+   * "Welcome to …" headline out of the list: neither is a name an advisor would recognise,
+   * and a plan with no Custom benefit simply offers the canonical categories.
+   */
+  const { data: inviteCustomBenefitResponse } = useSWR(
+    clientId
+      ? `/api/clients/${clientId}/benefits/${encodeURIComponent(
+          "Company / Plan Sponsor",
+        )}`
+      : null,
+    (url: string) => fetch(url).then((r) => r.json()),
+    { revalidateOnFocus: false },
+  );
+  const inviteCustomBenefitOptions = useMemo<
+    InviteCustomBenefitOption[] | undefined
+  >(() => {
+    const title = String(
+      inviteCustomBenefitResponse?.benefit?.title ?? "",
+    ).trim();
+    if (!clientId || !title || isPlaceholderBenefitName(title)) return undefined;
+    return [
+      {
+        planId: clientId,
+        planName: companyData.companyName || "this plan",
+        title,
+      },
+    ];
+  }, [clientId, inviteCustomBenefitResponse, companyData.companyName]);
+
+  /**
+   * The plan's Collaborators — the free external people assigned to it.
+   *
+   * Listed in the Collaborators section so an invite is visible after it is sent: until
+   * it is accepted the person reads "Invite Pending". Team Members are filtered out —
+   * their home is Settings → People & Access, and a seat holder is not what this section
+   * is about (the same rule Edit Benefit's Contacts step applies).
+   *
+   * The key is STABLE, and refreshes go through `mutate` rather than a cache-busting
+   * parameter. A changing key leaves `data` undefined for the duration of the fetch,
+   * which blanks the list — and, because the header action and the full-width card branch
+   * on the count, flashes the invite card back in for a few seconds mid-resend.
+   */
+  const collaboratorAssignmentsKey = clientId
+    ? `/api/teammates/plan-assignments?planId=${encodeURIComponent(clientId)}`
+    : null;
+  const {
+    data: collaboratorAssignmentsData,
+    mutate: refreshCollaborators,
+  } = useSWR(
+    collaboratorAssignmentsKey,
+    (url: string) =>
+      fetch(url, { cache: "no-store" }).then((response) =>
+        response.ok ? response.json() : { assignments: [] },
+      ),
+    { revalidateOnFocus: false },
+  );
+  const planCollaborators = useMemo<PlanCollaboratorRow[]>(
+    () =>
+      (
+        (collaboratorAssignmentsData?.assignments ?? []) as PlanCollaboratorRow[]
+      ).filter((person) => person.personType !== "team_member"),
+    [collaboratorAssignmentsData],
+  );
+
+  /**
+   * The Collaborators accordion set: the categories the Contacts above use, minus
+   * "External HR / Administrator" and minus "Company / Plan Sponsor".
+   *
+   * Nobody is invited to collaborate on the plan-sponsor contact itself. A Custom benefit,
+   * however, is STORED under the "Company / Plan Sponsor" key — the Custom hub's — with
+   * the advisor's own name for the benefit written beside it, so its people get a group of
+   * their own, labelled with that name, instead of a "Company / Plan Sponsor" header.
+   */
+  const collaboratorCategoryGroups = useMemo<CollaboratorCategoryGroup[]>(() => {
+    const groups: CollaboratorCategoryGroup[] = CATEGORY_ACCORDIONS.filter(
+      // "Other Benefits" is not one a collaborator is scoped in here, so it is left out —
+      // the Contacts accordions above still show it.
+      (category) => String(category.id) !== "Other Benefits",
+    ).map((category) => ({
+      id: String(category.id),
+      label: category.label,
+      icon: category.icon,
+    }));
+
+    const customTitle = (inviteCustomBenefitOptions?.[0]?.title ?? "").trim();
+    const hasCustomKey = planCollaborators.some((person) =>
+      person.categories.some(
+        (category) =>
+          category.trim().toLowerCase() ===
+          CUSTOM_BENEFIT_CATEGORY.toLowerCase(),
+      ),
+    );
+    if (customTitle || hasCustomKey) {
+      groups.push({
+        id: "custom",
+        label: customTitle || "Custom Benefits",
+        icon: <Gift className="w-5 h-5 text-accent-blue" />,
+        match: [CUSTOM_BENEFIT_CATEGORY],
+        prefill: customTitle || CUSTOM_BENEFIT_CATEGORY,
+      });
+    }
+    return groups;
+  }, [planCollaborators, inviteCustomBenefitOptions]);
+
+  // The collaborator whose "Resend Request" is in flight, so only that row shows a wait.
+  const [resendingProfileId, setResendingProfileId] = useState<string | null>(
+    null,
+  );
+
+  // The Collaborator whose detail modal is open (opened by clicking their row).
+  const [selectedCollaborator, setSelectedCollaborator] =
+    useState<CollaboratorDetailPerson | null>(null);
+
+  // The Collaborator whose removal is awaiting confirmation, and whether it is in flight.
+  const [pendingDeleteCollaborator, setPendingDeleteCollaborator] =
+    useState<PlanCollaboratorRow | null>(null);
+  const [deletingCollaborator, setDeletingCollaborator] = useState(false);
+
+  /**
+   * Re-deliver a pending collaborator's invitation.
+   *
+   * The same `resend_invite` action Settings → People & Access uses: a delivery retry, not a
+   * new grant, so the link and the assignment are unchanged. A mail failure is reported
+   * rather than treated as a failed action (the invitation is still open), and the list is
+   * re-read on success so a refreshed window shows its new expiry date.
+   */
+  const resendCollaboratorInvite = useCallback(
+    async (person: PlanCollaboratorRow) => {
+      setResendingProfileId(person.profileId);
+      try {
+        const response = await fetch(
+          `/api/teammates/team/${encodeURIComponent(person.profileId)}`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "resend_invite" }),
+          },
+        );
+        const body = (await response.json().catch(() => ({}))) as {
+          error?: string;
+          emailSent?: boolean;
+          emailError?: string | null;
+          member?: { expiresInDays?: number; refreshedWindow?: boolean };
+        };
+        if (!response.ok) {
+          toast.error(body.error ?? "Could not resend the invitation");
+          return;
+        }
+        const days = body.member?.expiresInDays;
+        const windowNote =
+          typeof days === "number"
+            ? body.member?.refreshedWindow
+              ? ` A fresh invitation was issued and expires in ${days} day${
+                  days === 1 ? "" : "s"
+                }.`
+              : ` Their invitation has ${days} day${days === 1 ? "" : "s"} left.`
+            : "";
+        if (body.emailSent) {
+          toast.success(`Invitation re-sent to ${person.email}.${windowNote}`);
+          // Re-read in place — not by changing the key — so the list never blanks.
+          void refreshCollaborators();
+        } else {
+          toast.warning(
+            body.emailError
+              ? `Could not send the invitation: ${body.emailError}`
+              : "The invitation was not sent.",
+          );
+        }
+      } catch {
+        toast.error("Could not resend the invitation");
+      } finally {
+        setResendingProfileId(null);
+      }
+    },
+    [refreshCollaborators],
+  );
+
+  /**
+   * Remove a Collaborator from THIS plan.
+   *
+   * `DELETE /api/teammates/assignments/:id` is the module's own writer (spec T6 item 1),
+   * so access to the plan and its categories ends immediately and the change is audited.
+   * The person's profile survives — they may collaborate on another plan, or be invited
+   * again later — which is why this is not `removePersonFromOrganization`.
+   */
+  const confirmDeleteCollaborator = useCallback(async () => {
+    const person = pendingDeleteCollaborator;
+    if (!person) return;
+    setDeletingCollaborator(true);
+    try {
+      const response = await fetch(
+        `/api/teammates/assignments/${encodeURIComponent(person.assignmentId)}`,
+        { method: "DELETE" },
+      );
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        toast.error(body.error ?? "Could not remove the collaborator");
+        return;
+      }
+      toast.success(`${person.name} was removed from this plan.`);
+      // Re-read in place — not by changing the key — so the list never blanks.
+      void refreshCollaborators();
+    } catch {
+      toast.error("Could not remove the collaborator");
+    } finally {
+      setDeletingCollaborator(false);
+    }
+  }, [pendingDeleteCollaborator, refreshCollaborators]);
 
   // Preset for the Add Contact dialog. Entry points just open the dialog with a
   // pre-seeded category/type — the contact is created only when the user saves.
@@ -2812,32 +3627,71 @@ export default function EditClientPage() {
   }, []);
 
   // ── Footer background color state ──
-  const storedFooterBg =
-    ((companyData as any)?.footerBackground as
+  // Read from the disclaimers envelope first — that is where the portal reads it — with
+  // the SAME parser the portal uses, and fall back to company basics for a preference
+  // saved by an older build.
+  const storedFooterBg = (() => {
+    const fromCompany = (companyData as any)?.footerBackground as
       | { mode?: string; customColor?: string }
-      | undefined) ?? {};
+      | undefined;
+    if (fromCompany?.mode) return fromCompany;
+    return (
+      parseFooterBackgroundPreference((client as any)?.disclaimers) ?? ({} as {
+        mode?: string;
+        customColor?: string;
+      })
+    );
+  })();
   const [footerBgMode, setFooterBgMode] = useState<
     "primary" | "secondary" | "custom"
   >(storedFooterBg.mode === "secondary" || storedFooterBg.mode === "custom"
     ? storedFooterBg.mode
     : "primary");
   const [footerBgCustomColor, setFooterBgCustomColor] = useState(
-    storedFooterBg.customColor || "",
+    // Never start blank: selecting "Custom" without touching the picker used to persist
+    // `{ mode: "custom", customColor: "" }`, which the portal reads as "no custom colour"
+    // and falls back to the primary — so the choice looked like it did nothing. Seeding it
+    // with the current primary keeps the stored value valid from the first click.
+    storedFooterBg.customColor || companyData.primaryColor || "",
   );
-  const [isFooterPreviewOpen, setIsFooterPreviewOpen] = useState(false);
   const resolvedFooterBgColor =
     footerBgMode === "secondary"
       ? companyData.secondaryColor
       : footerBgMode === "custom" && footerBgCustomColor.trim()
         ? footerBgCustomColor.trim()
         : companyData.primaryColor;
+  // The disclosure editor now sits INSIDE the footer, so every line of it has to stay
+  // readable on whatever background the colour controls above select: a light background
+  // (white, off-white) takes dark text, while dark and coloured backgrounds keep white.
+  // `lightSurfaceTextColor` encodes exactly that rule and falls back safely while a custom
+  // hex is still being typed.
+  const footerTextColor = lightSurfaceTextColor(resolvedFooterBgColor);
 
   const persistFooterBg = useCallback(
     (mode: string, customColor: string) => {
-      const payload = { mode, customColor };
-      (handleInputChange as any)("footerBackground", payload);
+      // Saved inside the disclaimers payload, which is what the portal reads. Company
+      // basics never persisted this key, so the choice used to be lost on save.
+      setDisclaimers((prev) =>
+        mergeDisclaimersEnvelope(prev, {
+          footerBackground: { mode, customColor },
+        }),
+      );
     },
-    [handleInputChange],
+    [setDisclaimers],
+  );
+
+  /**
+   * The textarea's writer: replace the text while keeping the disclaimers envelope.
+   *
+   * Writing a bare string here (the old behaviour) dropped both the structured rows and
+   * `footerBackground`, so a colour choice was lost the moment the advisor typed — and the
+   * portal fell back to the primary colour.
+   */
+  const setDisclaimerText = useCallback(
+    (text: string) => {
+      setDisclaimers((prev) => mergeDisclaimersEnvelope(prev, { text }));
+    },
+    [setDisclaimers],
   );
 
   // Mission Statement fields
@@ -3028,11 +3882,164 @@ export default function EditClientPage() {
   // uses the editable state (including an intentionally cleared value) instead
   // of re-deriving from the stored client disclaimers on every keystroke.
   const disclaimerEditedRef = useRef(false);
+  // "Use Default" / "Add my own" choice for the disclosure editor. It is held
+  // separately from the text because right after choosing "Add my own" the field
+  // still contains the default copy — deriving the radio from text equality
+  // alone would snap the selection back to "Use Default".
+  const [customDisclaimerChosen, setCustomDisclaimerChosen] = useState(false);
+  /** The advisor's own copy, kept while they peek at "Use Default". */
+  const customDisclaimerDraftRef = useRef("");
+  const disclaimersTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Disclaimer update confirmation dialog state (mirrors the Settings page flow).
   const [showDisclaimerConfirmDialog, setShowDisclaimerConfirmDialog] =
     useState(false);
   const [isSavingDisclaimer, setIsSavingDisclaimer] = useState(false);
+
+  // ── Autosave ───────────────────────────────────────────────────────────────
+  // The plan form writes itself a beat after the last edit (see
+  // [`useAutosave`](../../../../hooks/useAutosave.ts:1)). The footer keeps an
+  // explicit Save ONLY for the changes the page has always made the advisor
+  // confirm — a Portal URL rename, unconfirmed document uploads and an edited
+  // disclosure — plus an Active plan that is missing a required field.
+  //
+  // Mirrors `disclaimerEditedRef` for the gate: a ref cannot schedule a render,
+  // and "paused" is something the footer has to show.
+  const [disclaimerEdited, setDisclaimerEdited] = useState(false);
+
+  /**
+   * One string that changes whenever anything this page writes changes.
+   *
+   * Files and data URLs are reduced to something short and stable: serialising a
+   * multi-megabyte logo or document on every keystroke would make typing lag.
+   */
+  const draftSignature = useMemo(
+    () =>
+      JSON.stringify(
+        {
+          companyData,
+          keyContacts,
+          keyContactsDisplayStyle,
+          keyContactsMobileDisplayStyle,
+          welcomeData,
+          documentsData,
+          disclaimers,
+          clientStatus,
+          categoryPortalVisibility,
+        },
+        (_key, value) => {
+          if (typeof File !== "undefined" && value instanceof File) {
+            return `file:${value.name}:${value.size}:${value.lastModified}`;
+          }
+          if (
+            typeof value === "string" &&
+            value.length > 512 &&
+            value.startsWith("data:")
+          ) {
+            return `data:${value.length}:${value.slice(0, 512)}`;
+          }
+          return value;
+        },
+      ),
+    [
+      companyData,
+      keyContacts,
+      keyContactsDisplayStyle,
+      keyContactsMobileDisplayStyle,
+      welcomeData,
+      documentsData,
+      disclaimers,
+      clientStatus,
+      categoryPortalVisibility,
+    ],
+  );
+
+  /**
+   * The state the last write committed. `null` until the plan has loaded, so an
+   * empty form is never mistaken for an edit.
+   */
+  const [savedSignature, setSavedSignature] = useState<string | null>(null);
+  useEffect(() => {
+    if (!client || savedSignature !== null) return;
+    setSavedSignature(draftSignature);
+  }, [client, savedSignature, draftSignature]);
+
+  const currentPortalUrl = (companyData.portalUrl || "").trim();
+  const urlRenamePending = Boolean(
+    savedPortalSlug && currentPortalUrl && currentPortalUrl !== savedPortalSlug,
+  );
+
+  /** Why the autosave is holding off, in the footer's own words. */
+  const autosavePauseReason = pendingDocumentUploads > 0
+    ? "Confirm your document uploads to save"
+    : disclaimerEdited
+      ? "Confirm the disclosure change to save"
+      : urlRenamePending
+        ? "Confirm the Portal URL change to save"
+        : clientStatus === "Active" && !isFormValid()
+          ? "Complete the required fields to save"
+          : null;
+
+  const hasUnsavedChanges =
+    savedSignature !== null && savedSignature !== draftSignature;
+
+  /** The last automatic write failed. The draft is kept; the bar says so. */
+  const [autosaveFailed, setAutosaveFailed] = useState(false);
+  // A new edit is a new attempt, so the message clears as soon as they type.
+  useEffect(() => {
+    setAutosaveFailed(false);
+  }, [draftSignature]);
+
+  /** The write committed: everything on screen is what the server now holds. */
+  const markSaved = useCallback(() => {
+    setSavedSignature(draftSignature);
+    if (disclaimerEditedRef.current) {
+      // The advisor saw the confirmation and the plan now carries the text, so
+      // the next save must not ask again.
+      disclaimerEditedRef.current = false;
+      setDisclaimerEdited(false);
+    }
+  }, [draftSignature]);
+
+  /**
+   * The autosave's write. Silent on purpose — the footer reports the outcome —
+   * and it moves the baseline only to the state it actually SENT, so an edit made
+   * while the request was in flight stays dirty and goes out on the next pass.
+   */
+  const autosavePlan = useCallback(async (): Promise<boolean> => {
+    if (autosavePauseReason) return true;
+    const sentSignature = draftSignature;
+    const ok = await handleSave({ silent: true });
+    if (!ok) {
+      setAutosaveFailed(true);
+      return false;
+    }
+    setSavedSignature(sentSignature);
+    return true;
+  }, [autosavePauseReason, draftSignature, handleSave]);
+
+  useAutosave({
+    isDirty: hasUnsavedChanges && !autosavePauseReason,
+    version: draftSignature,
+    save: autosavePlan,
+  });
+
+  /**
+   * What this page is doing with the draft, so the advisor never has to wonder
+   * whether their edit was kept. Rendered in the header at the left edge of the
+   * action cluster (portalled into `#header-save-status-portal`); the footer bar
+   * keeps only the Cancel/Save actions.
+   */
+  const autosaveStatus: { status: SaveStatus; label: string } =
+    autosavePauseReason
+      ? { status: "paused", label: autosavePauseReason }
+      : autosaveFailed
+        ? { status: "error", label: "Couldn’t save — your changes are kept" }
+        : saving
+          ? { status: "saving", label: "Saving…" }
+          : hasUnsavedChanges
+            ? { status: "pending", label: "Saving automatically…" }
+            : { status: "saved", label: "All changes saved" };
 
   const headlineRef = useRef<HTMLInputElement>(null);
   const bodyTextRef = useRef<HTMLTextAreaElement>(null);
@@ -3217,7 +4224,22 @@ export default function EditClientPage() {
     handleInputChange("companyLogo", logoData);
   };
 
-  const handleBrandImagesChange = (brandImages: BrandImagesData) => {
+  /**
+   * Persist brand images.
+   *
+   * Two phases, deliberately: the state with the editor's data URLs is applied FIRST,
+   * so the card paints the crop the moment Save is pressed, and the R2 keys are
+   * swapped in when the uploads land. Applying only the final value (which is what
+   * this used to do) left the previous image on screen — under a busy overlay —
+   * while the new crop, already handed over in full, waited on the network. Because
+   * each swapped entry keeps its `previewUrl`, the preview stays inline throughout,
+   * which is also what tells `BrandImageUpload` it has nothing to wait for.
+   *
+   * Returns the R2 upload's promise so callers can await the stored value.
+   */
+  const handleBrandImagesChange = (
+    brandImages: BrandImagesData,
+  ): void | Promise<void> => {
     if (!clientId) {
       handleInputChange("brandImages", brandImages);
       return;
@@ -3233,8 +4255,12 @@ export default function EditClientPage() {
       handleInputChange("brandImages", brandImages);
       return;
     }
+
+    // Phase 1 — show the crop now.
+    handleInputChange("brandImages", brandImages);
+
     const updated = { ...brandImages };
-    Promise.all(
+    return Promise.all(
       slots.map(async ({ key, r2Slot }) => {
         const img = updated[key];
         if (img?.url?.startsWith?.("data:")) {
@@ -3417,6 +4443,8 @@ export default function EditClientPage() {
   }, [userOrgLogo, userEmail, userOrgEmail, keyContacts, setKeyContacts]);
 
   const handleSaveClick = async () => {
+    // The explicit path exists for the confirmation-gated changes; it commits the
+    // same way the autosave does.
     // When the Portal URL changed, explain renaming/releasing before we persist
     // it. Acknowledging re-enters this handler so the normal guards still run.
     const originalSlug = savedPortalSlug;
@@ -3466,6 +4494,7 @@ export default function EditClientPage() {
     // the Previous URLs list so the old slug shows as a saved alias (with a
     // Release action) instead of "Pending save".
     if (ok) {
+      markSaved();
       setSavedPortalSlug((companyData.portalUrl || "").trim());
       await loadPortalSlugs();
       // The URL is now saved — clear the stale "<url> is available" indicator.
@@ -3502,6 +4531,7 @@ export default function EditClientPage() {
       // Only close the dialog once the save succeeds (the success toast is
       // shown by handleSave). On failure it stays open so the user can retry.
       if (ok) {
+        markSaved();
         setShowDisclaimerConfirmDialog(false);
         setSavedPortalSlug((companyData.portalUrl || "").trim());
         await loadPortalSlugs();
@@ -3527,26 +4557,14 @@ export default function EditClientPage() {
   // Once the user has edited the disclaimer, use the editable `disclaimers`
   // state as the source of truth so the Textarea reflects keystrokes (and can
   // be cleared). Otherwise fall back to the stored client disclaimers.
-  const getRawDisclaimerText = (): string => {
-    const raw = disclaimerEditedRef.current
-      ? disclaimers
-      : (client as any)?.disclaimers ?? disclaimers;
-    if (typeof raw === "string") return raw;
-    if (Array.isArray(raw))
-      return raw
-        .map((item: any) => item?.text || item || "")
-        .filter(Boolean)
-        .join("\n\n");
-    if (raw && typeof raw === "object") {
-      if (Array.isArray((raw as any).disclaimers))
-        return (raw as any)
-          .disclaimers.map((d: any) => d?.text || "")
-          .filter(Boolean)
-          .join("\n\n");
-      if (raw.text) return raw.text;
-    }
-    return "";
-  };
+  const getRawDisclaimerText = (): string =>
+    // Handles plain text, the JSON envelope (structured rows + `disclosuresText`, which is
+    // what the editor itself writes), and a stringified envelope left by an older save.
+    resolveDisclaimerText(
+      disclaimerEditedRef.current
+        ? disclaimers
+        : (client as any)?.disclaimers ?? disclaimers,
+    );
 
   // Editor text: falls back to the default disclosures (org name resolved) when
   // no disclaimer text exists yet.
@@ -3555,17 +4573,68 @@ export default function EditClientPage() {
     const base = rawText
       ? rawText
       : resolveDefaultDisclosuresText(disclaimerOrgName);
-    return base
-      .replace(/\[Organization Name\]/g, disclaimerOrgName)
-      .replace(/\[Company Name\]/g, disclaimerCompName);
+    // The editor never shows the copyright footer — it is appended only to the
+    // rendered output (PortalDisclaimers / the portal Footer). The
+    // whitespace-preserving strip matters: this is the textarea's value on every
+    // keystroke, and the trimming form deleted the space as it was typed.
+    return stripDisclaimerCopyrightForEditing(
+      base
+        .replace(/\[Organization Name\]/g, disclaimerOrgName)
+        .replace(/\[Company Name\]/g, disclaimerCompName),
+    );
   };
 
-  // Footer preview text: resolves the placeholders but keeps the previous empty
-  // fallback (so PortalDisclaimers renders its built-in text when empty).
-  const getResolvedDisclaimerPreviewText = (): string =>
-    getRawDisclaimerText()
+  // The copy "Use Default" inserts — resolved exactly as the editor's own fallback.
+  const defaultDisclaimerText = stripDisclaimerCopyright(
+    resolveDefaultDisclosuresText(disclaimerOrgName)
       .replace(/\[Organization Name\]/g, disclaimerOrgName)
-      .replace(/\[Company Name\]/g, disclaimerCompName);
+      .replace(/\[Company Name\]/g, disclaimerCompName),
+  );
+  const disclaimerMode: "default" | "custom" =
+    customDisclaimerChosen ||
+    getResolvedDisclaimerText().trim() !== defaultDisclaimerText.trim()
+      ? "custom"
+      : "default";
+
+  /**
+   * The two choices Settings and Onboarding offer, applied to this one editor:
+   * "Use Default" writes the platform copy back in; "Add my own" puts the advisor's
+   * own words back — a round trip through the other radio must not destroy them.
+   * When there is no copy of theirs yet the field is left ready to type in, with
+   * the default text selected so the first keystroke replaces it.
+   */
+  const handleDisclaimerModeChange = (value: string) => {
+    if (value === "default") {
+      // Their copy goes into the field — remember it before it is replaced.
+      const current = getResolvedDisclaimerText();
+      if (current.trim() && current.trim() !== defaultDisclaimerText.trim()) {
+        customDisclaimerDraftRef.current = current;
+      }
+      setCustomDisclaimerChosen(false);
+      disclaimerEditedRef.current = true;
+      setDisclaimerEdited(true);
+      setDisclaimerText(defaultDisclaimerText);
+      return;
+    }
+
+    const returningFromDefault =
+      !customDisclaimerChosen ||
+      getResolvedDisclaimerText().trim() === defaultDisclaimerText.trim();
+    const draft = customDisclaimerDraftRef.current;
+    setCustomDisclaimerChosen(true);
+    if (returningFromDefault && draft) {
+      disclaimerEditedRef.current = true;
+      setDisclaimerEdited(true);
+      setDisclaimerText(draft);
+    }
+    requestAnimationFrame(() => {
+      const el = disclaimersTextareaRef.current;
+      if (!el) return;
+      el.focus();
+      // No copy of theirs to put back: park the caret on the default text.
+      if (!draft) el.select();
+    });
+  };
 
   if (loading) {
     return (
@@ -3609,11 +4678,24 @@ export default function EditClientPage() {
             isFormValid={isFormValid()}
             clientId={clientId}
             slug={(client as any)?.slug}
+            // The same name the sticky header shows, and the same fallback: the band's title
+            // beside the back button. `client` is read as a secondary source so the name appears
+            // as soon as the row loads, before the wizard-shaped `companyData` is populated.
+            planName={
+              companyData.companyName?.trim() ||
+              (client as any)?.companyName?.trim() ||
+              "Edit Plan"
+            }
           />
         )}
 
         {/* Tab Content */}
         <div className="mx-auto max-w-5xl px-4">
+          {/* One anchor keyed to the active tab: section-level comments are per tab. */}
+          <CommentAnchor
+            sectionKey={activeTab}
+            label={EDIT_TABS.find((tab) => tab.id === activeTab)?.label}
+          >
           <Tabs
             value={activeTab}
             onValueChange={(val) => setActiveTab(val as EditTabId)}
@@ -3624,12 +4706,11 @@ export default function EditClientPage() {
             {headerPortalTarget &&
               createPortal(
                 <TabsList
-                  // `border-0` overrides the shared TabsList border (and drops
-                  // the local `border-b`) so the Edit Client nav has no outline
-                  // around it, matching the Edit Benefit nav. The bar stays
-                  // transparent, so the header background shows through.
+                  // Shared with Settings and Edit Benefit: no outline, transparent
+                  // (the header background shows through), one line, and the
+                  // responsive step-down below `xl`/`2xl` (see lib/header-tabs.ts).
                   className={cn(
-                    "w-full gap-1 bg-transparent dark:bg-transparent p-0 border-0 rounded-none flex-nowrap h-auto min-h-fit overflow-x-auto [&::-webkit-scrollbar]:hidden [scrollbar-width:none]",
+                    HEADER_TABS_LIST_CLASS,
                     planEditorOpen ? "justify-start" : "justify-center",
                   )}
                 >
@@ -3637,7 +4718,7 @@ export default function EditClientPage() {
                     <TabsTrigger
                       key={tab.id}
                       value={tab.id}
-                      className="data-[state=active]:font-bold data-[state=active]:border-b-2 data-[state=active]:border-accent-blue data-[state=active]:text-accent-blue rounded-none px-4 py-3 text-sm font-medium whitespace-nowrap"
+                      className={HEADER_TAB_TRIGGER_CLASS}
                     >
                       {tab.label}
                     </TabsTrigger>
@@ -4273,11 +5354,15 @@ export default function EditClientPage() {
                 errorFields={step1ColorFields}
               />
 
-              {/* Brand Images */}
+              {/* Brand Images. The Employee Resources header slot is intentionally
+                  left out here: that hub is published and edited from the
+                  Employee Resources page, so its header image is redundant in
+                  plan branding. */}
               <BrandImagesSection
                 brandImages={companyData.brandImages}
                 onBrandImagesChange={handleBrandImagesChange}
                 errorFields={[]}
+                visibleSlots={["header", "thumbnail", "secondaryBanner"]}
               />
             </TabsContent>
 
@@ -4294,10 +5379,19 @@ export default function EditClientPage() {
                 onHeadshotChange={handleHeadshotChange}
                 onBackgroundChange={handleBackgroundChange}
                 onLogoChange={handleLogoChange}
+                // Featured Image changes in the preview panel go through the same
+                // R2-aware handler the Company tab's Brand Images area uses, so the
+                // crop lands in `brandImages.thumbnail` once, not twice.
+                onBrandImagesChange={handleBrandImagesChange}
                 defaultWelcomeMessage={defaultWelcomeMessage}
                 useDefaultWelcomeMessage={useDefaultWelcomeMessage}
                 setUseDefaultWelcomeMessage={setUseDefaultWelcomeMessage}
                 clientId={clientId}
+                // Drawn in the Key Contact Image card as the portrait the banner
+                // is using; it is NOT the stored value (which stays empty).
+                keyContactHeadshot={String(
+                  resolvePortalPrimaryContact(keyContacts)?.headshot || "",
+                )}
                 missionHeadline={missionHeadline}
                 missionBody={missionBody}
                 defaultBodyText={defaultBodyText}
@@ -4335,6 +5429,24 @@ export default function EditClientPage() {
                       >
                         <Plus className="w-4 h-4 mr-2" />
                         Add Contact ({keyContacts.length})
+                      </Button>
+                      <Button
+                        onClick={() => {
+                          setInvitePrefill(null);
+                          setIsInviteOpen(true);
+                        }}
+                        variant="outline"
+                        size="sm"
+                        className="text-sm"
+                        disabled={!clientId}
+                        title={
+                          clientId
+                            ? "Invite someone to complete this plan's benefit sections"
+                            : "Save this plan before inviting"
+                        }
+                      >
+                        <UserRoundPlus className="w-4 h-4 mr-2" />
+                        Add Collaborator
                       </Button>
                     </div>
                     <div className="flex items-center gap-3">
@@ -4390,8 +5502,111 @@ export default function EditClientPage() {
                     onHeadshotRemove={handleHeadshotRemove}
                     validationErrors={getValidationErrors()}
                     onAddContact={openAddContact}
+                    onInviteContact={openInviteForContact}
                     planId={clientId || ""}
                   />
+
+                  {/* ── Collaborators ──────────────────────────────────────────
+                      Matches the Create Plan Category Explorer: a plan-level invite that
+                      hands someone access so they can complete their own profile. No seat is
+                      used. Grouped by the same benefit categories the Contacts above use —
+                      everything except External HR, which is not a place a collaborator works. */}
+                  <div className="mt-6 border-t border-gray-100 dark:border-gray-700 pt-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <UserRoundPlus className="w-5 h-5 shrink-0 text-accent-blue" />
+                        <span className="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">
+                          Collaborators
+                        </span>
+                        <Badge variant="secondary" className="font-medium">
+                          {planCollaborators.length}
+                        </Badge>
+                      </span>
+                      {/* Once there is a list, the invite sits beside the header — the
+                          full-width card below is retired for that case. */}
+                      {planCollaborators.length > 0 ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-8 shrink-0 gap-1.5 px-3 text-xs font-semibold"
+                          onClick={() => {
+                            setInvitePrefill(null);
+                            setIsInviteOpen(true);
+                          }}
+                          disabled={!clientId}
+                          title={
+                            clientId
+                              ? "Invite someone to complete this plan's benefit sections"
+                              : "Save this plan before inviting"
+                          }
+                        >
+                          <UserRoundPlus className="h-4 w-4" />
+                          Add Collaborator
+                        </Button>
+                      ) : null}
+                    </div>
+                    <p className="text-xs text-gray-400 dark:text-gray-500 mb-3">
+                      Give someone access to this plan so they can fill in their own
+                      details. No seat is used.
+                    </p>
+                    {planCollaborators.length > 0 ? (
+                      <CollaboratorCategoryAccordions
+                        collaborators={planCollaborators}
+                        categories={collaboratorCategoryGroups}
+                        onAddToCategory={(categoryId) => {
+                          setInvitePrefill({ categories: [categoryId] });
+                          setIsInviteOpen(true);
+                        }}
+                        onOpen={(person) => setSelectedCollaborator(person)}
+                        onEdit={(person) => setSelectedCollaborator(person)}
+                        onDelete={
+                          canManageTeam
+                            ? (person) => setPendingDeleteCollaborator(person)
+                            : undefined
+                        }
+                        onResendInvite={
+                          canManageTeam
+                            ? (person) => void resendCollaboratorInvite(person)
+                            : undefined
+                        }
+                        resendingProfileId={resendingProfileId}
+                      />
+                    ) : null}
+                    {/* Below zero collaborators only — the invite lives in the header row
+                        once there is a list to sit beneath (see `planCollaborators.length === 0`). */}
+                    {planCollaborators.length === 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInvitePrefill(null);
+                          setIsInviteOpen(true);
+                        }}
+                        disabled={!clientId}
+                        title={
+                          clientId
+                            ? "Invite someone to complete this plan's benefit sections"
+                            : "Save this plan before inviting"
+                        }
+                        className="group w-full flex items-center justify-between gap-3 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-4 py-3 text-left transition-colors hover:border-accent-blue hover:bg-accent-blue/5 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-gray-700/50"
+                      >
+                        <span className="flex items-center gap-3 min-w-0">
+                          <span className="w-10 h-10 rounded-full bg-gray-100 dark:bg-gray-700 flex items-center justify-center flex-shrink-0">
+                            <UserRoundPlus className="w-5 h-5 text-accent-blue" />
+                          </span>
+                          <span className="flex flex-col min-w-0">
+                            <span className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+                              Invite Collaborator to Complete Profile
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                              They fill in their own details — free, and no seat used
+                            </span>
+                          </span>
+                        </span>
+                        <ArrowRight className="w-4 h-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-1" />
+                      </button>
+                    ) : null}
+                  </div>
                 </CardContent>
               </Card>
             </TabsContent>
@@ -4408,23 +5623,27 @@ export default function EditClientPage() {
               />
             </TabsContent>
 
-            {/* ── Tab 5: Disclaimers ── */}
+            {/* ── Tab 5: Disclosures ── */}
             <TabsContent value="disclaimers" className="mt-0">
               <Card className="dark:bg-gray-800">
                 <CardHeader>
                   <div className="flex items-start justify-between gap-4">
                     <div>
                       <CardTitle className="text-xl dark:text-gray-100">
-                        Disclaimers
+                        Edit Disclosure
                       </CardTitle>
                       <p className="text-sm text-muted-foreground dark:text-gray-400 font-normal mt-1">
-                        Manage disclaimer text displayed in the employee portal
+                        Manage disclosure text displayed in the employee portal
                         footer.
                       </p>
                     </div>
 
-                    {/* Footer Background Color + Preview — inline in header */}
+                    {/* Footer background colour. The footer preview below repaints as
+                        this changes, so the choice and its result are on one screen. */}
                     <div className="flex flex-wrap items-center gap-2 shrink-0 pt-1">
+                      <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                        Select Background Color
+                      </span>
                       {(["primary", "secondary", "custom"] as const).map(
                         (mode) => {
                           const label =
@@ -4490,185 +5709,179 @@ export default function EditClientPage() {
                           />
                         </>
                       )}
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setIsFooterPreviewOpen(true)}
-                        className="inline-flex items-center gap-1.5 ml-1"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        Preview
-                      </Button>
                     </div>
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  {/* Disclaimer Text */}
-                  <div className="space-y-2">
-                    <Label
-                      htmlFor="disclaimers-text"
-                      className="dark:text-gray-300"
-                    >
-                      Disclaimer Text
-                    </Label>
-                    <Textarea
-                      id="disclaimers-text"
-                      value={getResolvedDisclaimerText()}
-                      onChange={(e) => {
-                        disclaimerEditedRef.current = true;
-                        setDisclaimers(
-                          ensurePlanTelligenceTrademark(e.target.value),
-                        );
+                  {/* The editor lives INSIDE the REAL footer: `PortalDisclaimers` renders
+                      its own sections — the Benefits Hub tagline, Quick Links, Contact
+                      Information and the copyright row — and the editable disclosure takes
+                      the place of its text. The color buttons above repaint this whole
+                      footer, so the typography/contrast is judged exactly as employees will
+                      read it. No second column, no Preview dialog. */}
+                  <div className="overflow-hidden rounded-xl border border-gray-200 dark:border-gray-700">
+                    <PortalDisclaimers
+                      companyData={{
+                        companyName: companyData.companyName,
+                        brandColor: resolvedFooterBgColor,
                       }}
-                      placeholder="Enter legal disclaimers to display in the portal footer..."
-                      rows={25}
-                      className="min-h-[200px] dark:bg-gray-900 dark:text-gray-200"
+                      brandColor={resolvedFooterBgColor}
+                      // The preview footer links at the plan's live legal pages,
+                      // the same destinations the participant sees.
+                      privacyHref={portalLegalHref(companyData.portalUrl, "privacy")}
+                      termsHref={portalLegalHref(companyData.portalUrl, "terms")}
+                      // Light background → dark copy; dark/coloured → white. Every line of
+                      // the footer follows the colour controls above, not just the editor.
+                      textColor={footerTextColor}
+                      disclosureNode={
+                        <div className="space-y-2">
+                          <Label
+                            htmlFor="disclaimers-text"
+                            className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide"
+                            style={{ color: footerTextColor, opacity: 0.85 }}
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Disclosure Text
+                          </Label>
+                          {/* The same two choices Settings → Organization › Disclosures and
+                              Onboarding Step 5b offer: keep the platform copy or write your
+                              own. Both act on the one editor below. */}
+                          <RadioGroup
+                            value={disclaimerMode}
+                            onValueChange={handleDisclaimerModeChange}
+                            className="flex items-center gap-6"
+                          >
+                            <div className="flex items-center space-x-2">
+                              <RadioGroupItem
+                                value="default"
+                                id="disclaimer-mode-default"
+                              />
+                              <Label
+                                htmlFor="disclaimer-mode-default"
+                                className="cursor-pointer text-sm font-normal"
+                                style={{ color: footerTextColor }}
+                              >
+                                Use Default
+                              </Label>
+                            </div>
+                            <div className="flex items-center space-x-2">
+                              <RadioGroupItem
+                                value="custom"
+                                id="disclaimer-mode-custom"
+                              />
+                              <Label
+                                htmlFor="disclaimer-mode-custom"
+                                className="cursor-pointer text-sm font-normal"
+                                style={{ color: footerTextColor }}
+                              >
+                                Add my own
+                              </Label>
+                            </div>
+                          </RadioGroup>
+                          {/* The border says "this is editable" inside a footer that is
+                              otherwise presentation-only. It is drawn in the text colour
+                              (with a light wash behind the field), so it stays visible on
+                              both a dark primary footer and a light custom one. Focus is
+                              shown on THIS border — the textarea itself has no ring. */}
+                          <div
+                            className="rounded-md border p-2 transition-shadow focus-within:ring-2 focus-within:ring-current focus-within:ring-offset-0"
+                            style={{
+                              borderColor: `${footerTextColor}66`,
+                              backgroundColor: `${footerTextColor}0D`,
+                              color: footerTextColor,
+                            }}
+                          >
+                            <Textarea
+                              ref={disclaimersTextareaRef}
+                              id="disclaimers-text"
+                              value={getResolvedDisclaimerText()}
+                              onChange={(e) => {
+                                disclaimerEditedRef.current = true;
+                                setDisclaimerEdited(true);
+                                setCustomDisclaimerChosen(true);
+                                setDisclaimerText(
+                                  ensurePlanTelligenceTrademark(e.target.value),
+                                );
+                              }}
+                              placeholder="Enter legal disclosures to display in the portal footer..."
+                              rows={14}
+                              className="min-h-[220px] resize-y border-0 bg-transparent p-1 text-[13px] leading-relaxed shadow-none focus:border-0 focus:ring-0 focus-visible:outline-none dark:bg-transparent dark:text-inherit"
+                              style={{
+                                color: footerTextColor,
+                                caretColor: footerTextColor,
+                              }}
+                            />
+                          </div>
+                          <p
+                            className="text-[11px]"
+                            style={{ color: footerTextColor, opacity: 0.7 }}
+                          >
+                            This text renders exactly as employees will read it in the
+                            portal footer. The color buttons above repaint this footer.
+                          </p>
+                        </div>
+                      }
                     />
                   </div>
                 </CardContent>
               </Card>
 
-              {/* ── Footer Preview Modal ── */}
-              {isFooterPreviewOpen && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-                  <div className="bg-white dark:bg-gray-800 rounded-xl shadow-2xl max-w-5xl w-full mx-4 max-h-[90vh] overflow-y-auto">
-                    {/* Header */}
-                    <div className="sticky top-0 z-10 flex items-start justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 rounded-t-xl">
-                      <div className="space-y-2">
-                        <div>
-                          <h3 className="text-lg font-bold text-gray-900 dark:text-white">
-                            Footer Preview
-                          </h3>
-                          <p className="text-sm text-muted-foreground dark:text-gray-400">
-                            How the disclaimer will appear on the{" "}
-                            <strong className="text-gray-600 dark:text-gray-300">
-                              Home Page
-                            </strong>
-                          </p>
-                        </div>
-                        {/* Footer Color selector in header */}
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[11px] font-medium text-gray-500 dark:text-gray-400 mr-1">
-                            Footer Color:
-                          </span>
-                          {(["primary", "secondary", "custom"] as const).map(
-                            (mode) => {
-                              const label =
-                                mode === "primary"
-                                  ? "Primary"
-                                  : mode === "secondary"
-                                    ? "Secondary"
-                                    : "Custom";
-                              const colorVal =
-                                mode === "primary"
-                                  ? companyData.primaryColor
-                                  : mode === "secondary"
-                                    ? companyData.secondaryColor
-                                    : footerBgCustomColor || "#888888";
-                              const isActive = footerBgMode === mode;
-                              return (
-                                <button
-                                  key={mode}
-                                  type="button"
-                                  onClick={() => {
-                                    setFooterBgMode(mode);
-                                    persistFooterBg(mode, footerBgCustomColor);
-                                  }}
-                                  className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium border transition-all ${
-                                    isActive
-                                      ? "border-accent-blue ring-1 ring-accent-blue bg-accent-blue/5"
-                                      : "border-gray-200 dark:border-gray-600 hover:border-gray-300 dark:hover:border-gray-500"
-                                  }`}
-                                >
-                                  <span
-                                    className="w-3 h-3 rounded-full border border-gray-300 shrink-0"
-                                    style={{ background: colorVal }}
-                                  />
-                                  {label}
-                                </button>
-                              );
-                            },
-                          )}
-                          {footerBgMode === "custom" && (
-                            <>
-                              <input
-                                type="color"
-                                value={
-                                  footerBgCustomColor || companyData.primaryColor
-                                }
-                                onChange={(e) => {
-                                  const v = e.target.value;
-                                  setFooterBgCustomColor(v);
-                                  persistFooterBg("custom", v);
-                                }}
-                                className="w-6 h-6 rounded cursor-pointer border border-gray-300 p-0.5"
-                              />
-                              <input
-                                type="text"
-                                value={footerBgCustomColor}
-                                onChange={(e) => {
-                                  const v = e.target.value;
-                                  setFooterBgCustomColor(v);
-                                  persistFooterBg("custom", v);
-                                }}
-                                placeholder="#HEX"
-                                className="w-20 text-[11px] border border-gray-200 dark:border-gray-600 rounded px-1.5 py-1 bg-transparent dark:text-gray-200"
-                              />
-                            </>
-                          )}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setIsFooterPreviewOpen(false)}
-                        className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors shrink-0"
-                      >
-                        <X className="w-5 h-5 text-gray-500" />
-                      </button>
-                    </div>
-
-                    {/* Preview content */}
-                    <div className="p-0">
-                      <div className="bg-black min-h-[200px]">
-                        {/* Home page content mock */}
-                        <div className="px-8 py-12 text-center">
-                          <h2 className="text-2xl font-bold text-white mb-2">
-                            Welcome to the Benefits Hub!
-                          </h2>
-                          <p className="text-gray-400 text-sm max-w-xl mx-auto">
-                            This is where the home page content would appear.
-                            Scroll down to see the Footer with your disclaimer.
-                          </p>
-                        </div>
-
-                        {/* PortalDisclaimers with disclaimer text */}
-                        <PortalDisclaimers
-                          companyData={{
-                            disclaimers: getResolvedDisclaimerPreviewText(),
-                            brandColor: resolvedFooterBgColor,
-                            companyName: companyData.companyName,
-                          }}
-                          brandColor={resolvedFooterBgColor}
-                        />
-                      </div>
-                    </div>
-
-                    {/* Close button */}
-                    <div className="flex justify-center px-6 py-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50">
-                      <Button
-                        onClick={() => setIsFooterPreviewOpen(false)}
-                        variant="outline"
-                      >
-                        Close Preview
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              )}
             </TabsContent>
           </Tabs>
+          </CommentAnchor>
         </div>
+
+        {/* Invite Collaborator — the same dialog the Create Plan wizard, Add/Edit
+            Benefit and Settings use. Scoped to this saved plan, so no draft handling
+            is needed here: `planId` is always known. */}
+        <InviteCollaboratorDialog
+          open={isInviteOpen}
+          onOpenChange={setIsInviteOpen}
+          planId={clientId || ""}
+          planName={companyData.companyName || "this plan"}
+          customBenefitOptions={inviteCustomBenefitOptions}
+          // This surface opens the invite from the contact it is about, so the
+          // "Add Existing Contact / Collaborator" search is redundant here.
+          showExistingContactSearch={false}
+          prefill={invitePrefill}
+          source="edit_client"
+          // Re-read the list so the person just invited appears as "Invite Pending".
+          onInvited={() => void refreshCollaborators()}
+        />
+
+        {/* A Collaborator row opens this: who they are, plus — for an Owner or Admin —
+            the ability to give them a Team seat on this organization. */}
+        <CollaboratorDetailDialog
+          person={selectedCollaborator}
+          onOpenChange={(open) => {
+            if (!open) setSelectedCollaborator(null);
+          }}
+          planId={clientId || ""}
+          canManageSeats={canManageTeam}
+          onGranted={() => void refreshCollaborators()}
+        />
+
+        {/* Removing a Collaborator from the plan. Confirmed first because it revokes
+            access immediately and is not undone by re-inviting (that issues a new,
+            unrelated assignment). */}
+        <ConfirmDialog
+          open={!!pendingDeleteCollaborator}
+          onOpenChange={(open) => {
+            if (!open && !deletingCollaborator) setPendingDeleteCollaborator(null);
+          }}
+          onConfirm={confirmDeleteCollaborator}
+          title="Remove this collaborator?"
+          description={
+            pendingDeleteCollaborator
+              ? `${pendingDeleteCollaborator.name} will lose access to this plan and its benefit categories right away. You can invite them again later.`
+              : ""
+          }
+          confirmText="Yes, remove"
+          cancelText="No, keep"
+          variant="destructive"
+          isLoading={deletingCollaborator}
+          loadingText="Removing..."
+        />
 
         {/* Add Contact Modal — same form as the Edit Contact dialog. The contact
             is only created once the user saves, so no blank "Unnamed Contact"
@@ -4685,6 +5898,7 @@ export default function EditClientPage() {
             addContactType={addContactPreset.contactType}
             addExternal={addContactPreset.external}
             addDefaults={addContactPreset.defaults}
+            existingContacts={keyContacts}
             onSave={handleAddContactSave}
             companyName={companyData.companyName || ""}
             companyLogo={companyData.companyLogo?.url || ""}
@@ -4721,6 +5935,9 @@ export default function EditClientPage() {
           companyName={companyData.companyName}
           currentUserEmail={userEmail || null}
           currentUserOrgName={userOrgName || null}
+          // The plan's logo, so a card with no company logo of its own still shows
+          // one — the same fallback My Benefits Team renders.
+          planLogoUrl={companyData.companyLogo?.url || ""}
         />
 
         {/* Disclaimer Update Confirmation Dialog */}
@@ -4732,8 +5949,15 @@ export default function EditClientPage() {
         />
       </div>
 
-      {/* Fixed Save Button Bar */}
-      <div className="fixed bottom-0 left-0 right-0 z-50 border-t bg-background shadow-lg">
+      {/* Fixed Save Button Bar — `right` clears whichever rail is open, so Save can never end up
+          behind it. `max` rather than the Comments inset alone, for the same reason Edit Benefit's
+          bar uses it: the two rails share this column, and these buttons are right-aligned. */}
+      <div
+        className="fixed bottom-0 left-0 right-0 z-50 border-t bg-background shadow-lg"
+        style={{
+          right: "max(var(--comments-inset, 0px), var(--messages-inset, 0px))",
+        }}
+      >
         <div
           className={cn(
             "px-4 py-4 flex justify-end gap-3 transition-all duration-200",
@@ -4752,6 +5976,13 @@ export default function EditClientPage() {
               : undefined
           }
         >
+          {/* The draft's state lives in the header's action cluster; only the
+              actions stay in this bar. `HeaderSaveStatus` owns when the pill is
+              visible (nothing on arrival, ten seconds after a save). */}
+          <HeaderSaveStatus
+            status={autosaveStatus.status}
+            label={autosaveStatus.label}
+          />
           <Button
             variant="outline"
             onClick={() => router.push("/clients")}
@@ -4759,13 +5990,18 @@ export default function EditClientPage() {
           >
             Cancel
           </Button>
-          <SaveButton
-            onSave={handleSaveClick}
-            onInvalidClick={handleShowStep1Errors}
-            saving={saving}
-            clientStatus={clientStatus}
-            isFormValid={isFormValid()}
-          />
+          {/* The Save button survives only for what the autosave cannot decide
+              alone: a rename, unconfirmed uploads, an edited disclosure, or an
+              Active plan that is not valid yet. */}
+          {autosavePauseReason ? (
+            <SaveButton
+              onSave={handleSaveClick}
+              onInvalidClick={handleShowStep1Errors}
+              saving={saving}
+              clientStatus={clientStatus}
+              isFormValid={isFormValid()}
+            />
+          ) : null}
         </div>
       </div>
     </TooltipProvider>

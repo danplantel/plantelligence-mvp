@@ -10,12 +10,16 @@ import {
   BrandingFormData,
   EmployerScopeFormData,
   UserSetupFormData,
-  DisclaimersFormData
+  DisclaimersFormData,
+  TeamInvite
 } from "@/types/wizard";
 import { normalizeCleanDomain } from "./url-utils";
+import { normalizeOrganizationType } from "@/config/onboarding/organization-types";
+import { normalizeTeamSize } from "@/config/onboarding/team-sizes";
 import { step2ServicesToCategories } from "./service-categories";
 import { getSession } from "next-auth/react";
 import { toast } from "sonner";
+import { hardNavigate } from "@/lib/hard-navigate";
 
 export interface WizardStep {
   id: number;
@@ -23,6 +27,15 @@ export interface WizardStep {
   description: string;
   completed: boolean;
 }
+
+/**
+ * The three sub-screens of Onboarding Step 5 (see `step-5-onboarding.tsx`).
+ *
+ *   "review"      -> 5a Review Your Information
+ *   "disclosures" -> 5b Compliance Disclosures
+ *   "team"        -> 5c Invite Your Team (only above a "Just me" team size)
+ */
+export type Step5SubStep = "review" | "disclosures" | "team";
 
 export interface OnboardingWizardState {
   currentStep: number;
@@ -41,11 +54,41 @@ export interface OnboardingWizardState {
     employerScope?: EmployerScopeFormData;
   };
   errorFields: string[];
+  /**
+   * What produced the current `errorFields` — `"next"` (the wizard's Next
+   * validation) or `"blur"` (a single field validated as the user left it).
+   * Consumed by `useScrollToErrorField` so blur-triggered errors paint in place
+   * without scrolling/stealing focus back to the field the user just left.
+   */
+  errorFieldsSource: "next" | "blur" | null;
   isLoading: boolean;
   loadingPromise: Promise<any> | null;
   stepLoadingPromises: Record<string, Promise<any>>;
-  showNextSteps: boolean;
-  setShowNextSteps: (show: boolean) => void;
+  /**
+   * The active sub-screen of Onboarding Step 5. Step 5 is a self-contained
+   * sub-stepper: 5a Review -> 5b Disclosures -> [5c Team] -> finish.
+   */
+  step5SubStep: Step5SubStep;
+  setStep5SubStep: (sub: Step5SubStep) => void;
+  /**
+   * True while a Review (5a) "Edit" link has opened one of Steps 1-4. In this
+   * mode the step's primary action ("Save & Return to Review") saves and then
+   * returns straight to Review, and Previous returns to Review WITHOUT saving —
+   * the user never walks through the in-between steps.
+   */
+  editFromReview: boolean;
+  /** Open one of Steps 1-4 from Review (5a) in edit-from-review mode. */
+  startEditingFromReview: (step: number) => void;
+  /** Leave edit-from-review mode, returning to 5a Review (no save). */
+  returnToReview: () => void;
+  /**
+   * Onboarding Step 5c invite rows. Held in the store (not component-local) so
+   * the wizard footer's "Send Invites & Finish" can read them when it turns the
+   * filled rows into pending Team Members and sends their invite emails. Rows
+   * that are entirely blank are ignored on send.
+   */
+  teamInvites: TeamInvite[];
+  setTeamInvites: (invites: TeamInvite[]) => void;
   showStep5ConfirmModal: boolean;
   setShowStep5ConfirmModal: (show: boolean) => void;
   nextStep: () => void;
@@ -60,9 +103,21 @@ export interface OnboardingWizardState {
   loadAllWizardData: (force?: boolean) => Promise<any>;
   completeWizard: () => void;
   resetWizard: () => void;
-  setErrorFields: (fields: string[]) => void;
+  setErrorFields: (fields: string[], source?: "next" | "blur" | null) => void;
   clearErrorFields: () => void;
+  /**
+   * Remove ONE field from `errorFields` — used when the user satisfies that
+   * field (e.g. selecting an option) so a stale message cannot linger. Clear
+   * only: it never adds an error, so it cannot surface one on selection.
+   */
+  clearFieldError: (field: string) => void;
   validateCurrentStepFields: (step?: number) => Promise<void>;
+  /**
+   * Validate a SINGLE field after the user leaves it (blur) and surface only the
+   * errors belonging to that field. This is the "leaves a field" half of the
+   * validation-timing rule; the "clicks Next" half stays in the wizard.
+   */
+  validateFieldOnBlur: (step: number, field: string, data?: any) => Promise<void>;
   saveSummaryData: (summaryData: any) => Promise<any>;
 
   autosaveToServer?: boolean;
@@ -200,15 +255,39 @@ export const useOnboardingWizardStore = create<OnboardingWizardState>()(
       isCompleted: false,
       stepData: {},
       errorFields: [],
+      errorFieldsSource: null,
       isLoading: false,
       loadingPromise: null,
       stepLoadingPromises: {},
       autosaveToServer: false,
       setAutosaveToServer: (enabled: boolean) => set({ autosaveToServer: enabled }),
-      showNextSteps: false,
-      setShowNextSteps: (show: boolean) => set({ showNextSteps: show }),
+      step5SubStep: "review",
+      setStep5SubStep: (sub: Step5SubStep) =>
+        set({ step5SubStep: sub, errorFields: [], errorFieldsSource: null }),
+      editFromReview: false,
+      startEditingFromReview: (step: number) => {
+        // Only Steps 1-4 have a Review "Edit" affordance.
+        if (step < 1 || step > 4) return;
+        set({
+          currentStep: step,
+          editFromReview: true,
+          errorFields: [],
+          errorFieldsSource: null,
+        });
+      },
+      returnToReview: () => {
+        set({
+          currentStep: 5,
+          step5SubStep: "review",
+          editFromReview: false,
+          errorFields: [],
+          errorFieldsSource: null,
+        });
+      },
       showStep5ConfirmModal: false,
       setShowStep5ConfirmModal: (show: boolean) => set({ showStep5ConfirmModal: show }),
+      teamInvites: [],
+      setTeamInvites: (invites: TeamInvite[]) => set({ teamInvites: invites }),
 
       // Helper to persist currentStep to the server so returning users
       // resume at the exact step they were last on.
@@ -225,38 +304,46 @@ export const useOnboardingWizardStore = create<OnboardingWizardState>()(
       },
 
       nextStep: async () => {
-        const { currentStep, totalSteps, showNextSteps, setShowNextSteps, setShowStep5ConfirmModal, persistCurrentStep } = get();
-
-        // Special handling for step 5 - first show confirmation modal, then Next Steps
-        if (currentStep === 5 && !showNextSteps) {
-          // Show confirmation modal instead of going to next steps directly
-          setShowStep5ConfirmModal(true);
-          return;
-        }
+        const { currentStep, totalSteps, persistCurrentStep } = get();
 
         if (currentStep < totalSteps) {
           const next = currentStep + 1;
-          set({ currentStep: next, errorFields: [] });
+          set({
+            currentStep: next,
+            errorFields: [],
+            errorFieldsSource: null,
+            editFromReview: false,
+            // Entering Step 5 always starts at 5a.
+            ...(next === 5 ? { step5SubStep: "review" as Step5SubStep } : {}),
+          });
           persistCurrentStep(next);
-          // Reset showNextSteps when moving away from step 5
-          if (currentStep === 5) {
-            setShowNextSteps(false);
-          }
         }
       },
 
       previousStep: () => {
-        const { currentStep, stepData, showNextSteps, setShowNextSteps, persistCurrentStep } = get();
+        const { currentStep, step5SubStep, setStep5SubStep, persistCurrentStep } = get();
 
-        // Special handling for step 5 - if showing Next Steps, go back to Setup Complete
-        if (currentStep === 5 && showNextSteps) {
-          setShowNextSteps(false);
-          return;
+        // Step 5 walks its sub-screens backwards (5c -> 5b -> 5a) before
+        // leaving the step for Step 4.
+        if (currentStep === 5) {
+          if (step5SubStep === "team") {
+            setStep5SubStep("disclosures");
+            return;
+          }
+          if (step5SubStep === "disclosures") {
+            setStep5SubStep("review");
+            return;
+          }
         }
 
         if (currentStep > 1) {
           const prev = currentStep - 1;
-          set({ currentStep: prev, errorFields: [] });
+          set({
+            currentStep: prev,
+            errorFields: [],
+            errorFieldsSource: null,
+            editFromReview: false,
+          });
           persistCurrentStep(prev);
         }
       },
@@ -264,7 +351,14 @@ export const useOnboardingWizardStore = create<OnboardingWizardState>()(
       goToStep: (step: number) => {
         const { totalSteps, persistCurrentStep } = get();
         if (step >= 1 && step <= totalSteps) {
-          set({ currentStep: step, errorFields: [] });
+          set({
+            currentStep: step,
+            errorFields: [],
+            errorFieldsSource: null,
+            editFromReview: false,
+            // Jumping to Step 5 always starts at 5a.
+            ...(step === 5 ? { step5SubStep: "review" as Step5SubStep } : {}),
+          });
           persistCurrentStep(step);
         }
       },
@@ -289,7 +383,13 @@ export const useOnboardingWizardStore = create<OnboardingWizardState>()(
           });
         }
 
-        // Normalize website URL if present
+        // Normalize website URL if present.
+        //
+        // This runs on EVERY change, not once on submit — the wizard stores each keystroke and the
+        // input is seeded back from the store — so whatever it removes disappears from the field as
+        // it is typed. That is why `normalizeCleanDomain` now removes only the protocol: it used to
+        // strip `www.` as well, which made those four characters impossible to type here and in
+        // Settings, whose Branding tab saves through this same path.
         let normalizedData = { ...data };
         if (data.website) {
           normalizedData.website = normalizeCleanDomain(data.website);
@@ -527,6 +627,24 @@ export const useOnboardingWizardStore = create<OnboardingWizardState>()(
 
             await Promise.all(loadPromises);
 
+            // Fold retired ids from pre-migration rows into the current
+            // vocabulary, so the forms, summaries and nativeEnum validation all
+            // see a current id rather than a legacy one.
+            if (loadedData.clientProfile?.organizationType) {
+              loadedData.clientProfile = {
+                ...loadedData.clientProfile,
+                organizationType: normalizeOrganizationType(
+                  loadedData.clientProfile.organizationType,
+                ),
+              };
+            }
+            if (loadedData.teamSize?.teamSize) {
+              loadedData.teamSize = {
+                ...loadedData.teamSize,
+                teamSize: normalizeTeamSize(loadedData.teamSize.teamSize),
+              };
+            }
+
             // Always sync Step 2 services -> userSetup.primaryServiceCategories so Settings/autofill get categories
             const servicesArray = Array.isArray(loadedData.services?.services) ? loadedData.services.services : [];
             const categoriesFromServices = servicesArray.length ? step2ServicesToCategories(servicesArray) : [];
@@ -586,6 +704,9 @@ export const useOnboardingWizardStore = create<OnboardingWizardState>()(
                 },
                 steps: updatedSteps,
                 currentStep: serverStep,
+                // A fresh load always lands on Review, never mid-edit.
+                step5SubStep: "review" as Step5SubStep,
+                editFromReview: false,
               }));
             }
 
@@ -628,7 +749,7 @@ export const useOnboardingWizardStore = create<OnboardingWizardState>()(
               // Best-effort; the jwt callback re-checks on the next session fetch.
             }
             // Redirect to new dashboard after completion
-            window.location.href = '/dashboard';
+            hardNavigate("/dashboard");
           } else {
             // Handle error response
             const errorData = await response.json();
@@ -648,17 +769,49 @@ export const useOnboardingWizardStore = create<OnboardingWizardState>()(
           isCompleted: false,
           stepData: {},
           errorFields: [],
+          errorFieldsSource: null,
+          step5SubStep: "review",
+          editFromReview: false,
+          teamInvites: [],
           isLoading: false,
           loadingPromise: null,
         });
       },
 
-      setErrorFields: (fields: string[]) => {
-        set({ errorFields: fields });
+      setErrorFields: (
+        fields: string[],
+        source: "next" | "blur" | null = null,
+      ) => {
+        set({ errorFields: fields, errorFieldsSource: source });
       },
 
       clearErrorFields: () => {
-        set({ errorFields: [] });
+        set({ errorFields: [], errorFieldsSource: null });
+      },
+
+      clearFieldError: (field: string) => {
+        set((state) => ({
+          errorFields: state.errorFields.filter((f) => f !== field),
+        }));
+      },
+
+      // Per-field blur validation ("leaves a field"). Validates the step against
+      // the supplied snapshot (or the current store data) and surfaces ONLY the
+      // errors belonging to `field`, so blurring one field never paints another
+      // untouched field red. Source is "blur" so the scroll hook leaves focus
+      // where the user put it.
+      validateFieldOnBlur: async (step: number, field: string, data?: any) => {
+        const snapshot = data ?? get().stepData;
+        try {
+          const { validateCurrentStep } = await import("./wizard-validation");
+          const result = await validateCurrentStep(step, snapshot);
+          const scoped = result.isValid
+            ? []
+            : (result.errorFields || []).filter((f) => f === field);
+          set({ errorFields: scoped, errorFieldsSource: "blur" });
+        } catch {
+          // Silent — blur validation is best-effort.
+        }
       },
 
       validateCurrentStepFields: async (step?: number) => {
@@ -676,9 +829,12 @@ export const useOnboardingWizardStore = create<OnboardingWizardState>()(
           const validationResult = await validateCurrentStep(stepToValidate, stepData);
 
           if (!validationResult.isValid && validationResult.errorFields) {
-            set({ errorFields: validationResult.errorFields });
+            set({
+              errorFields: validationResult.errorFields,
+              errorFieldsSource: "next",
+            });
           } else {
-            set({ errorFields: [] });
+            set({ errorFields: [], errorFieldsSource: null });
           }
         } catch (error) {
           // Silent error

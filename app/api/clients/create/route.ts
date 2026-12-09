@@ -3,6 +3,8 @@ import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth-options";
 import { resolvePersistedDocumentCategory } from "@/lib/document-category";
+import { getOrCreateOrganizationForUser } from "@/lib/organization";
+import { mirrorPlanContactsSafely } from "@/lib/teammates/contact-mirror.server";
 
 export async function POST(request: NextRequest) {
   try {
@@ -12,8 +14,13 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-    
-    
+
+    // Stamp the tenant at creation — the teammate layer reads plans by
+    // `organizationId`, and the backfill is not guaranteed to have run since the last
+    // plan was made. Idempotent, so this is safe on every request.
+    const organizationId = await getOrCreateOrganizationForUser(session.user.id);
+
+
           const client = await prisma.client.create({
             data: {
               companyName: body.companyName,
@@ -30,9 +37,19 @@ export async function POST(request: NextRequest) {
               disclaimers: body.disclaimers,
               keyContacts: body.keyContacts,
               userId: session.user.id,
+              organizationId,
               status: "active"
             }
           });
+
+    // T7: project the contacts onto the teammate layer — the hub reads profile +
+    // assignment, not this JSON.
+    await mirrorPlanContactsSafely({
+      organizationId,
+      actorUserId: session.user.id,
+      clientId: client.id,
+      keyContacts: body.keyContacts,
+    });
 
     // Create Document records for uploaded files
     const documents = [];

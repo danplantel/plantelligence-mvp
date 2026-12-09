@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogFooter,
@@ -26,9 +27,23 @@ import { ColorPicker } from "@/components/ui/color-picker";
 import { UploadInput } from "@/components/ui/upload-input";
 import { UniversalImageEditorModal } from "@/components/ui/universal-image-editor-modal";
 import { Headshot } from "@/components/ui/headshot";
-import { MultiSelectDropdown } from "@/components/ui/multi-select-dropdown";
+import { ChipTypeahead } from "@/components/ui/chip-typeahead";
+import {
+  designationAcronym,
+  designationLabel,
+  getDesignationOptions,
+  resolveDesignationIds,
+} from "@/config/onboarding/designations";
 import { OrganizationType, ServiceType } from "@/types/wizard";
 import { getTitleOptionsByOrgType } from "../user-setup-section/user-setup-section.funcs";
+import {
+  normalizeOrganizationType,
+  organizationOptions,
+} from "@/config/onboarding/organization-types";
+import {
+  allTeamSizeOptions,
+  normalizeTeamSize,
+} from "@/config/onboarding/team-sizes";
 import { InfoDialog } from "@/components/ui/info-dialog";
 import { Edit, User, Briefcase, Palette, Settings, Info } from "lucide-react";
 import { deleteFromR2 } from "@/lib/upload-to-r2";
@@ -63,10 +78,10 @@ export function SummaryEditModal({
   const [editData, setEditData] = useState({
     // User Profile
     organizationType:
-      initialData.clientProfile?.organizationType ||
-      OrganizationType.INDEPENDENT,
+      normalizeOrganizationType(initialData.clientProfile?.organizationType) ||
+      OrganizationType.FINANCIAL_ADVISOR_RIA,
     customOrganization: initialData.clientProfile?.customOrganization || "",
-    teamSize: initialData.teamSize?.teamSize || "",
+    teamSize: normalizeTeamSize(initialData.teamSize?.teamSize) || "",
 
     // Services
     services: initialData.services?.services || [],
@@ -91,7 +106,7 @@ export function SummaryEditModal({
     phone: initialData.userSetup?.phone || "",
     phoneExtension: initialData.userSetup?.phoneExtension || "",
     title: initialData.userSetup?.title || "",
-    designations: initialData.userSetup?.designations || [],
+    designations: resolveDesignationIds(initialData.userSetup?.designations),
     saveAsContact: initialData.userSetup?.saveAsContact ?? true,
     headshot: initialData.userSetup?.headshot || "",
     headshotData: initialData.userSetup?.headshotData || null,
@@ -106,48 +121,29 @@ At <Organization_Name>, we understand that your benefits are more than just perk
 
 We hope to inspire confidence and peace of mind as you navigate your benefits journey with us.`;
 
-  const designationOptions = [
-    "CFP",
-    "CFA",
-    "CPA",
-    "ChFC",
-    "CLU",
-    "CIMA",
-    "CIMC",
-    "PFS",
-    "AIF",
-    "CPFA",
-    "CRPS",
-    "CRPC",
-    "CRC",
-    "CDFA",
-    "CFF",
-    "CKA",
-    "CTFA",
-    "CWS",
-    "PFS",
-    "QKA",
-    "QPA",
-    "QKA",
-    "QPA",
-    "QKA",
-    "QPA",
-  ];
+  // The designation dictionary (ids + labels) lives in config; values are stored
+  // as ids, matched by `valueLabel` and shortened to the acronym by `chipLabel`.
+  // Rows are labelled acronym-first, exactly as Step 4 labels them.
+  const designationOptions = getDesignationOptions().map((option) => ({
+    value: option.value,
+    label: `${option.acronym} – ${option.label}`,
+    keywords: [option.acronym, option.value, option.label],
+  }));
 
   const serviceOptions = [
     { value: ServiceType.RETIREMENT, label: "Retirement", description: "" },
-    { value: ServiceType.GROUP_LIFE_DISABILITY, label: "Group Life", description: "" },
     { value: ServiceType.GROUP_HEALTH, label: "Group Health", description: "" },
+    { value: ServiceType.GROUP_LIFE_DISABILITY, label: "Group Life", description: "" },
     { value: ServiceType.OTHER, label: "Other", description: "" },
   ];
 
   useEffect(() => {
     setEditData({
       organizationType:
-        initialData.clientProfile?.organizationType ||
-        OrganizationType.INDEPENDENT,
+        normalizeOrganizationType(initialData.clientProfile?.organizationType) ||
+        OrganizationType.FINANCIAL_ADVISOR_RIA,
       customOrganization: initialData.clientProfile?.customOrganization || "",
-      teamSize: initialData.teamSize?.teamSize || "",
+      teamSize: normalizeTeamSize(initialData.teamSize?.teamSize) || "",
       services: initialData.services?.services || [],
       customService: initialData.services?.customService || "",
       brandColor: initialData.branding?.brandColor || "#1F3A60",
@@ -168,7 +164,7 @@ We hope to inspire confidence and peace of mind as you navigate your benefits jo
       phone: initialData.userSetup?.phone || "",
       phoneExtension: initialData.userSetup?.phoneExtension || "",
       title: initialData.userSetup?.title || "",
-      designations: initialData.userSetup?.designations || [],
+      designations: resolveDesignationIds(initialData.userSetup?.designations),
       saveAsContact: initialData.userSetup?.saveAsContact ?? true,
       headshot: initialData.userSetup?.headshot || "",
       headshotData: initialData.userSetup?.headshotData || null,
@@ -184,10 +180,10 @@ We hope to inspire confidence and peace of mind as you navigate your benefits jo
   const handleCancel = () => {
     setEditData({
       organizationType:
-        initialData.clientProfile?.organizationType ||
-        OrganizationType.INDEPENDENT,
+        normalizeOrganizationType(initialData.clientProfile?.organizationType) ||
+        OrganizationType.FINANCIAL_ADVISOR_RIA,
       customOrganization: initialData.clientProfile?.customOrganization || "",
-      teamSize: initialData.teamSize?.teamSize || "",
+      teamSize: normalizeTeamSize(initialData.teamSize?.teamSize) || "",
       services: initialData.services?.services || [],
       customService: initialData.services?.customService || "",
       brandColor: initialData.branding?.brandColor || "#1F3A60",
@@ -208,7 +204,7 @@ We hope to inspire confidence and peace of mind as you navigate your benefits jo
       phone: initialData.userSetup?.phone || "",
       phoneExtension: initialData.userSetup?.phoneExtension || "",
       title: initialData.userSetup?.title || "",
-      designations: initialData.userSetup?.designations || [],
+      designations: resolveDesignationIds(initialData.userSetup?.designations),
       saveAsContact: initialData.userSetup?.saveAsContact ?? true,
       headshot: initialData.userSetup?.headshot || "",
       headshotData: initialData.userSetup?.headshotData || null,
@@ -266,6 +262,10 @@ We hope to inspire confidence and peace of mind as you navigate your benefits jo
             <Edit className="w-5 h-5" />
             Edit organization & profile
           </DialogTitle>
+          <DialogDescription className="sr-only">
+            Edit the organization, services, branding, and profile details shown
+            in the summary.
+          </DialogDescription>
         </DialogHeader>
 
         <Tabs defaultValue="user-profile" className="w-full">
@@ -307,28 +307,11 @@ We hope to inspire confidence and peace of mind as you navigate your benefits jo
                   <SelectValue placeholder="Select organization type" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value={OrganizationType.INDEPENDENT}>
-                    Independent Advisor
-                  </SelectItem>
-                  <SelectItem value={OrganizationType.BROKER}>
-                    Broker
-                  </SelectItem>
-                  <SelectItem value={OrganizationType.RIA}>
-                    RIA (Registered Investment Advisor)
-                  </SelectItem>
-                  <SelectItem value={OrganizationType.HYBRID}>
-                    Hybrid
-                  </SelectItem>
-                  <SelectItem value={OrganizationType.INSURANCE}>
-                    Insurance
-                  </SelectItem>
-                  <SelectItem value={OrganizationType.RECORDKEEPER}>
-                    Recordkeeper
-                  </SelectItem>
-                  <SelectItem value={OrganizationType.PLAN_SPONSOR}>
-                    Plan Sponsor
-                  </SelectItem>
-                  <SelectItem value={OrganizationType.OTHER}>Other</SelectItem>
+                  {organizationOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
@@ -361,12 +344,11 @@ We hope to inspire confidence and peace of mind as you navigate your benefits jo
                   <SelectValue placeholder="Select team size" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="just_me">Just me</SelectItem>
-                  <SelectItem value="2_5">2-5 people</SelectItem>
-                  <SelectItem value="6_20">6-20 people</SelectItem>
-                  <SelectItem value="enterprise">
-                    Enterprise (20+ people)
-                  </SelectItem>
+                  {allTeamSizeOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
@@ -700,16 +682,27 @@ We hope to inspire confidence and peace of mind as you navigate your benefits jo
 
             <div className="space-y-2">
               <Label>Designations (Optional)</Label>
-              <MultiSelectDropdown
+              {/* The same pill picker as Step 4 and Settings → Profile: chips that
+                  can be dragged to reorder, a typeahead over the dictionary, and a
+                  custom entry for anything it does not list. This edits the very
+                  same field, so it must not look like a different control. */}
+              <ChipTypeahead
                 options={designationOptions}
                 selectedValues={editData.designations}
-                onSelectionChange={(values) =>
-                  updateField("designations", values)
+                valueLabel={designationLabel}
+                chipLabel={designationAcronym}
+                onChange={(values) => updateField("designations", values)}
+                placeholder="Type a designation, e.g. CFP…"
+                allowCustom
+                customOptionLabel={(query) =>
+                  `Add as custom designation: “${query}”`
                 }
-                placeholder="Select designations..."
-                allowCustomInput={true}
-                customInputPlaceholder="Add custom designation"
+                maxSelections={5}
+                dataField="designations"
               />
+              <p className="text-xs text-muted-foreground">
+                Add up to 5. They display in this order. Drag to reorder.
+              </p>
             </div>
 
             <div className="space-y-2">
@@ -760,6 +753,8 @@ We hope to inspire confidence and peace of mind as you navigate your benefits jo
               </Label>
               <UniversalImageEditorModal
                 type="logo"
+                modalTitle="Background Image"
+                modalDescription="Upload a background image that will appear behind your content."
                 value={editData.userBackgroundImage || ""}
                 fileName=""
                 onChange={(value, fileName) => {

@@ -378,6 +378,8 @@ export function useEditClient() {
             heroUseGradient: (result.data as any).heroUseGradient ?? false,
             desktopHeroBackgroundPosition: (result.data as any).desktopHeroBackgroundPosition,
             mobileHeroBackgroundPosition: (result.data as any).mobileHeroBackgroundPosition,
+            // The welcome banner's chosen portrait (empty = key contact headshot).
+            heroPortraitImage: (result.data as any).heroPortraitImage || "",
           } as any);
 
           // Parse keyContacts if it's a string (JSON)
@@ -748,7 +750,7 @@ export function useEditClient() {
     if (!companyData.portalUrl || !companyData.portalUrl.trim()) {
       fieldErrors.portalUrl = ["Portal URL is required"];
     }
-    // Background Header Image and Square Thumbnail validation removed - no longer required
+    // Hero Banner Image and Featured Image validation removed - no longer required
 
     // Hero/Banner section validation (heroTitle/heroDescription)
     if (!((companyData as any).heroTitle ?? "").toString().trim()) {
@@ -795,16 +797,27 @@ export function useEditClient() {
     return fieldErrors;
   };
 
-  const handleSave = async (): Promise<boolean> => {
+  /**
+   * Write the plan.
+   *
+   * `silent` is the autosave's mode: it must not announce every debounced write
+   * (or every validation pass) with a toast — the page's own status line reports
+   * the outcome instead. The explicit Save button keeps the toasts.
+   */
+  const handleSave = async (
+    options: { silent?: boolean } = {},
+  ): Promise<boolean> => {
     if (!client) return false;
 
     // Validate form if status is Active
     if (clientStatus === "Active") {
       const validationErrors = validateForm();
       if (validationErrors.length > 0) {
-        toast.error("Please complete all required fields:", {
-          description: validationErrors.join(", "),
-        });
+        if (!options.silent) {
+          toast.error("Please complete all required fields:", {
+            description: validationErrors.join(", "),
+          });
+        }
         return false;
       }
     }
@@ -952,7 +965,7 @@ export function useEditClient() {
         provideSpanishVersions,
         disclaimers,
         status: clientStatus,
-        // Normalize so API always receives the 4 canonical keys (Retirement, Group Life, Group Health, Other)
+        // Normalize so API always receives the 4 canonical keys (Retirement, Group Health, Group Life, Other)
         categoryPortalVisibility: getCategoryPortalVisibility(categoryPortalVisibility),
       };
 
@@ -971,13 +984,13 @@ export function useEditClient() {
       const result = await response.json();
       if (result.success) {
         ok = true;
-        toast.success("Client updated successfully");
+        if (!options.silent) toast.success("Client updated successfully");
       } else {
         throw new Error("Failed to update client");
       }
     } catch (error) {
       console.error("Error updating client:", error);
-      toast.error("Failed to update client");
+      if (!options.silent) toast.error("Failed to update client");
     } finally {
       setSaving(false);
     }

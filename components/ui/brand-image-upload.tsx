@@ -4,19 +4,27 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
-import { X, Upload, AlertTriangle, Plus, Edit2, Loader2, Pencil } from "lucide-react";
+import {
+  Upload,
+  AlertTriangle,
+  Plus,
+  Edit2,
+  Loader2,
+  Library,
+} from "lucide-react";
 import { BrandImageData } from "@/types/new-client-wizard";
 import { UniversalImageEditorModal } from "@/components/ui/universal-image-editor-modal";
+import { ImageActionsRow } from "@/components/ui/image-actions-row";
 import { useBrandingImageUrl } from "@/hooks/useBrandingImageUrl";
 import { toR2BrandingKey } from "@/lib/branding-image-url";
 import {
   isZipFile,
-  extractImagesFromZip,
+  extractZipContents,
   revokeZipImagePreviews,
   type ExtractedFile,
-  type ExtractedImage,
 } from "@/lib/zip-image-extract";
 import { ZipFilePickerModal } from "@/components/ui/zip-file-picker-modal";
+import { useProfileLibraryAvailability } from "@/hooks/useProfileLibraryAvailability";
 import { toast } from "sonner";
 
 interface BrandImageUploadProps {
@@ -30,6 +38,13 @@ interface BrandImageUploadProps {
     previewAspectRatio?: number;
     previewLabel?: string;
     defaultPhoteButton?: boolean;
+    /**
+     * Complete helper line, shown verbatim in place of the composed
+     * "Recommended: … • Accepted: … • Max…" sentence. For a slot whose
+     * recommendation needs more than a pixel size (the Featured Image asks for a
+     * portrait shape and a minimum as well as a target).
+     */
+    helperText?: string;
   };
   currentImage?: BrandImageData;
   onImageChange: (imageData: BrandImageData) => void;
@@ -42,7 +57,9 @@ interface BrandImageUploadProps {
   hideButtons?: boolean; // Hide Replace, Edit, Remove buttons
   useUniversalModal?: boolean; // Use UniversalImageEditorModal instead of onFileSelect
   universalModalType?: "headshot" | "logo" | "normalizer" | "custom"; // Type for UniversalImageEditorModal
-  universalModalCustomConfig?: Partial<import("@/components/ui/universal-image-editor-modal").ImageEditorConfig>; // Custom config overrides
+  universalModalCustomConfig?: Partial<
+    import("@/components/ui/universal-image-editor-modal").ImageEditorConfig
+  >; // Custom config overrides
   /**
    * Explicit opt-in / opt-out for logo background removal, forwarded to the
    * universal modal where it overrides the shared type default. Lets a slot that
@@ -82,6 +99,8 @@ interface BrandImageUploadProps {
   previewObjectFit?: React.CSSProperties["objectFit"];
   /** Optional action rendered on the right side of the header/title row. */
   headerAction?: React.ReactNode;
+  /** Render a red asterisk after the slot title to mark it required. */
+  showRequiredMark?: boolean;
   /** When true, shows a loading overlay on the upload area (e.g. while an R2 upload is in flight). */
   isUploading?: boolean;
   /** Called when the rendered preview <img> finishes loading (the image is fully decoded/displayable). */
@@ -112,6 +131,7 @@ export function BrandImageUpload({
   onFocus,
   previewObjectFit = "contain",
   headerAction,
+  showRequiredMark = false,
   isUploading = false,
   onPreviewLoaded,
 }: BrandImageUploadProps) {
@@ -124,9 +144,18 @@ export function BrandImageUpload({
   const [editedDescription, setEditedDescription] = useState(slot.description);
   const [isEditMode, setIsEditMode] = useState(false);
   const [isZipPickerOpen, setIsZipPickerOpen] = useState(false);
+  // Opens the saved-library picker directly, with no .zip in hand.
+  const [isLibraryPickerOpen, setIsLibraryPickerOpen] = useState(false);
+  // "Choose From Library" only makes sense once the advisor has kept something.
+  const hasLibrary = useProfileLibraryAvailability("image");
   const [pendingZipImages, setPendingZipImages] = useState<
-    ExtractedImage[] | null
+    ExtractedFile[] | null
   >(null);
+  // Documents found in the same archive — listed read-only by the picker so the
+  // advisor knows the .zip held more than the images they came for.
+  const [pendingZipDocuments, setPendingZipDocuments] = useState<
+    ExtractedFile[]
+  >([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastModalStateRef = useRef<{
     isOpen: boolean;
@@ -148,6 +177,18 @@ export function BrandImageUpload({
       ? displayUrl ?? undefined
       : displayUrl ?? storedLogoUrl ?? undefined);
 
+  /**
+   * True when the preview is the finished image already — a `data:`/`blob:` URL the
+   * editor handed over — rather than a stored key still being fetched.
+   *
+   * There is nothing to wait for in that case, so the busy overlay is suppressed
+   * while the R2 upload continues behind it: the image the user just chose is on
+   * screen, and a spinner over it would only say "your image is loading" about an
+   * image that has already loaded. It is still shown when there is no image to look
+   * at yet (a raw file pick still uploading).
+   */
+  const previewIsInline = /^(data|blob):/.test(previewSrc || "");
+
   // Show a spinner in the preview box while the image decodes. Without it, an
   // object-contain <img> has no intrinsic size during load and collapses to a
   // thin vertical line inside the centred flex container.
@@ -163,8 +204,7 @@ export function BrandImageUpload({
     setIsPreviewLoading(Boolean(previewSrc));
   }
 
-  useEffect(() => {
-  }, [pendingImageData]);
+  useEffect(() => {}, [pendingImageData]);
   // Sync editedDescription with slot.description when it changes externally
   useEffect(() => {
     if (!isEditingDescription) {
@@ -185,13 +225,17 @@ export function BrandImageUpload({
     if (!file.type || !allowedTypes.has(file.type)) {
       const fallbackImage = file.type?.startsWith("image/");
       if (!fallbackImage) {
-        toast.error(`Unsupported file. Please upload an image (PNG, JPG, JPEG, WebP, or SVG), or a .zip folder of images.`);
+        toast.error(
+          `Unsupported file. Please upload an image (PNG, JPG, JPEG, WebP, or SVG), or a .zip folder of images.`,
+        );
         return;
       }
     }
 
     if (file.size > maxFileSize * 1024 * 1024) {
-      toast.error(`File too large. Please upload a file under ${maxFileSize} MB.`);
+      toast.error(
+        `File too large. Please upload a file under ${maxFileSize} MB.`,
+      );
       return;
     }
 
@@ -204,7 +248,11 @@ export function BrandImageUpload({
         const dims = slot.recommendedSize.match(/\d+/g);
         const recWidth = dims?.[0] ? parseInt(dims[0], 10) : 0;
         const recHeight = dims?.[1] ? parseInt(dims[1], 10) : 0;
-        if (recWidth > 0 && recHeight > 0 && (img.width < recWidth || img.height < recHeight)) {
+        if (
+          recWidth > 0 &&
+          recHeight > 0 &&
+          (img.width < recWidth || img.height < recHeight)
+        ) {
           warnings.push(
             `Below recommended size (${slot.recommendedSize}). May appear blurry.`,
           );
@@ -223,7 +271,8 @@ export function BrandImageUpload({
 
         // Compress large images before proceeding
         const processImage = async () => {
-          if (base64String.length > 200000) { // Compress if > 200KB
+          if (base64String.length > 200000) {
+            // Compress if > 200KB
             try {
               const { compressImage } = await import("@/lib/image-compression");
               // For full-bleed slots (hero header background, inner header image,
@@ -271,11 +320,18 @@ export function BrandImageUpload({
   const handleFileSelect = async (file: File) => {
     if (isZipFile(file)) {
       try {
-        const extracted = await extractImagesFromZip(file);
-        if (extracted.length === 1) {
+        const contents = await extractZipContents(file);
+        const extracted = contents.images;
+        // A lone image is applied straight away — unless the same archive also
+        // carries documents. Those cannot be uploaded from an image slot, but the
+        // advisor should still see them (read-only, in the picker's accordion)
+        // before the archive is forgotten.
+        if (extracted.length === 1 && contents.documents.length === 0) {
+          setPendingZipDocuments([]);
           processImageFile(extracted[0].file);
           return;
         }
+        setPendingZipDocuments(contents.documents);
         setPendingZipImages(extracted);
         setIsZipPickerOpen(true);
         return;
@@ -293,6 +349,9 @@ export function BrandImageUpload({
       if (prev) revokeZipImagePreviews(prev);
       return null;
     });
+    // The read-only list is gone with the archive now that an image was picked.
+    revokeZipImagePreviews(pendingZipDocuments);
+    setPendingZipDocuments([]);
     processImageFile(image.file);
   };
 
@@ -420,12 +479,32 @@ export function BrandImageUpload({
     handleModalClose,
   ]);
 
+  /**
+   * The trigger's Edit action.
+   *
+   * The editor has two possible owners, and picking the wrong one fails SILENTLY —
+   * the button simply does nothing:
+   *
+   *  - `useUniversalModal`: this component renders the universal editor (or, with
+   *    `renderModalOutside`, notifies the parent that does), so opening it is a local
+   *    state flip — `isModalOpen` + `pendingImageData` drive that render.
+   *  - otherwise the caller owns the editor and exposes it through `onEditClick`;
+   *    nothing here reads the local state in that mode.
+   *
+   * The previous version always took the first path, so `onEditClick` was destructured
+   * and never called: Edit was dead on every slot whose caller passes only
+   * `onEditClick` — the Hero Banner Image and Featured Image rows in
+   * `BrandImagesSection`, plus the hero/thumbnail/banner cards in the wizard.
+   */
   const handleEditClickWithModal = () => {
-    if (currentImage) {
-      setPendingImageData(currentImage);
-      setIsEditMode(true);
-      setIsModalOpen(true);
+    if (!currentImage) return;
+    if (!useUniversalModal) {
+      onEditClick?.();
+      return;
     }
+    setPendingImageData(currentImage);
+    setIsEditMode(true);
+    setIsModalOpen(true);
   };
 
   const handleDescriptionSave = () => {
@@ -444,9 +523,16 @@ export function BrandImageUpload({
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <div className="flex-1">
-          <h4 className="font-medium text-sm dark:text-gray-100">
-            {slot.title}
-          </h4>
+          {/* A slot with no title renders no heading at all: an empty <h4> still took
+              a line, leaving a stray gap above the upload area. */}
+          {slot.title ? (
+            <h4 className="font-medium text-sm dark:text-gray-100">
+              {slot.title}
+              {showRequiredMark ? (
+                <span className="ml-0.5 text-red-500">*</span>
+              ) : null}
+            </h4>
+          ) : null}
           {editableDescription ? (
             <div className="mt-1">
               {isEditingDescription ? (
@@ -500,7 +586,9 @@ export function BrandImageUpload({
           ) : (
             slot.description &&
             slot.description.trim() && (
-              <p className="text-xs text-muted-foreground mt-1">{slot.description}</p>
+              <p className="text-xs text-muted-foreground mt-1">
+                {slot.description}
+              </p>
             )
           )}
         </div>
@@ -508,25 +596,31 @@ export function BrandImageUpload({
       </div>
 
       <div
-        className={`relative overflow-hidden border-2 border-dashed rounded-lg p-4 text-center transition-all duration-300 ${isDragOver
-          ? "border-accent-blue bg-accent-blue/5"
-          : isHighlighted
+        className={`relative overflow-hidden border-2 border-dashed rounded-lg p-4 text-center transition-all duration-300 ${
+          isDragOver
+            ? "border-accent-blue bg-accent-blue/5"
+            : isHighlighted
             ? "border-blue-500/50 bg-white dark:bg-gray-800 scale-[1.02] shadow-sm"
             : "border-gray-300 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500"
-          }`}
+        }`}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         onMouseDown={() => onFocus?.()}
       >
-        {isUploading && (
+        {isUploading && !previewIsInline && (
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/70 dark:bg-gray-900/70 rounded-lg backdrop-blur-[1px]">
             <Loader2 className="w-6 h-6 animate-spin text-accent-blue" />
           </div>
         )}
         {currentImage ? (
           <div className="w-full">
-            <div className="relative flex flex-col md:flex-row items-center gap-4 p-4 rounded-xl bg-muted/20 border border-gray-200 dark:border-gray-700">
+            {/* A column at every width: the preview takes its own row and the actions sit
+                beneath it. Deliberately no `md:flex-row` — sharing a row on desktop would
+                need `md:!flex-row` to survive @uploadthing/react's prebuilt sheet (imported
+                by app/layout.tsx), which ships an unprefixed `.flex-col` that lands after
+                Tailwind's output in the dev server and silently beat the responsive rule. */}
+            <div className="relative flex flex-col items-center gap-4 p-4 rounded-xl bg-muted/20 border border-gray-200 dark:border-gray-700">
               {/* Preview Column */}
               <div className="flex items-center justify-center flex-shrink-0">
                 <div
@@ -539,6 +633,24 @@ export function BrandImageUpload({
                         // positioned loading spinner inside it.
                         "flex items-center justify-center w-[300px] max-w-full h-[150px] rounded-xl"
                   }`}
+                  // A slot that declares a preview ratio gets a box of that shape, so the
+                  // card previews the *crop* — a 9:10 box for the Featured Image, showing
+                  // the same framing the portal places — instead of a letterboxed whole
+                  // image. `previewAspectRatio` was declared on the slot and passed by
+                  // every caller, but never read, so every slot's preview stayed a fixed
+                  // landscape 300×150 and a cropped 9:10 image read as "not cropped".
+                  // `max-w-full` still caps the wide slots (hero, banner), where the ratio
+                  // then yields to the card width and the 150px height stands.
+                  style={
+                    universalModalType === "headshot" ||
+                    !slot.previewAspectRatio
+                      ? undefined
+                      : {
+                          height: "150px",
+                          width: "auto",
+                          aspectRatio: String(slot.previewAspectRatio),
+                        }
+                  }
                 >
                   {previewSrc ? (
                     <>
@@ -559,8 +671,13 @@ export function BrandImageUpload({
                           universalModalType === "headshot"
                             ? "h-full w-full object-cover rounded-full"
                             : previewObjectFit === "cover"
-                              ? "w-full h-full object-cover"
-                              : "object-contain"
+                            ? "w-full h-full object-cover"
+                            : // `contain` is deliberate for marks — the company logo
+                              // must sit whole inside its box, and covering a square
+                              // frame crops its sides, which reads as "zoomed in".
+                              // Photo slots ask for `cover` themselves; their shaped
+                              // box already matches the crop, so it fills either way.
+                              "object-contain"
                         } ${isPreviewLoading ? "opacity-0" : "opacity-100"}`}
                       />
                       {isPreviewLoading && (
@@ -570,57 +687,58 @@ export function BrandImageUpload({
                       )}
                     </>
                   ) : isStoredR2Key ? (
-                    <div className="absolute inset-0 flex items-center justify-center animate-pulse bg-muted/50" aria-hidden>
+                    <div
+                      className="absolute inset-0 flex items-center justify-center animate-pulse bg-muted/50"
+                      aria-hidden
+                    >
                       <Loader2 className="h-6 w-6 animate-spin text-accent-blue" />
                     </div>
                   ) : null}
                 </div>
               </div>
 
-              {/* Controls Column */}
-              <div className="flex flex-col items-center md:items-start gap-3 flex-1 min-w-0">
-                <p className="text-xs font-bold text-foreground break-words truncate text-center md:text-left w-full">
-                  {currentImage.fileName}
-                </p>
+              {/* Controls Column — the file's own name, then the three actions, beneath
+                  the preview and centred under it. The name leads the column again: a
+                  preview shows *an* image but not which file it came from, and the name
+                  carried here is the advisor's own upload (or "Default image" for a
+                  gallery pick) — see lib/image-editor-file-name.ts. */}
+              <div className="flex w-full flex-col items-center gap-3 flex-1 min-w-0">
+                {currentImage.fileName && (
+                  <p
+                    className="max-w-full truncate text-xs text-gray-500 dark:text-gray-400"
+                    title={currentImage.fileName}
+                  >
+                    {currentImage.fileName}
+                  </p>
+                )}
 
-                {/* Edit · New Image · Delete, in one row for every logo /
-                    headshot / background preview. Edit works in both modes:
+                {/* Edit · New Image · Delete — one row that shrinks rather than
+                    wraps; see `ImageActionsRow`. Edit works in both modes:
                     internally it opens this component's modal, and with
                     `renderModalOutside` the existing state-sync effect hands the
                     open request to the parent that owns the modal. */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
+                <ImageActionsRow
+                  onEdit={handleEditClickWithModal}
+                  onNewImage={handleUploadClick}
+                  onDelete={handleRemove}
+                  editDisabled={isRemoving}
+                  newImageDisabled={isRemoving}
+                  deleteDisabled={isRemoving}
+                  isDeleting={isRemoving}
+                />
+                {hasLibrary && (
+                  <Button
                     type="button"
-                    onClick={handleEditClickWithModal}
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setIsLibraryPickerOpen(true)}
                     disabled={isRemoving}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-gray-50 dark:bg-gray-700/40 border border-gray-200 dark:border-gray-600 rounded-full hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+                    className="border-neutral-300 bg-white text-foreground shadow-sm hover:border-accent-blue hover:bg-accent-blue/5 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:border-accent-blue dark:hover:bg-accent-blue/10"
                   >
-                    <Pencil className="w-3.5 h-3.5" />
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleUploadClick}
-                    disabled={isRemoving}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent-blue dark:text-accent-blue bg-accent-blue-light dark:bg-accent-blue/15 border border-accent-blue/30 dark:border-accent-blue/50 rounded-full hover:bg-accent-blue/10 dark:hover:bg-accent-blue/25 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    New Image
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleRemove}
-                    disabled={isRemoving}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-full hover:bg-red-100 dark:hover:bg-red-900/50 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
-                  >
-                    {isRemoving ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <X className="w-3.5 h-3.5" />
-                    )}
-                    {isRemoving ? "Deleting..." : "Delete"}
-                  </button>
-                </div>
+                    <Library className="w-4 h-4 mr-1.5" />
+                    Choose from My Library
+                  </Button>
+                )}
               </div>
             </div>
           </div>
@@ -628,11 +746,17 @@ export function BrandImageUpload({
           <div className="space-y-3">
             <Upload className="w-6 h-6 mx-auto text-gray-400 dark:text-gray-500" />
             <div>
-              <p className="text-sm text-gray-600 dark:text-gray-300">No file selected</p>
+              <p className="text-sm text-gray-600 dark:text-gray-300">
+                No file selected
+              </p>
               <p className="text-xs text-gray-500 dark:text-gray-400">
-                Recommended: {slot.recommendedSize} • Accepted: {slot.accept} •
-                Max
-                {maxFileSize} MB
+                {slot.helperText ?? (
+                  <>
+                    Recommended: {slot.recommendedSize} • Accepted:{" "}
+                    {slot.accept} • Max
+                    {maxFileSize} MB
+                  </>
+                )}
               </p>
               <p className="text-xs text-accent-blue mt-1">
                 Drag & drop an image (or a .zip) here, or choose a file below
@@ -649,6 +773,19 @@ export function BrandImageUpload({
               Choose File
             </Button>
 
+            {hasLibrary && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsLibraryPickerOpen(true)}
+                className="mt-2 border-neutral-300 bg-white text-foreground shadow-sm hover:border-accent-blue hover:bg-accent-blue/5 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:border-accent-blue dark:hover:bg-accent-blue/10"
+              >
+                <Library className="w-4 h-4 mr-1.5" />
+                Choose from My Library
+              </Button>
+            )}
+
             {slot.defaultPhoteButton && onDefaultPhotoClick && (
               <Button
                 type="button"
@@ -658,7 +795,7 @@ export function BrandImageUpload({
                 className="mt-2"
               >
                 <Plus className="w-4 h-4 mr-1" />
-                add default photo
+                Choose Default Image
               </Button>
             )}
           </div>
@@ -692,10 +829,14 @@ export function BrandImageUpload({
         />
       )}
 
-      {/* ZIP file picker — shown when a dropped .zip contains multiple images */}
+      {/* ZIP file picker — shown when a dropped .zip contains multiple images,
+          with the saved library offered alongside so a previous archive's images
+          are one click away. */}
       <ZipFilePickerModal
         open={isZipPickerOpen}
         files={pendingZipImages ?? []}
+        libraryKind="image"
+        otherKindFiles={pendingZipDocuments}
         multiple={false}
         onSelect={(files) => {
           const f = files[0];
@@ -707,7 +848,24 @@ export function BrandImageUpload({
             if (prev) revokeZipImagePreviews(prev);
             return null;
           });
+          setPendingZipDocuments([]);
         }}
+      />
+
+      {/* Saved-library picker — opened directly, with no .zip in hand. */}
+      <ZipFilePickerModal
+        open={isLibraryPickerOpen}
+        files={[]}
+        libraryKind="image"
+        title="Choose from your library"
+        description="Images you kept from a previous .zip folder. Pick one to use here."
+        multiple={false}
+        onSelect={(files) => {
+          const f = files[0];
+          setIsLibraryPickerOpen(false);
+          if (f) processImageFile(f.file);
+        }}
+        onClose={() => setIsLibraryPickerOpen(false)}
       />
     </div>
   );

@@ -14,10 +14,19 @@ import { toR2BrandingKey, getR2ObjectProxyUrl } from "@/lib/branding-image-url";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useBrandingImageUrl } from "@/hooks/useBrandingImageUrl";
 import { Button } from "@/components/ui/button";
+import {
+  THUMBNAIL_GUIDE_WIDTH,
+  THUMBNAIL_GUIDE_HEIGHT,
+  THUMBNAIL_EXPORT_SCALE,
+  FEATURED_IMAGE_HELPER_TEXT,
+} from "../constants/brand-image-guides";
+// Shared with the Edit Plan preview panel, which reopens a saved hero image the same
+// way — one resolver, so an R2 key is resolved identically wherever an editor opens.
+import { resolveBrandImageUrl } from "./utils/image-utils";
 
 interface BrandImagesSectionProps {
   brandImages: BrandImagesData;
-  onBrandImagesChange: (brandImages: BrandImagesData) => void;
+  onBrandImagesChange: (brandImages: BrandImagesData) => void | Promise<void>;
   errorFields?: string[];
   validationErrors?: Record<string, string[]>;
   visibleSlots?: (keyof BrandImagesData)[]; // Optional: filter which slots to show
@@ -28,14 +37,23 @@ interface BrandImagesSectionProps {
   /** Optional curated images shown in the "Choose a Default Image" modal. When
    *  omitted, the benefit-hub default backgrounds are used. */
   galleryImages?: GalleryBackground[];
+  /**
+   * Show the "Preview in News & Events Header" button and its mock-up dialog.
+   *
+   * On by default (the Create Plan wizard and Edit Client, where nothing else
+   * shows the finished page). The portal's Editing Panel turns it OFF: the live
+   * News & Events page is already beside the panel, so a second, static mock-up
+   * is noise.
+   */
+  showNewsEventsPreview?: boolean;
 }
 
 const BRAND_IMAGE_SLOTS = [
   {
     key: "header" as keyof BrandImagesData,
-    title: "Background Image",
+    title: "Hero Banner Image",
     description:
-      "This image displays in the header background of your Employee Benefits Hub. Upload a wide hero image for best results. If not uploading a picture, the Square Thumbnail will be used.",
+      "The large banner at the top of your Benefits Hub homepage, behind the welcome message. If none is uploaded, the Featured Image is used.",
     recommendedSize: "1920×1080 px",
     defaultPhoteButton: true,
     required: false,
@@ -45,29 +63,59 @@ const BRAND_IMAGE_SLOTS = [
   },
   {
     key: "thumbnail" as keyof BrandImagesData,
-    title: "Square Thumbnail",
+    title: "Featured Image",
     description:
-      "This image is used in square thumbnail placements across your Employee Hub. Upload a centered image with space around the edges.",
-    recommendedSize: "900×900 px",
+      "Appears beside the company introduction on your Benefits Hub homepage and in card and preview placements",
+    recommendedSize: "900×1000 px",
+    // The one slot whose recommendation is more than a pixel size, so it states the
+    // shape and the minimum itself instead of the composed default line.
+    helperText: FEATURED_IMAGE_HELPER_TEXT,
     previewText: "Preview thumb",
     defaultPhoteButton: true,
     required: true,
     accept: ".png,.jpg,.jpeg,.webp",
-    previewAspectRatio: 1,
-    previewLabel: "Thumbnail preview (1:1)",
+    previewAspectRatio: 9 / 10,
+    previewLabel: "Featured preview (9:10)",
   },
   {
     key: "secondaryBanner" as keyof BrandImagesData,
-    title: "Secondary Banner",
-    description: "Used for the Header background image for the News & Events page.",
-    recommendedSize: "1600×600 px",
+    title: "Page Image Header",
+    description:
+      "Used as the header background on interior Benefits Hub pages, such as News & Events, where it fills a 400 px tall band across the page. If none is uploaded, the Hero Banner Image is used.",
+    // The News & Events hero is `h-[400px]` across a 1440px desktop, so the
+    // recommendation and the preview both use that band (18:5) rather than a
+    // 16:9 photo — the advisor is cropping a banner, not a picture.
+    recommendedSize: "1440×400 px",
     required: false,
     accept: ".png,.jpg,.jpeg,.webp",
     defaultPhoteButton: true,
+    previewAspectRatio: 1440 / 400,
+    previewLabel: "Page header preview (18:5)",
+  },
+  {
+    key: "employeeResourcesHero" as keyof BrandImagesData,
+    title: "Employee Resources Header",
+    description:
+      "The header band on the Employee Resources page, and only that page. If none is uploaded, the page uses its own bundled default.",
+    recommendedSize: "1600×600 px",
+    required: false,
+    accept: ".png,.jpg,.jpeg,.webp",
+    // Same upload / Choose Default Image / crop flow as the other slots.
+    defaultPhoteButton: true,
     previewAspectRatio: 16 / 9,
-    previewLabel: "Banner preview (16:9)",
+    previewLabel: "Header preview (16:9)",
   },
 ];
+
+/**
+ * The Page Image Header's crop guide.
+ *
+ * 580 × 161 is 18:5 — the News & Events hero band itself (`h-[400px]` across a
+ * 1440px desktop) — so the rectangle the advisor drags is exactly what the page
+ * will show. The Hero Banner Image keeps its own 580 × 240 guide.
+ */
+const SECONDARY_BANNER_GUIDE_WIDTH = 580;
+const SECONDARY_BANNER_GUIDE_HEIGHT = 161;
 
 export function BrandImagesSection({
   brandImages,
@@ -78,6 +126,7 @@ export function BrandImagesSection({
   logoUrl,
   companyName,
   galleryImages,
+  showNewsEventsPreview = true,
 }: BrandImagesSectionProps) {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [activeSlotKey, setActiveSlotKey] = useState<
@@ -93,6 +142,17 @@ export function BrandImagesSection({
     slotKey: keyof BrandImagesData;
     data: BrandImageData;
   } | null>(null);
+  /**
+   * Which slot's crop is still being saved.
+   *
+   * The editor modal closes as soon as the crop is exported, but the R2 upload and
+   * the proxy preload still have to finish, so the card needs its own spinner for
+   * that window — the same overlay Create Plan's Featured Image card shows from
+   * `isThumbnailUploading`.
+   */
+  const [uploadingSlotKey, setUploadingSlotKey] = useState<
+    keyof BrandImagesData | null
+  >(null);
   const [newsEventsPreviewOpen, setNewsEventsPreviewOpen] = useState(false);
 
   // Resolve the secondary banner image for the News & Events header preview
@@ -145,19 +205,34 @@ export function BrandImagesSection({
     };
     await onBrandImagesChange(updatedBrandImages);
 
-    // Open the combined preview dialog
-    setNewsEventsPreviewOpen(true);
+    // Open the combined preview dialog, where the host wants one.
+    if (showNewsEventsPreview) setNewsEventsPreviewOpen(true);
   };
 
+  /**
+   * Open the crop editor on an ALREADY-stored image.
+   *
+   * The stored value is an R2 KEY (`org/…/uploads/branding/…`), which neither `<img>`
+   * nor Fabric can load — the browser resolves it as a relative path and 404s. Handing
+   * it over unresolved is what produced a broken preview and an empty canvas when Hero
+   * Banner Image / Featured Image were reopened for editing; the page header image's own
+   * preview button had already worked around it locally, which is why only that slot
+   * behaved. Resolve the three URL fields the editor reads; anything already loadable
+   * (`data:`, `blob:`, `http…`) passes through untouched.
+   */
   const handleEditClick = (slotKey: keyof BrandImagesData) => {
     const currentImage = brandImages?.[slotKey];
-    if (currentImage) {
-      setPendingImageData({
-        slotKey,
-        data: currentImage,
-      });
-      setIsModalOpen(true);
-    }
+    if (!currentImage) return;
+    setPendingImageData({
+      slotKey,
+      data: {
+        ...currentImage,
+        url: resolveBrandImageUrl(currentImage.url),
+        originalUrl: resolveBrandImageUrl(currentImage.originalUrl) || undefined,
+        previewUrl: resolveBrandImageUrl(currentImage.previewUrl) || undefined,
+      },
+    });
+    setIsModalOpen(true);
   };
 
   const handleFileSelectForEdit = (
@@ -168,18 +243,36 @@ export function BrandImagesSection({
     setIsModalOpen(true);
   };
 
+  /**
+   * Save a finished crop.
+   *
+   * Deliberately fire-and-forget: `SimpleImageEditorModal` awaits this handler and then
+   * keeps its own Save-button spinner up for another 500ms before closing, so returning
+   * the upload promise left the modal open — and spinning — for the whole R2 round-trip,
+   * which meant the card's loading state was never visible. Create Plan's save handler is
+   * synchronous for the same reason: the editor closes as soon as the crop is exported,
+   * and the CARD carries the loading state while the upload finishes.
+   */
   const handleModalSave = (
     value: string,
     fileName: string,
     cropData?: import("@/components/ui/simple-image-editor-modal").CropMetadata,
-  ): Promise<void> => {
+  ): void => {
     if (!pendingImageData) {
       setIsModalOpen(false);
       setPendingImageData(null);
-      return Promise.resolve();
+      return;
     }
 
-    return new Promise<void>((resolve) => {
+    void new Promise<void>((resolve) => {
+      // Spinner on the card for the upload that follows the export, matching Create
+      // Plan's `isThumbnailUploading`.
+      setUploadingSlotKey(pendingImageData.slotKey);
+      const finish = () => {
+        setUploadingSlotKey(null);
+        resolve();
+      };
+
       // Load image to get updated dimensions after editing
       const img = new Image();
       img.onload = async () => {
@@ -187,7 +280,7 @@ export function BrandImagesSection({
           (s) => s.key === pendingImageData.slotKey,
         );
         if (!slot) {
-          resolve();
+          finish();
           return;
         }
 
@@ -220,9 +313,11 @@ export function BrandImagesSection({
           },
         };
 
-        // Await the parent's async chain (R2 upload + state update)
-        // before resolving — this keeps the modal spinner alive
+        // The card spinner stops the moment the upload lands — the same point Create
+        // Plan clears `isThumbnailUploading`. The proxy preload below is not part of the
+        // loading state; it keeps running unwatched.
         await onBrandImagesChange(updatedBrandImages);
+        setUploadingSlotKey(null);
 
         // Read final R2 URLs from the store (handleBrandImagesChange
         // replaced the data URLs with R2 keys internally) and preload
@@ -235,7 +330,7 @@ export function BrandImagesSection({
         const preloads: Promise<void>[] = [];
         if (finalBrandImages) {
           const slotsToCheck: (keyof BrandImagesData)[] = [
-            "header", "thumbnail", "secondaryBanner", "favicon",
+            "header", "thumbnail", "secondaryBanner", "employeeResourcesHero", "favicon",
           ];
           for (const key of slotsToCheck) {
             const img = finalBrandImages[key];
@@ -262,7 +357,10 @@ export function BrandImagesSection({
         // When editing a secondary banner from the preview dialog,
         // re-open the preview after saving so the user sees the
         // adjusted image immediately.
-        if (pendingImageData.slotKey === "secondaryBanner") {
+        if (
+          showNewsEventsPreview &&
+          pendingImageData.slotKey === "secondaryBanner"
+        ) {
           setNewsEventsPreviewOpen(true);
         }
 
@@ -285,7 +383,7 @@ export function BrandImagesSection({
           },
         };
         await onBrandImagesChange(updatedBrandImages);
-        resolve();
+        finish();
       };
 
       img.src = value;
@@ -364,6 +462,8 @@ export function BrandImagesSection({
                   handleImageChange(slot.key, imageData)
                 }
                 onImageRemove={() => handleImageRemove(slot.key)}
+                // Card spinner while this slot's crop is uploaded and persisted.
+                isUploading={uploadingSlotKey === slot.key}
                 previewObjectFit={
                   slot.key === "header" ? "cover" : "contain"
                 }
@@ -373,11 +473,17 @@ export function BrandImagesSection({
                   setGalleryOpen(true);
                 }}
                 onEditClick={() => {
-                  if (isSecondaryBanner && currentImage) {
+                  if (
+                    isSecondaryBanner &&
+                    currentImage &&
+                    showNewsEventsPreview
+                  ) {
                     // For secondary banner, edit opens the combined preview
                     // where the user can crop/adjust while seeing the header
                     setNewsEventsPreviewOpen(true);
                   } else {
+                    // Without that mock-up (the portal Editing Panel) the same
+                    // button goes straight to the crop editor.
                     handleEditClick(slot.key);
                   }
                 }}
@@ -391,7 +497,7 @@ export function BrandImagesSection({
                   }
                 }}
                 headerAction={
-                  isSecondaryBanner && currentImage ? (
+                  isSecondaryBanner && currentImage && showNewsEventsPreview ? (
                     <Button
                       type="button"
                       variant="outline"
@@ -480,7 +586,7 @@ export function BrandImagesSection({
           // frame the default image to that slot's own guidelines before saving,
           // just like the "Crop / Adjust Image" flow. No image is applied on
           // selection; the editor's Save handler (handleModalSave) persists the
-          // final crop and, for the Secondary Banner, re-opens the News &
+          // final crop and, for the Page Image Header, re-opens the News &
           // Events preview afterwards.
           let displayUrl = url;
           let displayWidth = 0;
@@ -506,22 +612,26 @@ export function BrandImagesSection({
 
       {pendingImageData && (
         <SimpleImageEditorModal
+          // One modal, so its title and button have to carry the same names the
+          // cards above use — the slot titles in `BRAND_IMAGE_SLOTS`.
           modalTitle={
             pendingImageData.slotKey === "header"
-              ? "Background image"
+              ? "Hero Banner Image"
               : pendingImageData.slotKey === "thumbnail"
-              ? "Thumbnail image"
+              ? "Featured Image"
               : pendingImageData.slotKey === "secondaryBanner"
-              ? "Banner image"
+              ? "Page Image Header"
               : pendingImageData.slotKey === "favicon"
               ? "Favicon"
-              : "Background image"
+              : "Image"
           }
           modalDescription={
             pendingImageData.slotKey === "header"
-              ? "This image displays in the header background of your Employee Benefits Hub. Upload a wide hero image for best results. If not uploading, the Square Thumbnail will be used."
+              ? "This image displays in the header background of your Employee Benefits Hub. Upload a wide hero image for best results. If not uploading, the Featured Image will be used."
               : pendingImageData.slotKey === "thumbnail"
-              ? "This image is used in square thumbnail placements across your Employee Hub. Upload a centered image with space around the edges."
+              ? "This image appears beside the company introduction on your Benefits Hub homepage and in card and preview placements. Upload a centered image with space around the edges."
+              : pendingImageData.slotKey === "secondaryBanner"
+              ? "Used as the header background on interior Benefits Hub pages, such as News & Events. If none is uploaded, the Hero Banner Image is used."
               : "Upload and edit your image."
           }
           value={pendingImageData.data.url || ""}
@@ -534,11 +644,11 @@ export function BrandImagesSection({
           onClose={handleModalClose}
           saveButtonText={
             pendingImageData.slotKey === "header"
-              ? "Save Background"
+              ? "Save Hero Banner Image"
               : pendingImageData.slotKey === "thumbnail"
-              ? "Save Thumbnail"
+              ? "Save Featured Image"
               : pendingImageData.slotKey === "secondaryBanner"
-              ? "Save Banner"
+              ? "Save Page Image Header"
               : pendingImageData.slotKey === "favicon"
               ? "Save Icon"
               : "Save Image"
@@ -563,27 +673,40 @@ export function BrandImagesSection({
           // export at high resolution. The editing canvas is small (~580px
           // guideline), so without exportScale the saved crop is ~580px and
           // looks grainy when stretched across a full-screen banner.
+          // The Featured Image (thumbnail) guide frame is 396×440 on screen, so the
+          // crop is scaled up to the 900×1000 the slot recommends — otherwise the
+          // saved crop is far smaller (and softer) than the default image it
+          // replaces. Full-bleed slots carry their own multiplier for the same
+          // reason.
           exportScale={
             pendingImageData.slotKey === "header" ||
             pendingImageData.slotKey === "secondaryBanner"
               ? 3.5
+              : pendingImageData.slotKey === "thumbnail"
+              ? THUMBNAIL_EXPORT_SCALE
               : 1
           }
+          // The Featured Image (the "thumbnail" slot) is a 9:10 portrait, so its two
+          // axes take the pair from `constants/brand-image-guides` instead of one
+          // shared size — the saved crop IS the guide rectangle, so the ratio has to
+          // be expressed there, and all three croppers of this slot read it from there.
           guidelineWidth={
             pendingImageData.slotKey === "thumbnail"
-              ? 400
-              : pendingImageData.slotKey === "header" ||
-                pendingImageData.slotKey === "secondaryBanner"
-              ? 580
-              : 300
+              ? THUMBNAIL_GUIDE_WIDTH
+              : pendingImageData.slotKey === "secondaryBanner"
+                ? SECONDARY_BANNER_GUIDE_WIDTH
+                : pendingImageData.slotKey === "header"
+                  ? 580
+                  : 300
           }
           guidelineHeight={
             pendingImageData.slotKey === "thumbnail"
-              ? 450
-              : pendingImageData.slotKey === "header" ||
-                pendingImageData.slotKey === "secondaryBanner"
-              ? 240
-              : 300
+              ? THUMBNAIL_GUIDE_HEIGHT
+              : pendingImageData.slotKey === "secondaryBanner"
+                ? SECONDARY_BANNER_GUIDE_HEIGHT
+                : pendingImageData.slotKey === "header"
+                  ? 240
+                  : 300
           }
           guidelinePadding={20}
           canvasOverlay={
@@ -604,7 +727,9 @@ export function BrandImagesSection({
         />
       )}
 
-      {/* News & Events Header Preview Dialog */}
+      {/* News & Events Header Preview Dialog — omitted when the host shows the
+          real page instead (the portal's Editing Panel). */}
+      {showNewsEventsPreview && (
       <Dialog open={newsEventsPreviewOpen} onOpenChange={setNewsEventsPreviewOpen}>
         {/* `portal-root` forces Light Mode regardless of the dashboard dark theme —
             the preview must look like the (always-light) employee portal. */}
@@ -649,9 +774,10 @@ export function BrandImagesSection({
               </nav>
             </div>
 
-            {/* Header — matches the 1008×350 px ratio of the News & Events
-                 header section (1008/350 ≈ 2.88:1). */}
-            <div className="relative w-full aspect-[72/25] overflow-hidden">
+            {/* Header — the News & Events hero's own band: `h-[400px]` across a
+                1440px desktop, i.e. 18:5. Same ratio as the slot card's preview
+                and the crop guide, so all three show what the page shows. */}
+            <div className="relative w-full aspect-[18/5] overflow-hidden">
               {/* Background image */}
               {resolvedSecondaryBannerUrl ? (
                 <img
@@ -686,29 +812,20 @@ export function BrandImagesSection({
                 onClick={() => {
                   const currentImage = brandImages?.secondaryBanner;
                   if (currentImage) {
-                    // The image URL may be an R2 key (org/…/branding/…)
-                    // which <img> cannot load directly.  Resolve it
-                    // to a displayable proxy URL before handing it to
-                    // SimpleImageEditorModal.
-                    const resolveUrl = (raw: string | undefined): string => {
-                      if (!raw) return "";
-                      const r2Key = toR2BrandingKey(raw);
-                      if (r2Key) {
-                        const proxy = getR2ObjectProxyUrl(r2Key);
-                        if (proxy) return proxy;
-                      }
-                      return raw;
-                    };
-
+                    // Same R2-key resolution as `handleEditClick` — see
+                    // `resolveBrandImageUrl` for why the raw stored value cannot be
+                    // handed straight to SimpleImageEditorModal.
                     setPendingImageData({
                       slotKey: "secondaryBanner",
                       data: {
                         ...currentImage,
-                        url: resolveUrl(currentImage.url),
+                        url: resolveBrandImageUrl(currentImage.url),
                         originalUrl:
-                          resolveUrl(currentImage.originalUrl) || undefined,
+                          resolveBrandImageUrl(currentImage.originalUrl) ||
+                          undefined,
                         previewUrl:
-                          resolveUrl(currentImage.previewUrl) || undefined,
+                          resolveBrandImageUrl(currentImage.previewUrl) ||
+                          undefined,
                       },
                     });
                     setIsModalOpen(true);
@@ -724,12 +841,13 @@ export function BrandImagesSection({
                 onClick={() => setNewsEventsPreviewOpen(false)}
               >
                 <CheckCircle className="w-4 h-4 mr-2" />
-                Save Banner
+                Save Page Image Header
               </Button>
             </div>
           </div>
         </DialogContent>
       </Dialog>
+      )}
     </Card>
   );
 }

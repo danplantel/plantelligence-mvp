@@ -8,8 +8,11 @@ import {
   isWizardTransitionActive,
   enqueueDraftSave,
 } from "@/lib/new-client-wizard-store";
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
+import { useAutosave } from "@/hooks/useAutosave";
+import type { SaveStatus } from "@/components/layout/save-status-badge";
+import { HeaderSaveStatus } from "@/components/layout/header-save-status";
 import { toast } from "sonner";
 import {
   NewClientStep1,
@@ -23,20 +26,44 @@ import { useNavigateAwayGuard } from "@/hooks/use-navigate-away-guard";
 import { NavigateAwayWarningDialog } from "@/components/ui/navigate-away-warning-dialog";
 import { ResumeOrNewPlanDialog } from "@/components/ui/resume-or-new-plan-dialog";
 import { useRouter } from "next/navigation";
-import { getBenefitsHubOpenPortalUrl } from "@/lib/marketing/hub-url";
+import { useSession } from "next-auth/react";
+import { consumePendingDraftSelection } from "@/lib/draft-utils";
+import {
+  clearWizardBrowserState,
+  formatSavedAt,
+  hasMeaningfulLocalWork,
+  lookupDraft,
+  peekPendingDraftId,
+  readLocalSavedAt,
+  rememberWizardOwner,
+  wizardBlobBelongsTo,
+} from "@/lib/new-client-wizard-resume";
 
 export default function NewClientPage() {
   const router = useRouter();
   const { setTitle } = usePageTitleContext();
+  // The signed-in user, needed to attribute the browser-side wizard snapshot to its owner.
+  const { data: session, status: sessionStatus } = useSession();
+  const sessionUserId = session?.user?.id ?? null;
   const [isLoading, setIsLoading] = useState(false);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [showSavingDialog, setShowSavingDialog] = useState(false);
-  const [showSuccessDialog, setShowSuccessDialog] = useState(false);
-  const [successPortalUrl, setSuccessPortalUrl] = useState("");
-  // The just-created plan/client id, captured when the wizard completes so the
-  // success actions (e.g. "Create Benefit") can deep-link even if the store is
-  // reset/cleared after completion.
-  const [successPlanId, setSuccessPlanId] = useState("");
+  // The automatic write is in flight — drives the "Saving…" status badge.
+  const [isAutosaving, setIsAutosaving] = useState(false);
+  // The last automatic write failed. The draft is kept; the badge says so.
+  const [autosaveFailed, setAutosaveFailed] = useState(false);
+  // The automatic write met a plan-name clash. Advancing (Next / Complete Setup)
+  // raises the wizard's conflict dialog, so this is a paused state, not an error.
+  const [autosaveNameConflict, setAutosaveNameConflict] = useState(false);
+  // Signature (JSON) of `stepData` as of the last load/save. The leave guard compares
+  // against it so a state identical to what was last saved never prompts.
+  const [savedSignature, setSavedSignature] = useState<string | null>(null);
+  // Bumped by the store on every successful save; watched to re-baseline.
+  const draftSaveCount = useNewClientWizardStore((s) => s.draftSaveCount);
+  // True once initialization has loaded the draft row from the server (either the
+  // View-Plans hand-off or a refresh whose snapshot still pointed at the row), so
+  // the resume dialog does not fetch it twice.
+  const resumedFromServerRef = useRef(false);
   const {
     currentStep,
     totalSteps,
@@ -57,11 +84,11 @@ export default function NewClientPage() {
     updateCurrentStep,
     errorFields,
   } = useNewClientWizardStore();
-// ── Resume-or-new-plan dialog state ───────────────────────────────────
-const [showResumeDialog, setShowResumeDialog] = useState(false);
-const [resumePlanName, setResumePlanName] = useState("");
-const [resumeSavedAt, setResumeSavedAt] = useState("");
 
+  // ── Resume-or-new-plan dialog state ───────────────────────────────────
+  const [showResumeDialog, setShowResumeDialog] = useState(false);
+  const [resumePlanName, setResumePlanName] = useState("");
+  const [resumeSavedAt, setResumeSavedAt] = useState("");
 
   const handleDiscardLeaveCreatePlan = useCallback(async () => {
     const draftClientId = useNewClientWizardStore.getState().draftClientId;
@@ -74,7 +101,10 @@ const [resumeSavedAt, setResumeSavedAt] = useState("");
       });
       if (!res.ok && res.status !== 404) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
-        console.error("Failed to delete draft client:", data.error || res.statusText);
+        console.error(
+          "Failed to delete draft client:",
+          data.error || res.statusText,
+        );
       } else if (res.ok) {
         toast.success("Draft plan deleted");
       }
@@ -94,95 +124,200 @@ const [resumeSavedAt, setResumeSavedAt] = useState("");
     setTitle("Create Plan");
   }, [setTitle]);
 
+  /**
+   * One string that changes whenever anything the draft writes changes — the
+   * same signature shape Edit Client uses, so image/file edits are visible even
+   * though `JSON.stringify` would flatten a `File` to `{}`.
+   */
+  const draftSignature = useMemo(() => draftSignatureOf(stepData), [stepData]);
+
   // ── Initialization ─────────────────────────────────────────────────────
-  // On mount, detect any in-progress draft (server-side via sessionStorage or
-  // client-side via Zustand persist rehydration).  If found, load its metadata
-  // and show the resume-or-new-plan dialog instead of auto-resuming.
+  // Whether to offer resuming a draft is decided by the SERVER, never by browser storage.
+  // See lib/new-client-wizard-resume.ts for the reasoning; the short version is that a draft
+  // is a row, and a browser snapshot is only a cache of typing.
+  //
+  // Two browser-side candidates are considered, and BOTH are verified against
+  // `/api/clients/:id` before anything is shown:
+  //
+  //   1. a hand-off pointer from View Plans (sessionStorage), and
+  //   2. the rehydrated snapshot's own `draftClientId`.
+  //
+  // Consequences worth knowing:
+  //   - An empty database can no longer produce a resume prompt: the snapshot may remember a
+  //     draft id, but the verification below finds no row and clears it.
+  //   - Local typing with no server draft is NOT a plan, so it no longer raises the dialog.
+  //   - Local state is discarded only when the server says the draft is gone — never on a
+  //     network error, which would throw away real work.
   useEffect(() => {
+    // Ownership cannot be judged without a user id, and evaluating the gate with an unknown
+    // id would clear every snapshot on every load. Wait for the session to resolve.
+    if (sessionStatus === "loading") return;
+
     let cancelled = false;
+
+    /** Reset local state and open a fresh server session. */
+    const startFresh = async (): Promise<void> => {
+      resetWizard();
+      await createNewSession();
+      // Seeding advisor defaults reads the (slow) /api/profile. Don't hold the
+      // "Loading Your Plan" spinner for it — render now and let the defaults fill in.
+      void seedAdvisorDefaultsFromProfile();
+    };
 
     const initializeWizard = async () => {
       setIsInitialLoading(true);
       try {
-        const pendingDraftId =
-          typeof window !== "undefined"
-            ? window.sessionStorage.getItem("plantelligence:selectedDraftId")
-            : null;
+        // ── Ownership gate ──
+        // The snapshot is keyed by browser, not by user, so establish whose work it is
+        // BEFORE rehydrating it. An unattributable or foreign snapshot is discarded rather
+        // than adopted — adopting one is how a second advisor on the same machine inherits
+        // the first advisor's company name, contacts and images.
+        if (!wizardBlobBelongsTo(sessionUserId)) {
+          clearWizardBrowserState();
+        }
+        rememberWizardOwner(sessionUserId);
 
-        let hasExistingData = false;
-        let planName = "";
-
+        // ── 1. Hand-off pointer from View Plans ──
+        const pendingDraftId = peekPendingDraftId();
         if (pendingDraftId) {
-          // Load draft data so the dialog can show the company name.
-          await loadDraftById(pendingDraftId);
+          const lookup = await lookupDraft(pendingDraftId);
           if (cancelled) return;
 
-          planName =
-            useNewClientWizardStore.getState().stepData.companyBasics
-              ?.companyName || "";
-
-          // Try to fetch the server-side saved-at timestamp.
-          let savedAt = "";
-          try {
-            const draftRes = await fetch(`/api/clients/${pendingDraftId}`);
-            const draftJson = await draftRes.json();
-            const draftClient = draftJson?.data || draftJson;
-            const updatedAt: string | undefined = draftClient?.updatedAt;
-            if (updatedAt) {
-              savedAt = formatSavedAt(updatedAt);
-            }
-          } catch {
-            // Fall through — we'll try localStorage below.
+          if (lookup === "missing") {
+            // The pointer outlived the plan — deleted in View Plans, or this browser was
+            // pointed at a fresh database. Drop it instead of offering a phantom resume.
+            consumePendingDraftSelection();
+            clearWizardBrowserState();
+            await startFresh();
+            if (cancelled) return;
+            setIsInitialLoading(false);
+            return;
           }
 
-          // If the API call didn't yield a timestamp, try the companion localStorage key
-          // written by createSafeStorage.setItem on the previous page load.
-          if (!savedAt) {
-            savedAt = readLocalStorageSavedAt();
+          if (lookup === "exists") {
+            await loadDraftById(pendingDraftId);
+            resumedFromServerRef.current = true;
+            if (cancelled) return;
+
+            const planName =
+              useNewClientWizardStore.getState().stepData.companyBasics
+                ?.companyName || "";
+            setResumePlanName(planName);
+            setResumeSavedAt(await fetchDraftSavedAt(pendingDraftId));
+            setShowResumeDialog(true);
+            // isInitialLoading stays true — a dialog callback finalises.
+            return;
           }
-
-          setResumePlanName(planName);
-          setResumeSavedAt(savedAt);
-          setShowResumeDialog(true);
-          hasExistingData = true;
-
-          // Keep isInitialLoading = true — the dialog callbacks will finalise.
-          return;
+          // "unknown" — cannot tell if it exists. Fall through to the snapshot check rather
+          // than guessing, and never delete the pointer on an inconclusive answer.
         }
 
-        // No pending draft — check localStorage via persist rehydration.
+        // ── 2. The rehydrated snapshot ──
         await useNewClientWizardStore.persist.rehydrate();
         if (cancelled) return;
 
-        const sd = useNewClientWizardStore.getState().stepData;
-        hasExistingData =
-          !!sd.companyBasics?.companyName ||
-          !!sd.companyBasics?.planType?.trim() ||
-          (!!sd.welcomeStatement?.headline &&
-            sd.welcomeStatement.headline !==
-              "Welcome to the <Company Name> Benefits Hub!") ||
-          !!(sd.keyContacts?.contacts && sd.keyContacts.contacts.length > 0);
+        const state = useNewClientWizardStore.getState();
+        const localDraftId = state.draftClientId;
 
-        if (hasExistingData) {
-          planName = sd.companyBasics?.companyName || "";
-          const savedAt = readLocalStorageSavedAt();
+        if (localDraftId) {
+          const lookup = await lookupDraft(localDraftId);
+          if (cancelled) return;
 
-          setResumePlanName(planName);
-          setResumeSavedAt(savedAt);
+          if (lookup === "missing") {
+            // THE case that produced a resume prompt on a fresh database: the snapshot
+            // remembered a draft id, but no such row exists.
+            clearWizardBrowserState();
+            await startFresh();
+            if (cancelled) return;
+            setIsInitialLoading(false);
+            return;
+          }
+
+          if (lookup === "exists") {
+            // The row is the source of truth for a saved draft. The browser
+            // snapshot is only a cache of typing and can be missing or stripped
+            // (quota eviction, another tab, a refresh before the first write
+            // landed) — which is exactly how a refresh used to offer a resume
+            // that then rendered an empty form. Load the row here, under the
+            // snapshot, so the dialog names the plan and Continue cannot land
+            // on blank inputs.
+            const localSnapshot = state.stepData;
+            try {
+              const loaded = await loadDraftById(localDraftId);
+              if (loaded?.success) {
+                resumedFromServerRef.current = true;
+                const serverSnapshot =
+                  useNewClientWizardStore.getState().stepData;
+                useNewClientWizardStore.setState({
+                  stepData: mergeResumeStepData(
+                    localSnapshot,
+                    serverSnapshot,
+                  ),
+                });
+              }
+            } catch {
+              // Keep whatever the snapshot holds; the dialog still offers it.
+            }
+            if (cancelled) return;
+
+            const resumedState = useNewClientWizardStore.getState();
+            setResumePlanName(
+              resumedState.stepData.companyBasics?.companyName || "",
+            );
+            setResumeSavedAt(readLocalSavedAt());
+            setShowResumeDialog(true);
+            return;
+          }
+          // "unknown" — keep the snapshot and continue without prompting.
+        }
+
+        // ── 3. The newest server draft ──
+        // The snapshot can be gone entirely (cleared storage, a different browser,
+        // quota eviction) while the plan still exists. A draft is a row, not a blob:
+        // ask the server for the user's most recently touched Draft and offer THAT.
+        // Without this, refreshing after the snapshot was lost silently started a
+        // new plan and left the saved one stranded in View Plans.
+        const newestDraftId = await fetchLatestDraftId();
+        if (cancelled) return;
+
+        if (newestDraftId) {
+          const localSnapshot = useNewClientWizardStore.getState().stepData;
+          try {
+            const loaded = await loadDraftById(newestDraftId);
+            if (loaded?.success) {
+              resumedFromServerRef.current = true;
+              const serverSnapshot =
+                useNewClientWizardStore.getState().stepData;
+              useNewClientWizardStore.setState({
+                stepData: mergeResumeStepData(localSnapshot, serverSnapshot),
+              });
+            }
+          } catch {
+            // The row could not be re-read; the dialog still offers its id.
+          }
+          if (cancelled) return;
+
+          const resumedState = useNewClientWizardStore.getState();
+          setResumePlanName(
+            resumedState.stepData.companyBasics?.companyName || "",
+          );
+          setResumeSavedAt(await fetchDraftSavedAt(newestDraftId));
           setShowResumeDialog(true);
-
-          // Keep isInitialLoading = true — the dialog callbacks will finalise.
+          // isInitialLoading stays true — a dialog callback finalises.
           return;
         }
 
-        // No existing data at all — start a fresh session immediately.
-        resetWizard();
-        await createNewSession();
-        // Seeding advisor defaults reads the (slow) /api/profile. Don't keep the
-        // "Loading Your Plan" spinner up for it — render the wizard now and let
-        // the empty advisor defaults fill in moments later (non-blocking).
-        void seedAdvisorDefaultsFromProfile();
+        // ── 4. No server draft ──
+        // The snapshot may still hold unsaved typing (the user typed a company name but the
+        // autosave had not fired yet). That is not a plan, so no dialog — and it must not be
+        // wiped, because the server never saw it. Autosave creates the draft lazily on the
+        // next edit, which is exactly what the store's missing-session path already handles.
+        if (hasMeaningfulLocalWork(state.stepData)) {
+          setIsInitialLoading(false);
+          return;
+        }
 
+        await startFresh();
         if (cancelled) return;
         setIsInitialLoading(false);
       } catch (error) {
@@ -196,13 +331,12 @@ const [resumeSavedAt, setResumeSavedAt] = useState("");
       cancelled = true;
     };
   }, [
+    sessionStatus,
+    sessionUserId,
     createNewSession,
     resetWizard,
     loadDraftById,
     seedAdvisorDefaultsFromProfile,
-    syncCurrentStepToFirstIncomplete,
-    goToStep,
-    updateCurrentStep,
   ]);
 
   // ── Resume-dialog callbacks ────────────────────────────────────────────
@@ -239,7 +373,8 @@ const [resumeSavedAt, setResumeSavedAt] = useState("");
     // from the server by company name when missing.
     const resumeState = useNewClientWizardStore.getState();
     if (!resumeState.draftClientId) {
-      const companyName = resumeState.stepData.companyBasics?.companyName?.trim();
+      const companyName =
+        resumeState.stepData.companyBasics?.companyName?.trim();
       if (companyName) {
         try {
           const clientsRes = await fetch(
@@ -253,7 +388,9 @@ const [resumeSavedAt, setResumeSavedAt] = useState("");
             const nameLower = companyName.toLowerCase();
             const match = clientsList.find(
               (c: any) =>
-                String(c?.companyName || "").trim().toLowerCase() === nameLower,
+                String(c?.companyName || "")
+                  .trim()
+                  .toLowerCase() === nameLower,
             );
             if (match?.id) {
               useNewClientWizardStore.setState({ draftClientId: match.id });
@@ -262,6 +399,25 @@ const [resumeSavedAt, setResumeSavedAt] = useState("");
         } catch {
           // Non-blocking — save-draft's same-name draft fallback will still work.
         }
+      }
+    }
+
+    // If initialization could not load the row (a snapshot resume whose load
+    // failed, or an id just recovered by company name), fetch it now and merge
+    // it under any local typing so the saved values cannot be missing.
+    const draftToRehydrate = useNewClientWizardStore.getState().draftClientId;
+    if (draftToRehydrate && !resumedFromServerRef.current) {
+      const localSnapshot = useNewClientWizardStore.getState().stepData;
+      try {
+        const loaded = await loadDraftById(draftToRehydrate);
+        if (loaded?.success) {
+          const serverSnapshot = useNewClientWizardStore.getState().stepData;
+          useNewClientWizardStore.setState({
+            stepData: mergeResumeStepData(localSnapshot, serverSnapshot),
+          });
+        }
+      } catch {
+        // Server unreachable — the local snapshot (if any) still renders.
       }
     }
 
@@ -284,7 +440,12 @@ const [resumeSavedAt, setResumeSavedAt] = useState("");
     }
 
     setIsInitialLoading(false);
-  }, [seedAdvisorDefaultsFromProfile, goToStep, updateCurrentStep]);
+  }, [
+    seedAdvisorDefaultsFromProfile,
+    loadDraftById,
+    goToStep,
+    updateCurrentStep,
+  ]);
 
   const handleResumeNewPlan = useCallback(async () => {
     setShowResumeDialog(false);
@@ -307,37 +468,34 @@ const [resumeSavedAt, setResumeSavedAt] = useState("");
   }, [resetWizard, createNewSession, seedAdvisorDefaultsFromProfile]);
 
   // ── Stale-draft guard (non-blocking) ────────────────────────────────────
-  // After initialization finishes, verify that any draftClientId still
-  // references a live server-side draft.  If the draft was deleted from
-  // /clients (View Plans) while this page was loaded in another tab,
-  // or if the persist middleware re-wrote old state before the delete
-  // handler's resetWizard() could clear it, force a clean start.
-  // This runs OUTSIDE the initialization path so it never blocks
-  // isInitialLoading → autosave.
+  // Initialization verifies the draft once; this re-checks after it finishes, because the
+  // draft can disappear while the page is open — deleted from View Plans in another tab, or
+  // cleared by another session. It stays outside the initialization path so it never holds
+  // isInitialLoading, and therefore never delays autosave.
+  //
+  // Only an explicit "the server says it is gone" clears local state. The previous version
+  // reset on ANY non-OK response, so a 500 or a 401 threw away the user's work — `lookupDraft`
+  // separates "missing" from "could not tell".
   useEffect(() => {
     if (isInitialLoading) return;
 
-    const state = useNewClientWizardStore.getState();
-    const draftId = state.draftClientId;
+    const draftId = useNewClientWizardStore.getState().draftClientId;
     if (!draftId) return;
 
     let cancelled = false;
 
     (async () => {
-      try {
-        const checkRes = await fetch(`/api/clients/${draftId}`);
-        if (cancelled) return;
-        if (!checkRes.ok) {
-          // Draft no longer exists — silently reset to a clean session
-          const { resetWizard, createNewSession, seedAdvisorDefaultsFromProfile } =
-            useNewClientWizardStore.getState();
-          resetWizard();
-          await createNewSession();
-          await seedAdvisorDefaultsFromProfile();
-        }
-      } catch {
-        // Network error — preserve data (don't wipe real work)
-      }
+      const lookup = await lookupDraft(draftId);
+      if (cancelled || lookup !== "missing") return;
+
+      // The draft is gone: drop local state so the wizard cannot be completed against a row
+      // that no longer exists.
+      const { resetWizard, createNewSession, seedAdvisorDefaultsFromProfile } =
+        useNewClientWizardStore.getState();
+      clearWizardBrowserState();
+      resetWizard();
+      await createNewSession();
+      await seedAdvisorDefaultsFromProfile();
     })();
 
     return () => {
@@ -345,88 +503,60 @@ const [resumeSavedAt, setResumeSavedAt] = useState("");
     };
   }, [isInitialLoading]);
 
-  // ── Debounced server-side autosave ──────────────────────────────────────
-  // When the user has entered a company name (the minimum data for a draft),
-  // automatically create/update a client record with status "Draft" so it
-  // appears in the /clients (View Plans) list.  This runs independently
-  // of the per-input localStorage autosave in the step components.
-  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isAutosavingRef = useRef(false);
-  // On a reload/resume the draft is re-hydrated into the store, which flips the
-  // autosave effect's deps without any user edit — without a guard that would
-  // fire a redundant /save-draft ~3s after loading. Snapshot the loaded state
-  // once init finishes and skip autosave until the data actually differs.
-  const autosaveBaselineRef = useRef<string | null>(null);
-  const autosaveArmedRef = useRef(false);
+  // ── Autosave the draft (the Edit Client rhythm) ────────────────────────
+  // The page writes itself a beat after the last edit through the shared
+  // [`useAutosave`](hooks/useAutosave.ts:1) hook — one write per quiet period,
+  // one write in flight, a failure latched until the next edit, and a pending
+  // draft flushed on unmount. The draft is what /clients (View Plans) reads, so
+  // it is created on the first meaningful edit and updated from then on.
+  const autosavePauseReason = autosaveNameConflict
+    ? "Plan name already in use — save a draft to resolve"
+    : !(
+          stepData.companyBasics?.companyName?.trim() ||
+          stepData.companyBasics?.planType?.trim()
+        )
+      ? "Add a company name to save a draft"
+      : null;
 
-  // Capture the baseline the moment initialization finishes (before the user can
-  // type). Only a resumed draft (already has meaningful data) gets a baseline; a
-  // fresh plan is empty here, so autosave keeps its normal behavior and arms on
-  // the user's first input.
+  // A new edit is a new attempt: the previous failure or name clash no longer applies.
   useEffect(() => {
-    if (isInitialLoading || autosaveBaselineRef.current !== null) return;
-    const sd = useNewClientWizardStore.getState().stepData;
-    const hasResumedDraft =
-      !!sd.companyBasics?.companyName?.trim() ||
-      !!sd.companyBasics?.planType?.trim() ||
-      !!(sd.keyContacts?.contacts && sd.keyContacts.contacts.length > 0);
-    if (hasResumedDraft) {
-      autosaveBaselineRef.current = JSON.stringify(sd);
-    }
-  }, [isInitialLoading]);
+    setAutosaveFailed(false);
+    setAutosaveNameConflict(false);
+  }, [draftSignature]);
 
+  // Re-baseline the leave guard once initialization finishes (so a resumed/rehydrated
+  // draft counts as "saved"), and again after every successful save — the store bumps
+  // `draftSaveCount` for Next/Complete and this autosave. Without this, a saved draft
+  // is treated as dirty forever because `hasUnsavedWizardWork` returns true whenever
+  // a `draftClientId` exists.
   useEffect(() => {
-    // Do not autosave while the wizard is still initialising — the store may
-    // be in a transient state (resetWizard / createNewSession / seedDefaults) —
-    // or while it is processing a Next/Complete transition, which already
-    // persists the draft explicitly (an autosave would stack a duplicate,
-    // slow save-draft POST on top of the transition save).
-    if (isInitialLoading || isWizardTransitionActive()) return;
+    if (isInitialLoading) return;
+    setSavedSignature(
+      draftSignatureOf(useNewClientWizardStore.getState().stepData),
+    );
+  }, [isInitialLoading, draftSaveCount]);
 
-    const companyName = stepData.companyBasics?.companyName?.trim();
-    const planType = stepData.companyBasics?.planType?.trim();
+  const autosaveDraft = useCallback(async (): Promise<boolean> => {
+    if (autosavePauseReason) return true;
 
-    // Skip if no company name or plan type yet (nothing meaningful to save as a draft)
-    if (!companyName && !planType) return;
+    // A Next/Complete transition already persists this draft explicitly, through
+    // the same `enqueueDraftSave` serializer. Skip the duplicate write — the
+    // transition's `draftSaveCount` bump re-baselines us when it finishes.
+    if (isWizardTransitionActive()) return false;
 
-    // Skip the redundant autosave that would fire right after reloading a draft:
-    // hydration re-populated stepData, but nothing has actually changed yet. Once
-    // the data differs from the loaded snapshot (a real edit, or a seed that
-    // filled empty fields), autosave arms and behaves normally from then on.
-    if (autosaveBaselineRef.current !== null && !autosaveArmedRef.current) {
-      if (JSON.stringify(stepData) === autosaveBaselineRef.current) {
-        return;
-      }
-      autosaveArmedRef.current = true;
-    }
-
-    // Skip if already saving to avoid stacking requests
-    if (isAutosavingRef.current) return;
-
-    // Clear any pending autosave timer
-    if (autosaveTimerRef.current) {
-      clearTimeout(autosaveTimerRef.current);
-    }
-
-    // Debounce 3 seconds after the last data change
-    autosaveTimerRef.current = setTimeout(async () => {
-      if (isAutosavingRef.current || isWizardTransitionActive()) return;
-      isAutosavingRef.current = true;
-
-      try {
-        // Enqueue through the shared serializer so the autosave never overlaps an
-        // explicit save-draft (Next/Complete) — concurrent writes to the same
-        // wizard-session records raise a MongoDB write-conflict 500. Reading the
-        // store inside the queue ensures the freshest state is sent.
-        await enqueueDraftSave(async () => {
+    const sentSignature = draftSignature;
+    setIsAutosaving(true);
+    try {
+      const outcome = await enqueueDraftSave(
+        async (): Promise<"ok" | "duplicate" | "failed"> => {
           const state = useNewClientWizardStore.getState();
 
-          // Double-check there's still meaningful data (may have been reset during debounce)
+          // The store may have been reset while this write waited in the queue.
           if (
             !state.stepData.companyBasics?.companyName?.trim() &&
             !state.stepData.companyBasics?.planType?.trim()
           ) {
-            return;
+            return "ok";
           }
 
           const response = await fetch("/api/new-client-wizard/save-draft", {
@@ -446,33 +576,60 @@ const [resumeSavedAt, setResumeSavedAt] = useState("");
             code?: string;
           };
 
-          if (result.success && result.clientId) {
-            // Store the clientId so subsequent autosaves update the same record
-            const currentDraftId =
-              useNewClientWizardStore.getState().draftClientId;
-            if (!currentDraftId || currentDraftId !== result.clientId) {
-              useNewClientWizardStore.setState({ draftClientId: result.clientId });
+          if (result.success) {
+            // Remember the row so the next autosave updates the same draft.
+            if (result.clientId) {
+              const currentDraftId =
+                useNewClientWizardStore.getState().draftClientId;
+              if (!currentDraftId || currentDraftId !== result.clientId) {
+                useNewClientWizardStore.setState({
+                  draftClientId: result.clientId,
+                });
+              }
             }
-          } else if (result.code === "DUPLICATE_PLAN_NAME") {
-            // Duplicate name is expected when autosaving — the user will resolve
-            // via the explicit "Save as Draft" button dialog. Silently ignore.
-          } else if (result.error) {
+            // The state just persisted is the new "saved" baseline — leaving
+            // without further edits must not raise the leave prompt.
+            useNewClientWizardStore.setState((s) => ({
+              draftSaveCount: (s.draftSaveCount ?? 0) + 1,
+            }));
+            return "ok";
+          }
+
+          if (result.code === "DUPLICATE_PLAN_NAME") {
+            // Expected while typing a name already in use. Advancing (Next / Complete
+            // Setup) raises the wizard's conflict dialog, so this is a paused state
+            // rather than an error.
+            return "duplicate";
+          }
+
+          if (result.error) {
             console.warn("[Autosave] Failed to save draft:", result.error);
           }
-        });
-      } catch (error) {
-        console.warn("[Autosave] Error saving draft:", error);
-      } finally {
-        isAutosavingRef.current = false;
-      }
-    }, 3000);
+          return "failed";
+        },
+      );
 
-    return () => {
-      if (autosaveTimerRef.current) {
-        clearTimeout(autosaveTimerRef.current);
+      if (outcome === "duplicate") {
+        setAutosaveNameConflict(true);
+        return false;
       }
-    };
-  }, [stepData, isInitialLoading]);
+      if (outcome === "failed") {
+        setAutosaveFailed(true);
+        return false;
+      }
+
+      // Only the state actually sent becomes the baseline, so an edit made while
+      // the request was in flight stays dirty and goes out on the next pass.
+      setSavedSignature(sentSignature);
+      return true;
+    } catch (error) {
+      console.warn("[Autosave] Error saving draft:", error);
+      setAutosaveFailed(true);
+      return false;
+    } finally {
+      setIsAutosaving(false);
+    }
+  }, [autosavePauseReason, draftSignature]);
 
   const onNext = async () => {
     // Complete the current step - validation is handled in new-client-wizard.tsx
@@ -493,21 +650,19 @@ const [resumeSavedAt, setResumeSavedAt] = useState("");
       completeStep(currentStep);
       await completeWizard();
 
-      // Capture the created plan/client id now (before any store reset) so the
-      // "Create Benefit" action can deep-link /benefits with the plan selected.
-      const createdPlanId = useNewClientWizardStore.getState().draftClientId;
-      if (createdPlanId) {
-        setSuccessPlanId(createdPlanId);
-      }
-
-      // completeWizard() stored the portal URL on the store. Show a dialog
-      // so the user can choose to view the portal or go to View Plans.
+      // ── Land on View Plans (All Plans) ──
+      // completeWizard() resets the store on success (step 1, empty data), so the wizard
+      // still mounted behind this click is already blank — a success dialog left the
+      // advisor staring at a blank Step 1 the moment they dismissed it, and "View Portal"
+      // (which opens a new tab) stranded them there outright. The published plan is listed
+      // under All Plans with its own row actions, so that is where the flow goes now.
       setShowSavingDialog(false);
-      const portalUrl = useNewClientWizardStore.getState().completedPortalUrl;
-      if (portalUrl) {
-        setSuccessPortalUrl(portalUrl);
-        setShowSuccessDialog(true);
-      }
+      // Fired before the navigation and survives it: sonner's Toaster lives in the root
+      // layout, so it is still on screen once /clients renders.
+      toast.success("Plan published", {
+        description: "It's listed under All Plans.",
+      });
+      router.push("/clients");
     } catch (error: any) {
       setShowSavingDialog(false);
       toast.error("Cannot complete wizard:", {
@@ -523,7 +678,7 @@ const [resumeSavedAt, setResumeSavedAt] = useState("");
   const companyBasicsSubStep = getCompanyBasicsSubStep(stepData);
   const isFirstStep = currentStep === 1 && companyBasicsSubStep === "branding";
 
-  const hasUnsavedChanges = useNewClientWizardStore((s) =>
+  const hasUnsavedStoreWork = useNewClientWizardStore((s) =>
     hasUnsavedWizardWork({
       isCompleted: s.isCompleted,
       stepData: s.stepData,
@@ -531,6 +686,40 @@ const [resumeSavedAt, setResumeSavedAt] = useState("");
       draftClientId: s.draftClientId,
     }),
   );
+  // `hasUnsavedWizardWork` reports ANY saved draft as unsaved work, which is right for
+  // "is there a plan in progress?" but wrong for the leave prompt: resuming or saving a
+  // draft and then walking away WITHOUT edits must not ask "Leave this setup?". A state
+  // byte-identical to the last loaded/saved snapshot has nothing to lose, so it is
+  // subtracted here.
+  const hasUnsavedChanges = useMemo(() => {
+    if (!hasUnsavedStoreWork) return false;
+    if (savedSignature === null) return true;
+    return draftSignature !== savedSignature;
+  }, [hasUnsavedStoreWork, savedSignature, draftSignature]);
+
+  useAutosave({
+    isDirty: hasUnsavedChanges && !autosavePauseReason,
+    version: draftSignature,
+    save: autosaveDraft,
+  });
+
+  // The same status mapping Edit Client uses, so the header pill means the same
+  // thing in both flows. The paused label stays generic (the header has room for
+  // a few words, not a sentence); the specific reason rides in the tooltip.
+  const autosaveStatus: {
+    status: SaveStatus;
+    label: string;
+    title?: string;
+  } = autosavePauseReason
+    ? { status: "paused", label: "Not saved yet", title: autosavePauseReason }
+    : autosaveFailed
+      ? { status: "error", label: "Couldn’t save — your changes are kept" }
+      : isAutosaving || isLoading
+        ? { status: "saving", label: "Saving…" }
+        : hasUnsavedChanges
+          ? { status: "pending", label: "Saving automatically…" }
+          : { status: "saved", label: "All changes saved" };
+
   const leaveGuard = useNavigateAwayGuard({
     enabled: !isInitialLoading && !isLoading,
     hasUnsavedChanges,
@@ -540,7 +729,8 @@ const [resumeSavedAt, setResumeSavedAt] = useState("");
     onDiscard: handleDiscardLeaveCreatePlan,
   });
 
-  const step5SubStep = stepData.employeePortalPreview?.step5SubStep || "disclaimers";
+  const step5SubStep =
+    stepData.employeePortalPreview?.step5SubStep || "disclaimers";
   const isLastStep =
     currentStep === totalSteps &&
     (step5SubStep === "benefits-team" ||
@@ -550,9 +740,7 @@ const [resumeSavedAt, setResumeSavedAt] = useState("");
   const renderStep = () => {
     switch (currentStep) {
       case 1:
-        return (
-          <NewClientStep1 errorFields={errorFields} />
-        );
+        return <NewClientStep1 errorFields={errorFields} />;
       case 2:
         return <NewClientStep2 errorFields={errorFields} />;
       case 3:
@@ -562,9 +750,7 @@ const [resumeSavedAt, setResumeSavedAt] = useState("");
       case 5:
         return <NewClientStep5 errorFields={errorFields} />;
       default:
-        return (
-          <NewClientStep1 errorFields={errorFields} />
-        );
+        return <NewClientStep1 errorFields={errorFields} />;
     }
   };
 
@@ -590,6 +776,16 @@ const [resumeSavedAt, setResumeSavedAt] = useState("");
         </div>
       ) : (
         <>
+          {/* The draft's state lives in the header's action cluster, the same
+              `#header-save-status-portal` Edit Client writes to. `HeaderSaveStatus`
+              owns when it is visible: nothing on arrival, ten seconds after a
+              successful write. */}
+          <HeaderSaveStatus
+            status={autosaveStatus.status}
+            label={autosaveStatus.label}
+            title={autosaveStatus.title}
+          />
+
           <NewClientWizard
             steps={newClientWizardSteps}
             currentStep={currentStep}
@@ -631,70 +827,6 @@ const [resumeSavedAt, setResumeSavedAt] = useState("");
               </div>
             </div>
           )}
-
-          {/* Plan Created — Success Dialog */}
-          {showSuccessDialog && (
-            <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60">
-              <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl max-w-sm w-full mx-4 p-8 flex flex-col items-center space-y-5">
-                <div className="text-center space-y-1">
-                  <h3 className="text-lg font-bold text-gray-900 dark:text-white">
-                    Plan Created Successfully!
-                  </h3>
-                  <p className="text-sm text-muted-foreground">
-                    Your client portal is ready. What would you like to do?
-                  </p>
-                </div>
-                <div className="flex flex-col gap-3 w-full">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const resolvedUrl = successPortalUrl.startsWith("/")
-                        ? getBenefitsHubOpenPortalUrl(
-                            successPortalUrl.replace(/^\//, ""),
-                          )
-                        : successPortalUrl;
-                      window.open(resolvedUrl, "_blank", "noopener,noreferrer");
-                      setShowSuccessDialog(false);
-                      // window.location.href = "/clients";
-                    }}
-                    className="w-full py-3 px-4 rounded-xl bg-accent-blue text-white font-semibold hover:bg-accent-blue/90 transition-colors"
-                  >
-                    View Portal
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      // Jump straight into the Create Benefit wizard with this
-                      // plan already preselected so the advisor can create a
-                      // benefit.
-                      const planId =
-                        successPlanId ||
-                        useNewClientWizardStore.getState().draftClientId;
-                      setShowSuccessDialog(false);
-                      router.push(
-                        planId
-                          ? `/new-benefits?planId=${encodeURIComponent(planId)}`
-                          : "/new-benefits",
-                      );
-                    }}
-                    className="w-full py-3 px-4 rounded-xl border border-accent-blue text-accent-blue font-semibold hover:bg-accent-blue/10 transition-colors"
-                  >
-                    Create Benefit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowSuccessDialog(false);
-                      router.push("/clients");
-                    }}
-                    className="w-full py-3 px-4 rounded-xl border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 font-semibold hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
-                  >
-                    Go to View Plans
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
         </>
       )}
     </>
@@ -703,41 +835,116 @@ const [resumeSavedAt, setResumeSavedAt] = useState("");
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
-/** Parse an ISO timestamp into a human-readable "saved at" string. */
-function formatSavedAt(iso: string): string {
+/**
+ * One string that changes whenever anything the draft writes changes.
+ *
+ * `JSON.stringify(File)` is `{}`, so a replaced upload would otherwise look
+ * identical to the previous one; the data-URL guard keeps a long inline image
+ * from dominating the string. Mirrors Edit Client's signature exactly.
+ */
+function draftSignatureOf(value: unknown): string {
+  return JSON.stringify(value, (_key, entry) => {
+    if (typeof File !== "undefined" && entry instanceof File) {
+      return `file:${entry.name}:${entry.size}:${entry.lastModified}`;
+    }
+    if (
+      typeof entry === "string" &&
+      entry.length > 512 &&
+      entry.startsWith("data:")
+    ) {
+      return `data:${entry.length}:${entry.slice(0, 512)}`;
+    }
+    return entry;
+  });
+}
+
+/**
+ * Merge the saved draft (the server's copy) under the browser snapshot.
+ *
+ * The row supplies every value that was written; the snapshot supplies anything
+ * typed after the last write. Objects merge recursively, arrays prefer a
+ * non-empty local list, and an empty local field never blanks a saved one — so a
+ * refresh shows the saved draft in full without discarding unsaved typing.
+ */
+function mergeResumeStepData(local: unknown, server: unknown): any {
+  const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+    !!value && typeof value === "object" && !Array.isArray(value);
+
+  if (!isPlainObject(server)) return local ?? server;
+  if (!isPlainObject(local)) return server;
+
+  const merged: Record<string, unknown> = { ...server };
+  for (const [key, localValue] of Object.entries(local)) {
+    const serverValue = merged[key];
+
+    if (isPlainObject(localValue) && isPlainObject(serverValue)) {
+      merged[key] = mergeResumeStepData(localValue, serverValue);
+      continue;
+    }
+
+    if (Array.isArray(localValue)) {
+      merged[key] = localValue.length > 0 ? localValue : serverValue;
+      continue;
+    }
+
+    if (localValue === undefined || localValue === null) continue;
+    if (typeof localValue === "string" && localValue.trim() === "") {
+      // An empty local field must not overwrite the saved value.
+      if (serverValue !== undefined && serverValue !== null) continue;
+    }
+
+    merged[key] = localValue;
+  }
+
+  return merged;
+}
+
+/**
+ * The user's most recently touched Draft plan, or null.
+ *
+ * Used only when the browser has no verified draft pointer — the row is the
+ * source of truth for a saved draft, so a refresh whose snapshot was cleared or
+ * evicted can still offer the plan the advisor was just working on.
+ */
+async function fetchLatestDraftId(): Promise<string | null> {
   try {
-    const savedAt = new Date(iso);
-    return savedAt.toLocaleString(undefined, {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    });
+    const response = await fetch(
+      "/api/clients?status=Draft&sortColumn=updatedAt&sortDirection=desc&limit=1&summary=1",
+      { cache: "no-store" },
+    );
+    if (!response.ok) return null;
+    const json = (await response.json().catch(() => ({}))) as {
+      data?: Array<{ id?: string }>;
+    };
+    const newest = Array.isArray(json.data) ? json.data[0] : undefined;
+    return typeof newest?.id === "string" && newest.id ? newest.id : null;
   } catch {
-    return "";
+    return null;
   }
 }
 
-/** Read the companion localStorage timestamp written by createSafeStorage.setItem. */
-function readLocalStorageSavedAt(): string {
+/**
+ * The server's own "last saved" timestamp for a draft, for the resume dialog.
+ *
+ * Falls back to the browser's companion timestamp when the request fails, so a dialog already
+ * known to be about a real plan still shows something useful rather than nothing.
+ */
+async function fetchDraftSavedAt(draftId: string): Promise<string> {
   try {
-    const raw = localStorage.getItem("new-client-wizard-saved-at");
-    if (raw) {
-      const ts = Number(raw);
-      if (!Number.isNaN(ts) && ts > 0) {
-        const savedAt = new Date(ts);
-        return savedAt.toLocaleString(undefined, {
-          year: "numeric",
-          month: "short",
-          day: "numeric",
-          hour: "numeric",
-          minute: "2-digit",
-        });
-      }
-    }
+    const response = await fetch(
+      `/api/clients/${encodeURIComponent(draftId)}`,
+      {
+        cache: "no-store",
+      },
+    );
+    if (!response.ok) return readLocalSavedAt();
+    const json = (await response.json()) as {
+      data?: { updatedAt?: string };
+      updatedAt?: string;
+    };
+    const updatedAt = json?.data?.updatedAt ?? json?.updatedAt;
+    return updatedAt ? formatSavedAt(updatedAt) : readLocalSavedAt();
   } catch {
-    /* ignore */
+    return readLocalSavedAt();
   }
-  return "";
 }

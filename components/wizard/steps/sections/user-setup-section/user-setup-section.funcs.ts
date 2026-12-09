@@ -1,3 +1,12 @@
+import { normalizePhoneNumber } from "@/lib/phone-utils";
+
+/**
+ * Re-exported so every phone surface (Step 4, the wizard's Next handler, Settings) normalizes
+ * the same way. The implementation lives in `lib/phone-utils` because the validation schema in
+ * `lib/wizard-validation` needs it too and a lib module must not import from a component.
+ */
+export { normalizePhoneNumber };
+
 export interface UserSetupData {
   name: string;
   email: string;
@@ -22,23 +31,16 @@ export const getTitleOptionsByOrgType = (orgType: OrganizationType | null) => {
   if (!orgType) return [];
 
   const titleOptionsMap = {
-    [OrganizationType.INDEPENDENT]: [
+    [OrganizationType.FINANCIAL_ADVISOR_RIA]: [
       { value: "Financial Advisor", label: "Financial Advisor" },
       { value: "Retirement Plan Advisor", label: "Retirement Plan Advisor" },
       { value: "Wealth Manager", label: "Wealth Manager" },
       { value: "Financial Planner", label: "Financial Planner" },
       { value: "Investment Consultant", label: "Investment Consultant" },
-      { value: "Other", label: "Other (please specify)" },
-    ],
-    [OrganizationType.RIA]: [
-      { value: "Financial Advisor", label: "Financial Advisor" },
-      { value: "Retirement Plan Advisor", label: "Retirement Plan Advisor" },
-      { value: "Wealth Manager", label: "Wealth Manager" },
-      { value: "Investment Consultant", label: "Investment Consultant" },
       { value: "Partner / Principal", label: "Partner / Principal" },
       { value: "Other", label: "Other (please specify)" },
     ],
-    [OrganizationType.HYBRID]: [
+    [OrganizationType.HYBRID_WEALTH_INSURANCE]: [
       { value: "Financial Advisor", label: "Financial Advisor" },
       { value: "Retirement Plan Advisor", label: "Retirement Plan Advisor" },
       { value: "Insurance Advisor", label: "Insurance Advisor" },
@@ -46,7 +48,7 @@ export const getTitleOptionsByOrgType = (orgType: OrganizationType | null) => {
       { value: "Financial Planner", label: "Financial Planner" },
       { value: "Other", label: "Other (please specify)" },
     ],
-    [OrganizationType.BROKER]: [
+    [OrganizationType.BROKER_DEALER_NETWORK]: [
       { value: "Advisor / Manager", label: "Advisor / Manager" },
       { value: "Relationship Manager", label: "Relationship Manager" },
       { value: "Financial Advisor", label: "Financial Advisor" },
@@ -54,7 +56,7 @@ export const getTitleOptionsByOrgType = (orgType: OrganizationType | null) => {
       { value: "Compliance Manager", label: "Compliance Manager" },
       { value: "Other", label: "Other (please specify)" },
     ],
-    [OrganizationType.INSURANCE]: [
+    [OrganizationType.INSURANCE_BENEFITS]: [
       { value: "Insurance Agent", label: "Insurance Agent" },
       { value: "Insurance Advisor", label: "Insurance Advisor" },
       { value: "Annuity Specialist", label: "Annuity Specialist" },
@@ -62,7 +64,7 @@ export const getTitleOptionsByOrgType = (orgType: OrganizationType | null) => {
       { value: "Benefits Consultant", label: "Benefits Consultant" },
       { value: "Other", label: "Other (please specify)" },
     ],
-    [OrganizationType.RECORDKEEPER]: [
+    [OrganizationType.RECORDKEEPER_TPA]: [
       { value: "Plan Administrator", label: "Plan Administrator" },
       { value: "Compliance Manager", label: "Compliance Manager" },
       { value: "Operations Manager", label: "Operations Manager" },
@@ -70,7 +72,7 @@ export const getTitleOptionsByOrgType = (orgType: OrganizationType | null) => {
       { value: "Retirement Plan Consultant", label: "Retirement Plan Consultant" },
       { value: "Other", label: "Other (please specify)" },
     ],
-    [OrganizationType.PLAN_SPONSOR]: [
+    [OrganizationType.EMPLOYER_PLAN_SPONSOR]: [
       { value: "HR Manager", label: "HR Manager" },
       { value: "HR Director", label: "HR Director" },
       { value: "Benefits Manager", label: "Benefits Manager" },
@@ -78,13 +80,14 @@ export const getTitleOptionsByOrgType = (orgType: OrganizationType | null) => {
       { value: "CFO / Finance Manager", label: "CFO / Finance Manager" },
       { value: "Other", label: "Other (please specify)" },
     ],
-    [OrganizationType.TRUST_SERVICES]: [
-      { value: "Trust Officer", label: "Trust Officer" },
-      { value: "Trust Administrator", label: "Trust Administrator" },
-      { value: "Trust Manager", label: "Trust Manager" },
-      { value: "Wealth Manager", label: "Wealth Manager" },
-      { value: "Estate Planning Advisor", label: "Estate Planning Advisor" },
-      { value: "Fiduciary Specialist", label: "Fiduciary Specialist" },
+    // HR Outsourcing / PEO serves many employers but is HR-facing, so it shares
+    // the employer/HR title list.
+    [OrganizationType.HR_OUTSOURCING_PEO]: [
+      { value: "HR Manager", label: "HR Manager" },
+      { value: "HR Director", label: "HR Director" },
+      { value: "Benefits Manager", label: "Benefits Manager" },
+      { value: "Benefits Director", label: "Benefits Director" },
+      { value: "CFO / Finance Manager", label: "CFO / Finance Manager" },
       { value: "Other", label: "Other (please specify)" },
     ],
     [OrganizationType.OTHER]: [
@@ -138,33 +141,8 @@ export const titleOptions = [
   }
 ];
 
-export const designationGroups = {
-  financial: [
-    "CFP® – Certified Financial Planner",
-    "AIF® – Accredited Investment Fiduciary",
-    "CPFA® – Certified Plan Fiduciary Advisor",
-    "CRPS® – Chartered Retirement Plans Specialist",
-    "CRPC® – Chartered Retirement Planning Counselor",
-    "CIMA® – Certified Investment Management Analyst",
-    "CFA® – Chartered Financial Analyst",
-    "CLU® – Chartered Life Underwriter",
-    "ChFC® – Chartered Financial Consultant",
-    "RICP® – Retirement Income Certified Professional",
-    "LUTCF® – Life Underwriter Training Council Fellow",
-    "CPA/PFS – Certified Public Accountant / Personal Financial Specialist",
-  ],
-  hr: [
-    "SHRM-CP – Society for Human Resource Management Certified Professional",
-    "SHRM-SCP – Senior Certified Professional",
-    "PHR – Professional in Human Resources",
-    "SPHR – Senior Professional in Human Resources",
-    "GPHR – Global Professional in Human Resources",
-    "CEBS – Certified Employee Benefit Specialist",
-    "CBP – Certified Benefits Professional",
-    "CCP – Certified Compensation Professional",
-    "CHRS – Certified Health & Retirement Specialist",
-  ]
-};
+// The designation dictionary (ids + labels) and the title→designation routing
+// live in config; import them from "@/config/onboarding/designations".
 
 // Event handlers
 export const onTitleChange = (
@@ -236,8 +214,8 @@ export const onHeadshotChange = (
 
 // Phone formatting functions
 export const formatPhoneNumber = (value: string): string => {
-  // Remove all non-digit characters
-  const phoneNumber = value.replace(/\D/g, '');
+  // Format the NATIONAL number, so what the field shows is exactly what the form holds.
+  const phoneNumber = normalizePhoneNumber(value);
 
   // Don't format if empty or too short
   if (phoneNumber.length === 0) return '';
@@ -253,10 +231,6 @@ export const formatPhoneNumber = (value: string): string => {
   }
 };
 
-export const normalizePhoneNumber = (value: string): string => {
-  // Remove all non-digit characters and return clean number
-  return value.replace(/\D/g, '');
-};
 
 export const onPhoneChange = (
   value: string,
@@ -269,35 +243,4 @@ export const onPhoneChange = (
   onDataChange("phone", normalized);
 
   return formatted;
-};
-
-// Utility functions
-export const getRelevantDesignations = (title: string) => {
-  if (!title) return [];
-
-  const titleLower = title.toLowerCase();
-
-  if (
-    titleLower.includes("advisor") ||
-    titleLower.includes("planner") ||
-    titleLower.includes("manager") ||
-    titleLower.includes("consultant")
-  ) {
-    return designationGroups.financial;
-  } else if (
-    titleLower.includes("hr") ||
-    titleLower.includes("benefits") ||
-    titleLower.includes("chro")
-  ) {
-    return designationGroups.hr;
-  } else if (
-    titleLower.includes("relationship") ||
-    titleLower.includes("success") ||
-    titleLower.includes("plan") ||
-    titleLower.includes("compliance")
-  ) {
-    return []; // No designations required
-  } else {
-    return [...designationGroups.financial, ...designationGroups.hr]; // Show all
-  }
 };

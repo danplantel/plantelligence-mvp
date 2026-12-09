@@ -1,14 +1,13 @@
 "use client";
 
-import { useState, useEffect } from "react";
 import { useFormContext } from "react-hook-form";
 import { useOnboardingWizardStore } from "@/lib/onboarding-wizard-store";
-import { TeamSize, OrganizationType } from "@/types/wizard";
+import { TeamSize } from "@/types/wizard";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
 import { Users } from "lucide-react";
-import { getTeamSizeOptions } from "./team-size-section.funcs";
+import { allTeamSizeOptions } from "./team-size-section.funcs";
 
 export interface TeamSizeSectionProps {
   errorFields?: string[];
@@ -21,46 +20,11 @@ export function TeamSizeSection({
   hideCard = false,
   disableAutoSave = false,
 }: TeamSizeSectionProps) {
-  const {
-    saveStepDataLocally,
-    saveStepData,
-    stepData,
-    loadStepData,
-    validateCurrentStepFields,
-  } = useOnboardingWizardStore();
+  const { saveStepData, stepData, validateFieldOnBlur } =
+    useOnboardingWizardStore();
   const { setValue, watch } = useFormContext();
 
   const selectedSize = watch("teamSize");
-  const organizationType = watch("organizationType");
-
-  const teamSizeOptions = getTeamSizeOptions(organizationType);
-
-  useEffect(() => {
-    if (!organizationType) return;
-
-    const availableSizes = getTeamSizeOptions(organizationType);
-    const firstOption = availableSizes[0];
-    const isSizeAvailable = selectedSize
-      ? availableSizes.some((option) => option.value === selectedSize)
-      : false;
-
-    if (!isSizeAvailable) {
-      const nextValue = firstOption ? firstOption.value : undefined;
-      setValue("teamSize", nextValue as any, {
-        shouldDirty: true,
-        shouldTouch: true,
-      });
-      if (!disableAutoSave && nextValue) {
-        saveStepData("teamSize", { teamSize: nextValue }, true);
-      }
-    }
-  }, [
-    organizationType,
-    selectedSize,
-    setValue,
-    saveStepData,
-    disableAutoSave,
-  ]);
 
   const onSizeSelect = async (size: TeamSize) => {
     setValue("teamSize", size, { shouldDirty: true, shouldTouch: true });
@@ -74,34 +38,17 @@ export function TeamSizeSection({
       } catch (error) {
         console.error("Failed to save team size:", error);
       }
-      // Validate fields in real-time
-      setTimeout(() => validateCurrentStepFields(1), 100);
     }
   };
 
-  if (!organizationType) {
-    const emptyContent = (
-      <p className="text-sm text-muted-foreground">
-        Please select an organization type first
-      </p>
-    );
-
-    if (hideCard) {
-      return <div>{emptyContent}</div>;
-    }
-
-    return (
-      <Card className="flex-1 shadow-none dark:bg-gray-800">
-        <CardHeader className="pb-3">
-          <CardTitle className="text-lg flex items-center gap-2">
-            <Users className="w-5 h-5 text-accent-blue" />
-            Team Size / Role Scope
-          </CardTitle>
-          {emptyContent}
-        </CardHeader>
-      </Card>
-    );
-  }
+  // Per-field blur validation ("leaves a field"). Never fires on selection.
+  const validateSizeOnBlur = () => {
+    if (disableAutoSave) return;
+    void validateFieldOnBlur(1, "teamSize", {
+      ...stepData,
+      teamSize: { teamSize: watch("teamSize") },
+    });
+  };
 
   const content = (
     <>
@@ -109,8 +56,13 @@ export function TeamSizeSection({
         value={selectedSize || ""}
         className="grid gap-2"
         data-field="teamSize"
+        onBlur={(e) => {
+          // Ignore focus moving between the radios themselves.
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+          validateSizeOnBlur();
+        }}
       >
-        {teamSizeOptions.map((option) => (
+        {allTeamSizeOptions.map((option) => (
           <div
             key={option.value}
             className={`p-3 border rounded-lg cursor-pointer transition-colors ${
@@ -148,6 +100,11 @@ export function TeamSizeSection({
           Please select a team size
         </p>
       )}
+      <p className="mt-3 rounded-lg border border-border bg-muted/50 p-3 text-xs leading-relaxed text-muted-foreground dark:bg-muted/20">
+        Count Team Members within your organization only. External
+        collaborators, like plan sponsors or partner advisors, can be added
+        later when setting up plans. You can change this anytime
+      </p>
     </>
   );
 
@@ -161,11 +118,11 @@ export function TeamSizeSection({
         <div className="flex justify-between items-center gap-2">
           <CardTitle className="text-lg flex items-center gap-2">
             <Users className="w-5 h-5 text-accent-blue" />
-            Team Size / Role Scope
+            Team Size
           </CardTitle>
         </div>
         <p className="text-sm text-muted-foreground">
-          How many users need access?
+          How many people in your organization will need access to PlanTelligence?
         </p>
       </CardHeader>
       <CardContent className="pt-0">{content}</CardContent>

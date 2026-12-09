@@ -1,10 +1,22 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, useCallback } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useCallback,
+} from "react";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
+import {
+  benefitHubCategoryForPath,
+  preloadBenefitHubData,
+} from "@/lib/benefit-hub-data";
+import { fetchPlanDocumentsForClient } from "@/lib/fetch-plan-documents-client";
 
-interface ClientData {
+export interface ClientData {
   id: string;
   companyName: string;
   companyWebsite?: string;
@@ -31,12 +43,18 @@ interface ClientData {
   documents?: any[];
   categoryPortalVisibility?: Record<string, boolean>;
   /**
+   * TF-6: the plan's own Employee Resources toggle. The fifth hub has no Benefit
+   * row, so this flag — not `benefitHubs` — is the only thing that can say the page
+   * is published. The header and the assistant's navigation both read it.
+   */
+  employeeResourcesEnabled?: boolean;
+  /**
    * The plan's Benefit rows (portal only): which hub categories exist, and whether
    * each is published. The header's benefit links read this rather than the legacy
    * `employeePortalPreview.benefits` mirror, which also carries Step 5 template
    * entries for hubs the advisor never created.
    */
-  benefitHubs?: { category: string; isEnabled: boolean }[];
+  benefitHubs?: { category: string; isEnabled: boolean; title?: string | null }[];
   spdFile?: string;
   spdFileName?: string;
   sbcFiles?: any[];
@@ -62,7 +80,14 @@ interface ClientPortalContextType {
   profile: ClientPortalProfile | null;
   loading: boolean;
   error: string | null;
-  refetch: () => Promise<void>;
+  /** Silent refetch; resolves with the fresh portal payload (or null on failure). */
+  refetch: () => Promise<ClientData | null>;
+  /**
+   * Merge a draft into the live portal data so an inline editor repaints before
+   * its save round-trip finishes. The server remains the source of truth; callers
+   * must revert through `refetch()` when a save fails.
+   */
+  patchClientData: (patch: Partial<ClientData>) => void;
 }
 
 const ClientPortalContext = createContext<ClientPortalContextType>({
@@ -70,7 +95,8 @@ const ClientPortalContext = createContext<ClientPortalContextType>({
   profile: null,
   loading: true,
   error: null,
-  refetch: async () => {},
+  refetch: async () => null,
+  patchClientData: () => {},
 });
 
 export function useClientPortal() {
@@ -81,13 +107,35 @@ export function useClientPortal() {
   return context;
 }
 
+/**
+ * The portal context when one is mounted, or the inert default otherwise.
+ *
+ * Some portal sections are also rendered OUTSIDE `ClientPortalProvider` — the
+ * wizard's Step 2 preview and the marketing flyers re-use them — so a component that
+ * only wants to *read* an optional portal value (e.g. the plan's login URL) must not
+ * blow up there. `clientData` is `null` when no provider is mounted, so callers can
+ * treat that as "not available".
+ */
+export function useOptionalClientPortal(): ClientPortalContextType {
+  return useContext(ClientPortalContext);
+}
+
 export function ClientPortalProvider({
   children,
+  clientId: clientIdProp,
 }: {
   children: React.ReactNode;
+  /**
+   * The plan to load, when the provider is mounted outside the portal's own route.
+   *
+   * The dashboard's Employee Resources preview renders the portal page itself, so
+   * there is no `[id]` segment to read; it passes the plan id explicitly. The portal
+   * itself omits this and keeps resolving from the route.
+   */
+  clientId?: string;
 }) {
   const params = useParams();
-  const clientId = params.id as string;
+  const clientId = clientIdProp ?? (params.id as string);
   const pathname = usePathname();
   const router = useRouter();
 
@@ -96,8 +144,20 @@ export function ClientPortalProvider({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchClient = useCallback(async (silent = false) => {
-    if (!clientId) return;
+  /**
+   * The alias redirect needs the CURRENT pathname, but the bootstrap must not depend
+   * on it: a pathname in `fetchClient`'s dependencies re-ran the whole bootstrap on
+   * every portal tab change — re-fetching the plan and blanking the portal behind the
+   * full-viewport skeleton each time, even though the plan was already on screen.
+   */
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
+
+  /** The pathname whose hub read has already been warmed (see the two effects below). */
+  const warmedHubPath = useRef<string | null>(null);
+
+  const fetchClient = useCallback(async (silent = false): Promise<ClientData | null> => {
+    if (!clientId) return null;
     try {
       const url = silent
         ? `/api/clients/${clientId}?t=${Date.now()}&forPortal=1`
@@ -110,7 +170,7 @@ export function ClientPortalProvider({
         } else {
           setError("Failed to load client data");
         }
-        return;
+        return null;
       }
 
       const result = await response.json();
@@ -120,7 +180,7 @@ export function ClientPortalProvider({
         const s = String(result.data.status ?? "");
         if (s === "Archived") {
           setError("Client not found");
-          return;
+          return null;
         }
         setClientData(result.data);
 
@@ -132,18 +192,23 @@ export function ClientPortalProvider({
           result.canonicalSlug &&
           result.canonicalSlug !== clientId
         ) {
-          const suffix = pathname.replace(/^\/[^/]+/, "");
+          const suffix = pathnameRef.current.replace(/^\/[^/]+/, "");
           router.replace(`/${result.canonicalSlug}${suffix}`);
-          return;
+          // The payload is still valid — a draft being reverted may use it.
+          return (result.data as ClientData) ?? null;
         }
-      } else {
-        setError("Failed to load client data");
+
+        return (result.data as ClientData) ?? null;
       }
+
+      setError("Failed to load client data");
+      return null;
     } catch (err) {
       console.error("Error fetching client:", err);
       setError("Failed to load client data");
+      return null;
     }
-  }, [clientId, pathname, router]);
+  }, [clientId, router]);
 
   const fetchProfile = useCallback(async () => {
     try {
@@ -174,13 +239,40 @@ export function ClientPortalProvider({
   // Initial load — fetch the client and the advisor profile together, and only
   // replace the skeleton once BOTH resolve so the welcome banner's signature
   // fields (name, designations, company) all render at the same time.
+  //
+  // The skeleton ALSO covers the current hub's data. A Benefit Hub page reads its
+  // benefit + topic placements from its own endpoint, and those reads used to start
+  // only after this gate lifted — so participants saw a full-viewport skeleton, then
+  // a nearly-complete page, then a SECOND round of section skeletons (Quick Answers,
+  // the documents grid) as the hub caught up. Warming that read here puts both waits
+  // behind the one skeleton the participant already sees: the page mounts with the
+  // hub data in the SWR cache, so its sections paint complete.
+  //
+  // The documents read is started (not awaited): it hits a different endpoint and is
+  // merged into the plan's own embedded rows, so it must run after `fetchClient`
+  // rather than gate it. Starting it now lets the hub page's effect join the same
+  // in-flight request instead of issuing a fresh one on mount.
   useEffect(() => {
     if (!clientId) return;
     let cancelled = false;
     (async () => {
       setLoading(true);
       setError(null);
-      await Promise.allSettled([fetchClient(false), fetchProfile()]);
+
+      const entryPath = pathnameRef.current;
+      const hubCategory = benefitHubCategoryForPath(entryPath);
+      if (hubCategory) {
+        // Marked warmed BEFORE the await, so the navigation effect below does not
+        // re-issue a request this bootstrap is already making.
+        warmedHubPath.current = entryPath;
+        void fetchPlanDocumentsForClient(clientId);
+      }
+
+      await Promise.allSettled([
+        fetchClient(false),
+        fetchProfile(),
+        preloadBenefitHubData(clientId, hubCategory),
+      ]);
       if (!cancelled) setLoading(false);
     })();
     return () => {
@@ -188,7 +280,31 @@ export function ClientPortalProvider({
     };
   }, [clientId, fetchClient, fetchProfile]);
 
+  /**
+   * A client-side move to another route — the plan is already on screen, so there is
+   * nothing to gate. Only the destination's hub read is warmed, so its sections join
+   * one request instead of each starting its own.
+   */
+  useEffect(() => {
+    if (!clientId) return;
+    if (warmedHubPath.current === pathname) return;
+
+    const hubCategory = benefitHubCategoryForPath(pathname);
+    // Record the path either way: leaving a hub and coming back must warm it again.
+    warmedHubPath.current = pathname;
+    if (!hubCategory) return;
+
+    void preloadBenefitHubData(clientId, hubCategory);
+    void fetchPlanDocumentsForClient(clientId);
+  }, [clientId, pathname]);
+
   const refetch = useCallback(() => fetchClient(true), [fetchClient]);
+
+  const patchClientData = useCallback((patch: Partial<ClientData>) => {
+    setClientData((previous) =>
+      previous ? { ...previous, ...patch } : previous,
+    );
+  }, []);
 
   useEffect(() => {
     if (!clientId) return;
@@ -283,7 +399,9 @@ export function ClientPortalProvider({
   }
 
   return (
-    <ClientPortalContext.Provider value={{ clientData, profile, loading, error, refetch }}>
+    <ClientPortalContext.Provider
+      value={{ clientData, profile, loading, error, refetch, patchClientData }}
+    >
       {children}
     </ClientPortalContext.Provider>
   );

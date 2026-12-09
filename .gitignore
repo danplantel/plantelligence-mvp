@@ -1,5 +1,8 @@
 # See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
 
+#Temporary
+# /new-flyer-templates
+
 # dependencies
 /node_modules
 /.pnp
@@ -7,6 +10,10 @@
 
 # testing
 /coverage
+/playwright-report
+/test-results
+/blob-report
+/.playwright
 
 # next.js
 /.next/
@@ -29,6 +36,15 @@ ts-check.log
 tscheck.log
 ts-errors.txt
 /tailwind-output.css
+
+# Stray shell-redirect artifacts (e.g. `> $host_` or `2> $out` typed at a
+# PowerShell prompt), which PowerShell turns into real files in the repo root.
+$host_
+$out
+$env
+
+# Throwaway probe scripts (`node .tmp-*.mjs`) are scratch work, not repo code.
+.tmp-*
 
 # local env files
 .env*.local

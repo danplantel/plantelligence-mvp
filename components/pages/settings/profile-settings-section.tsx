@@ -13,6 +13,8 @@ interface ProfileSettingsSectionProps {
   onSave: () => Promise<void> | void;
   /** Auth provider (e.g. "google") — Google accounts have no password to change. */
   authProvider?: string;
+  /** Hide the Designations row entirely (a Collaborator's Profile has no use for it). */
+  hideDesignations?: boolean;
 }
 
 export function ProfileSettingsSection({
@@ -21,6 +23,7 @@ export function ProfileSettingsSection({
   userSetupForm,
   onSave,
   authProvider,
+  hideDesignations = false,
 }: ProfileSettingsSectionProps) {
   return (
     <Card>
@@ -56,8 +59,21 @@ export function ProfileSettingsSection({
                 });
               }}
               hideCard={true}
-              showPrimaryServiceCategories={true}
+              // Settings → Profile leads with the photo, before "Your Name". This section is
+              // Settings-only, so the flag is set here rather than plumbed as a prop; onboarding
+              // Step 4 renders the same component without it and keeps the original order.
+              headshotFirst={true}
+              // Primary Service Categories moved to the Organization tab — for EVERY profile, not
+              // just a teammate's: they describe the organization rather than the person who
+              // happened to be filling the form. See organization-settings-section.tsx, where the
+              // control and its save now live.
               emailChangeMode={true}
+              // Show Designations even when the reader's title suggests none: the field is optional
+              // and free-form, so "no suggestion" must not mean "no field". See the prop's doc.
+              alwaysShowDesignations={true}
+              // A Collaborator completes someone else's plan rather than describing their own
+              // practice, so the designations list is hidden for them (Settings → Profile).
+              hideDesignations={hideDesignations}
               authProvider={authProvider}
             />
           </FormProvider>

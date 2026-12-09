@@ -6,6 +6,18 @@ export const DEFAULT_WELCOME_BG =
   "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=2400&q=80";
 
 /**
+ * Stock header band for the Employee Resources hub (TF-6).
+ *
+ * That hub is not a benefit category, so it has no entry in
+ * `CATEGORY_DEFAULT_BGS` — and it must not borrow the News & Events default, or the
+ * two interior pages end up looking identical. This is the curated HR-guidance
+ * image from the default gallery, used only until the plan picks its own Employee
+ * Resources Header in Create Plan → Branding or Edit Client → Branding.
+ */
+export const EMPLOYEE_RESOURCES_DEFAULT_BG =
+  "/gallery/016-5fd20d227ffe-hr-benefits-guidance.jpg";
+
+/**
  * Per-category default hero background images.
  * Used when no custom background is uploaded for a benefit hub page.
  */
@@ -17,10 +29,9 @@ export const CATEGORY_DEFAULT_BGS: Record<string, string> = {
 };
 
 /**
- * Per-category default Inner Header Images (right column of the hub welcome banner),
- * used when no custom Inner Header Image is set. Shared between the hub welcome
- * banner (portal-welcome-banner) and the benefit cards (portal-benefits) so both
- * show the same per-hub image.
+ * Per-category stock images for the hub welcome banner's portrait and the benefit
+ * cards. Used when the key contact has no headshot (banner) or a card has no
+ * dedicated landing image. Shared by both surfaces so they stay in step.
  */
 export const CATEGORY_DEFAULT_INNER_IMAGES: Record<string, string> = {
   Retirement: "/benefits-hub-default-inner-images/retirement_image.jpg",
@@ -30,7 +41,7 @@ export const CATEGORY_DEFAULT_INNER_IMAGES: Record<string, string> = {
   Custom: "/benefits-hub-default-inner-images/wellness_image.jpg",
 };
 
-/** Resolve the default Inner Header Image for a benefit category (safe fallback to Retirement). */
+/** Resolve the category's stock image (safe fallback to Retirement). */
 export function getCategoryDefaultInnerImageUrl(
   category: string | null | undefined,
 ): string {

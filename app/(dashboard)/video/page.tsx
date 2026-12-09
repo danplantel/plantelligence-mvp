@@ -26,8 +26,10 @@ import {
   uploadPreviewImage,
 } from "@/lib/preview-image-generator";
 import { hasUnsavedVideoWizardWork } from "@/lib/video-wizard-dirty";
+import { describeVideoWizardSaveStatus } from "@/lib/video-wizard-save-status";
 import { useNavigateAwayGuard } from "@/hooks/use-navigate-away-guard";
 import { NavigateAwayWarningDialog } from "@/components/ui/navigate-away-warning-dialog";
+import { HeaderSaveStatus } from "@/components/layout/header-save-status";
 
 export default function VideoPage() {
   const { setTitle } = usePageTitleContext();
@@ -60,9 +62,22 @@ export default function VideoPage() {
     enabled: !isLoading,
     hasUnsavedChanges,
     onSaveAndExit: async () => {
-      // Video wizard draft is persisted in zustand storage.
+      // There is no server draft for a video: zustand's `persist` middleware
+      // has already written every step change to `localStorage`
+      // ("video-wizard-storage") and the mount effect below keeps an unfinished
+      // draft, so "Save and exit" only has to let the navigation through. The
+      // header pill reports the same local draft while the wizard is open.
       return;
     },
+    onDiscard: () => {
+      // "Discard without saving" must actually clear the kept draft, or the next
+      // visit would resume the answers the advisor just threw away.
+      resetWizard();
+    },
+  });
+  const videoSaveStatus = describeVideoWizardSaveStatus({
+    isCompleting: isLoading || leaveGuard.isSaving,
+    hasDraftContent: hasUnsavedChanges,
   });
   const previewImagesRef = useRef<Record<number, string>>({});
   const previewImageUrlsRef = useRef<Record<number, string>>({});
@@ -322,12 +337,20 @@ export default function VideoPage() {
   }, [setTitle]);
 
   useEffect(() => {
-    const initializeWizard = async () => {
-      // Reset wizard state for new video
-      resetWizard();
-    };
+    // A finished wizard starts a new video next time. An UNFINISHED one is the
+    // advisor's draft: `persist` already restored it from localStorage, so it
+    // must survive this mount — `resetWizard()` would persist an empty state on
+    // top of it, which is what used to lose a draft on refresh.
+    const state = useVideoWizardStore.getState();
+    const hasResumableDraft = hasUnsavedVideoWizardWork({
+      currentStep: state.currentStep,
+      isCompleted: state.isCompleted,
+      stepData: state.stepData,
+    });
 
-    initializeWizard();
+    if (!hasResumableDraft) {
+      resetWizard();
+    }
   }, [resetWizard]);
 
   const onNext = async () => {
@@ -429,6 +452,16 @@ export default function VideoPage() {
 
   return (
     <>
+      <HeaderSaveStatus
+        status={videoSaveStatus.status}
+        label={videoSaveStatus.label}
+        title={videoSaveStatus.title}
+        // Each step write is persisted immediately and leaves `status` at
+        // "saved", so the step data's identity re-arms the 10s confirmation.
+        // With nothing typed yet there is no write to confirm — and the mount
+        // reset hands the store a fresh empty object, which must not count.
+        confirmationKey={hasUnsavedChanges ? stepData : undefined}
+      />
       <PreviewImagesContext.Provider value={previewImages}>
         <VideoWizard
           steps={videoWizardSteps}

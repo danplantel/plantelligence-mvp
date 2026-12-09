@@ -6,13 +6,53 @@ import { usePathname } from "next/navigation";
 import { WizardStepper } from "@/components/wizard/wizard-stepper";
 import { useNewClientWizardStore } from "@/lib/new-client-wizard-store";
 import { useBenefitsWizardStore } from "@/lib/benefits-wizard-store";
+import { SWRConfig } from "swr";
+import { NoAccessNotice } from "@/components/pages/no-access-notice";
+import {
+  useViewerAccess,
+  VIEWER_ACCESS_KEY,
+  type ViewerAccessData,
+} from "@/hooks/useViewerAccess";
+import { mayUsePath } from "@/lib/teammates/nav-access";
+import { DesktopOnlyGate } from "@/components/desktop-only-gate";
+import { CommentModeProvider } from "@/components/comments/comment-mode-provider";
+import { CommentsRail } from "@/components/comments/comments-rail";
+import { MessagesModeProvider } from "@/components/messages/messages-mode-provider";
+import { MessagesRail } from "@/components/messages/messages-rail";
 
 interface NewLayoutClientProps {
   children: React.ReactNode;
+  /**
+   * The server-resolved access summary (see `app/(dashboard)/layout.tsx`). It seeds the
+   * client read, so the nav and the guard are correct on the FIRST paint instead of
+   * correcting themselves a frame later.
+   */
+  viewerAccess: ViewerAccessData;
 }
 
-export function NewLayoutClient({ children }: NewLayoutClientProps) {
+export function NewLayoutClient({
+  children,
+  viewerAccess,
+}: NewLayoutClientProps) {
   const pathname = usePathname();
+  // Chrome-level access for the guard below. This hook runs OUTSIDE the SWRConfig this
+  // component renders, so it takes the server value directly; everything deeper in the
+  // tree (the sidebar, Settings) reads the same value from that provider's `fallback`.
+  const { isCollaborator, can, primaryAssignment } =
+    useViewerAccess(viewerAccess);
+
+  // These Zustand subscriptions must run on EVERY route, including the
+  // standalone onboarding and auth pages below. React requires the same hooks
+  // in the same order on every render; subscribing only after the early returns
+  // meant moving from /onboarding to a dashboard route rendered more hooks than
+  // the previous render ("Rendered more hooks than during the previous render")
+  // and crashed the page.
+  const newClientSteps = useNewClientWizardStore((s) => s.steps);
+  const newClientCurrentStep = useNewClientWizardStore((s) => s.currentStep);
+
+  const benefitsSteps = useBenefitsWizardStore((s) => s.steps);
+  const benefitsCurrentStep = useBenefitsWizardStore((s) => s.currentStep);
+  const benefitsTotalSteps = useBenefitsWizardStore((s) => s.totalSteps);
 
   // If it's onboarding page, render without header/sidebar (the onboarding
   // gate is handled server-side by middleware, not by a client guard).
@@ -37,15 +77,6 @@ export function NewLayoutClient({ children }: NewLayoutClientProps) {
   // Browse Benefits list (which shows no stepper).
   const isBenefitsPage = pathname === "/new-benefits";
 
-  // Read new-client wizard state for the step title shown next to the page title
-  const newClientSteps = useNewClientWizardStore((s) => s.steps);
-  const newClientCurrentStep = useNewClientWizardStore((s) => s.currentStep);
-
-  // Read benefits wizard state
-  const benefitsSteps = useBenefitsWizardStore((s) => s.steps);
-  const benefitsCurrentStep = useBenefitsWizardStore((s) => s.currentStep);
-  const benefitsTotalSteps = useBenefitsWizardStore((s) => s.totalSteps);
-
   // The benefits wizard does not append a step title next to the page title —
   // the header reads "Create Benefits / <Company Name>" (the company name is set
   // by the benefits page via the page-title context) and the WizardStepper in
@@ -67,26 +98,78 @@ export function NewLayoutClient({ children }: NewLayoutClientProps) {
 
   const isWizardPage = isNewClientPage || isBenefitsPage;
 
+  // The URL-level half of the sidebar rule: a page the nav hides is refused here too,
+  // so typing it directly lands on the restricted notice instead of the page.
+  const canUseThisPage = mayUsePath(pathname, { isCollaborator, can });
+
+  // Seed the access summary into SWR's cache for the whole dashboard tree. Every
+  // `useViewerAccess()` below — the guard, the sidebar, the settings page — reads it
+  // synchronously, so none of them renders the wrong thing before the server's answer
+  // arrives. `fallback` (not a prop) is what lets a deep consumer like Settings use it.
+  //
+  // Desktop-only gate: the advisor app chrome is wrapped so the dashboard is not usable
+  // below the desktop breakpoint. Auth pages (signin / signup / …) and onboarding return
+  // earlier, so account creation stays mobile-friendly and onboarding shows its own
+  // setup-specific notice.
   return (
-    <>
-      <Header
-        stepper={stepperElement}
-        stepTitle={stepTitle}
-      />
-      <div className="flex bg-background">
-        <Sidebar />
-        <main
-          className={`flex-1 ${isWizardPage ? "pt-[72px]" : "pt-16"} overflow-y-auto duration-200 ease-in-out bg-background`}
-          style={{
-            // Clears the sidebar *and* any Preview inline Editing Panel
-            // (`--editor-inset` is only set by the Preview pages).
-            marginLeft:
-              "calc(var(--sidebar-width, 16rem) + var(--editor-inset, 0px))",
-          }}
-        >
-          {children}
-        </main>
-      </div>
-    </>
+    <DesktopOnlyGate variant="dashboard">
+      <SWRConfig value={{ fallback: { [VIEWER_ACCESS_KEY]: viewerAccess } }}>
+        <CommentModeProvider>
+          <MessagesModeProvider>
+            <Header stepper={stepperElement} stepTitle={stepTitle} />
+            <div className="flex bg-background">
+              <Sidebar />
+              <main
+                className={`flex-1 ${
+                  isWizardPage ? "pt-[72px]" : "pt-16"
+                } overflow-y-auto duration-200 ease-in-out bg-background`}
+                style={{
+                  // Clears the sidebar *and* any Preview inline Editing Panel
+                  // (`--editor-inset` is only set by the Preview pages).
+                  marginLeft:
+                    "calc(var(--sidebar-width, 16rem) + var(--editor-inset, 0px))",
+                  // Reserves the right-hand rail's column while EITHER rail is open. `max` rather
+                  // than a sum, because the arbiter in lib/right-panel.ts guarantees the two are
+                  // never open together — so the variables are never both set, and if a future
+                  // refactor ever allowed it this degrades to one rail's width instead of silently
+                  // reserving two. Pages with their own fixed bars subtract the same variable
+                  // themselves (see plans/plan-benefit-comments.md).
+                  paddingRight:
+                    "max(var(--comments-inset, 0px), var(--messages-inset, 0px))",
+                }}
+              >
+                {canUseThisPage ? (
+                  children
+                ) : (
+                  // `NoAccessNotice` positions itself absolutely, so it needs a positioned box
+                  // to centre inside rather than the raw <main>.
+                  <div className="relative min-h-[60vh]">
+                    <NoAccessNotice
+                      // Same heading as the plan/section refusal, so "no access" reads the same
+                      // wherever it is met. The URL being refused names no plan, so the sentence
+                      // is built from the plan the viewer DOES have (`primaryAssignment`): who
+                      // invited them, which plan, and — when the grant is scoped — which section,
+                      // with "Go to <section>" instead of a bare way back. The generic body stays
+                      // for a collaborator who holds no assignment yet.
+                      message="This area isn’t part of your access"
+                      reason="page_restricted_for_collaborator"
+                      backHref="/benefits"
+                      backLabel="Back to Benefits"
+                      planId={primaryAssignment?.planId}
+                      organizationName={primaryAssignment?.organizationName}
+                      planCompanyName={primaryAssignment?.planCompanyName}
+                      assignedCategories={primaryAssignment?.categories ?? []}
+                      ownerUserId={primaryAssignment?.ownerUserId}
+                    />
+                  </div>
+                )}
+              </main>
+            </div>
+            <CommentsRail />
+            <MessagesRail />
+          </MessagesModeProvider>
+        </CommentModeProvider>
+      </SWRConfig>
+    </DesktopOnlyGate>
   );
 }

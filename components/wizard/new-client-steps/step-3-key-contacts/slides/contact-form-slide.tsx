@@ -4,27 +4,59 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
 import useSWR from "swr";
 import { useNewClientWizardStore } from "@/lib/new-client-wizard-store";
+import {
+  designationAcronym,
+  designationLabel,
+  getDesignationOptions,
+} from "@/config/onboarding/designations";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ChipTypeahead } from "@/components/ui/chip-typeahead";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { ArrowLeft, ArrowRight, Mail, Phone, BadgeCheck, Calendar, Globe, PiggyBank, Shield, Heart, Puzzle, Users, Briefcase, Info } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Mail,
+  Phone,
+  BadgeCheck,
+  Calendar,
+  Globe,
+  PiggyBank,
+  Shield,
+  Heart,
+  Puzzle,
+  Users,
+  Briefcase,
+  Info,
+} from "lucide-react";
 import { BrandingImage } from "@/components/ui/branding-image";
 import { UniversalImageEditorModal } from "@/components/ui/universal-image-editor-modal";
 import { Headshot } from "@/components/ui/headshot";
-import { BenefitsCategory, ContactType } from "@/types/new-client-wizard";
+import {
+  BenefitsCategory,
+  ContactType,
+  KeyContact,
+} from "@/types/new-client-wizard";
 import { cn } from "@/lib/utils";
 import { formatPhoneWithExtension } from "@/lib/phone-utils";
 import { toast } from "sonner";
 import { SmallVerticalCard } from "@/components/pages/my-benefits-team/small-vertical-card";
+import { StickyPreviewContainer } from "@/components/ui/sticky-preview-container";
 import { useContactStyles } from "../../sections/hooks/use-contact-styles";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
 import { ContactFormPage } from "@/components/pages/contact-form-page";
 import { buildContactFormHref } from "@/lib/contact-form-link";
 import { ContactFormTopicBuilder } from "@/components/ui/contact-form-topic-builder";
@@ -33,9 +65,24 @@ import {
   resolveContactFormTopics,
 } from "@/lib/contact-form-topics";
 import type { ContactFormTopic } from "@/lib/contact-form-topics";
+import {
+  CONTACT_METHOD_HELPER_TEXT,
+  CONTACT_VISIBILITY_FIELD,
+  CONTACT_VISIBILITY_HELPER_TEXT,
+  hasReachableMethod,
+} from "@/lib/contact-form-copy";
 import { SupportIconPicker } from "@/components/ui/support-icon-picker";
 import { normalizeSupportIconId } from "@/lib/support-icons";
 import type { SupportIconId } from "@/lib/support-icons";
+import { ContactEmailConflictNotice } from "@/components/ui/contact-email-conflict-notice";
+import { useContactEmailConflict } from "@/hooks/useContactEmailConflict";
+import { mergeContactCategoryLists } from "@/lib/benefit-contacts";
+import {
+  normalizeContactCtaOptions,
+  toStoredCtaTypes,
+  type ContactCtaOption,
+} from "@/lib/contact-cta";
+import { ContactCtaPicker } from "@/components/ui/contact-cta-picker";
 
 // ==================== Types ====================
 
@@ -65,7 +112,10 @@ const formatPhoneNumber = (value: string): string => {
   if (phoneNumber.length <= 3) return phoneNumber;
   if (phoneNumber.length <= 6)
     return `(${phoneNumber.slice(0, 3)}) ${phoneNumber.slice(3)}`;
-  return `(${phoneNumber.slice(0, 3)}) ${phoneNumber.slice(3, 6)}-${phoneNumber.slice(6, 10)}`;
+  return `(${phoneNumber.slice(0, 3)}) ${phoneNumber.slice(
+    3,
+    6,
+  )}-${phoneNumber.slice(6, 10)}`;
 };
 
 // The Plantelligence-branded `/contact` URL is built by the shared
@@ -79,6 +129,56 @@ const getInitials = (name?: string): string => {
   if (parts.length === 1) return parts[0][0].toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 };
+
+/** The most designations a single contact may carry. */
+const MAX_DESIGNATIONS = 5;
+
+/**
+ * The most characters one designation may hold. The onboarding wizard's premade
+ * list is the yardstick — its longest entry is the 70-character
+ * "SHRM-CP – Society for Human Resource Management Certified Professional" — so
+ * 80 leaves room for a credential plus its spelled-out name.
+ */
+const MAX_DESIGNATION_LENGTH = 80;
+
+/**
+ * Trim, drop blanks and cap at the maxima — what actually gets stored on the
+ * contact, so no card can ever receive more than `MAX_DESIGNATIONS` entries of
+ * more than `MAX_DESIGNATION_LENGTH` characters.
+ */
+const cleanDesignationList = (list: string[]): string[] =>
+  list
+    .map((value) => value.trim().slice(0, MAX_DESIGNATION_LENGTH))
+    .filter(Boolean)
+    .slice(0, MAX_DESIGNATIONS);
+
+/**
+ * Normalize a stored designation value into the chips the form edits.
+ * Designations are a list (the editor and the card both render them as wrapping
+ * chips); this also tolerates the earlier single-string shape. Blanks are dropped
+ * rather than kept as an empty row — an empty entry would now be a blank pill
+ * rather than an empty input waiting to be filled in.
+ */
+const toDesignationList = (value: unknown): string[] => {
+  if (Array.isArray(value)) {
+    return cleanDesignationList(
+      value.map((v) => (typeof v === "string" ? v : "")),
+    );
+  }
+  if (typeof value === "string") return cleanDesignationList([value]);
+  return [];
+};
+
+/**
+ * The dictionary the picker offers — the same list, and the same acronym-first row
+ * labels, the advisor's own profile offers. Values are ids; `designationLabel`
+ * renders them for the chip, and free text passes through untouched.
+ */
+const DESIGNATION_OPTIONS = getDesignationOptions().map((option) => ({
+  value: option.value,
+  label: `${option.acronym} – ${option.label}`,
+  keywords: [option.acronym, option.value, option.label],
+}));
 
 /** Derive a light card accent color from the category */
 const categoryAccent: Record<string, string> = {
@@ -131,6 +231,8 @@ interface ContactCardPreviewProps {
   firstName: string;
   lastName: string;
   title: string;
+  /** Free-text designations, each rendered under the job title. */
+  designations?: string[];
   displayName: string;
   email: string;
   phone: string;
@@ -153,6 +255,7 @@ function ContactCardPreview({
   firstName,
   lastName,
   title,
+  designations = [],
   displayName,
   email,
   phone,
@@ -173,9 +276,7 @@ function ContactCardPreview({
       ? `${firstName} ${lastName}`.trim()
       : displayName || "Team Name";
   const resolvedTitle =
-    contactType === "individual"
-      ? title || "Job Title"
-      : "Team / Department";
+    contactType === "individual" ? title || "Job Title" : "Team / Department";
   const avatarSrc = contactType === "individual" ? headshot || "" : "";
   const accentColor = categoryAccent[category] || "#1F3A60";
   const showAvatar = contactType === "individual";
@@ -205,7 +306,11 @@ function ContactCardPreview({
           style={{ borderColor: accentColor }}
         >
           {showAvatar && avatarSrc ? (
-            <Headshot src={avatarSrc} alt={resolvedName} monogramName={resolvedName} />
+            <Headshot
+              src={avatarSrc}
+              alt={resolvedName}
+              monogramName={resolvedName}
+            />
           ) : (
             <span
               className="text-xl font-bold font-dm-serif select-none"
@@ -218,9 +323,7 @@ function ContactCardPreview({
 
         {/* Name */}
         {resolvedName ? (
-          <h3
-            className="text-base font-semibold text-center text-gray-900 font-dm-serif leading-tight"
-          >
+          <h3 className="text-base font-semibold text-center text-gray-900 font-dm-serif leading-tight">
             {resolvedName}
           </h3>
         ) : (
@@ -229,12 +332,34 @@ function ContactCardPreview({
           </h3>
         )}
 
+        {/* Designations — the row directly under the name, so the card reads
+            name → designations → title → company, matching the portal cards.
+            Acronyms only (CFP®, AIF®), held to a SINGLE row. A chip never shrinks
+            and its text never wraps — a chip squeezed into a narrow column read as
+            VERTICAL text — so a row that does not fit scrolls sideways instead (and
+            stays centred while it fits). */}
+        {designations.length > 0 && (
+          <div className="-mt-1 w-full min-w-0 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="mx-auto flex w-max items-center gap-px">
+              {designations.map((value, index) => (
+                <span
+                  key={index}
+                  className="inline-block shrink-0 whitespace-nowrap rounded-full bg-gray-100 px-1 py-px text-center text-[7px] leading-none tracking-tight text-gray-600"
+                >
+                  {designationAcronym(value)}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Title / Department */}
         <p className="text-[11px] font-medium text-gray-500 text-center -mt-1">
           {resolvedTitle}
         </p>
 
-        {/* Company Name */}
+        {/* Company Name — below the designations and title, matching the portal
+            cards' order. */}
         {companyName?.trim() && (
           <p className="text-[11px] font-semibold text-gray-700 text-center -mt-1">
             {companyName}
@@ -244,10 +369,13 @@ function ContactCardPreview({
         {/* Divider */}
         <div className="w-full border-t border-gray-100 pt-2 space-y-1.5">
           {/* Email — controlled by displayEmail toggle */}
-          {displayEmail && (
-            email ? (
+          {displayEmail &&
+            (email ? (
               <div className="flex items-center gap-2 text-[11px] text-gray-600">
-                <Mail className="w-3 h-3 flex-shrink-0" style={{ color: accentColor }} />
+                <Mail
+                  className="w-3 h-3 flex-shrink-0"
+                  style={{ color: accentColor }}
+                />
                 <span className="truncate text-gray-500">{email}</span>
               </div>
             ) : (
@@ -255,23 +383,26 @@ function ContactCardPreview({
                 <Mail className="w-3 h-3 flex-shrink-0" />
                 <span>email@company.com</span>
               </div>
-            )
-          )}
+            ))}
 
           {/* Phone — controlled by displayPhone toggle */}
-          {displayPhone && (
-            phone ? (
+          {displayPhone &&
+            (phone ? (
               <div className="flex items-center gap-2 text-[11px] text-gray-600">
-                <Phone className="w-3 h-3 flex-shrink-0" style={{ color: accentColor }} />
-                <span className="truncate text-gray-500">{formatPhoneWithExtension(phone, phoneExtension)}</span>
+                <Phone
+                  className="w-3 h-3 flex-shrink-0"
+                  style={{ color: accentColor }}
+                />
+                <span className="truncate text-gray-500">
+                  {formatPhoneWithExtension(phone, phoneExtension)}
+                </span>
               </div>
             ) : (
               <div className="flex items-center gap-2 text-[11px] text-gray-400">
                 <Phone className="w-3 h-3 flex-shrink-0" />
                 <span>(555) 000-0000</span>
               </div>
-            )
-          )}
+            ))}
         </div>
 
         {/* CTA Button */}
@@ -315,80 +446,8 @@ function ContactCardPreview({
             )}
           </div>
         )}
-
       </CardContent>
     </Card>
-  );
-}
-
-// ==================== Sticky Preview Container ====================
-
-/**
- * Pins its children to the top of the viewport via translateY so the
- * element stays in its natural DOM position (no horizontal issues) while
- * bypassing all ancestor overflow / transform / containing-block constraints.
- */
-function StickyPreviewContainer({ children }: { children: React.ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [offsetY, setOffsetY] = useState(0);
-  const offsetYRef = useRef(0);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-
-    const threshold = 130; // px from viewport top — start pinning well before the header
-    const BOTTOM_PADDING = 180; // px to keep clear at the bottom for the buttons + bottom nav bar
-
-    const recalc = () => {
-      const rect = el.getBoundingClientRect();
-      // rect.top includes any translateY already applied.
-      // Subtract the current offset to get the natural (untransformed) position.
-      const naturalTop = rect.top - offsetYRef.current;
-      const elHeight = rect.height;
-      const viewportHeight = window.innerHeight;
-
-      if (naturalTop < threshold) {
-        // Desired offset to bring the element's top to `threshold`
-        let newOffset = threshold - naturalTop;
-
-        // Bottom constraint: keep the card's bottom edge above the
-        // Back / Save & Continue buttons and the fixed bottom nav bar.
-        const elementBottomWithOffset = threshold + elHeight;
-        const maxAllowedBottom = viewportHeight - BOTTOM_PADDING;
-
-        if (elementBottomWithOffset > maxAllowedBottom) {
-          // Cap the offset so the bottom aligns with maxAllowedBottom
-          newOffset = maxAllowedBottom - naturalTop - elHeight;
-          if (newOffset < 0) newOffset = 0;
-        }
-
-        offsetYRef.current = newOffset;
-        setOffsetY(newOffset);
-      } else {
-        offsetYRef.current = 0;
-        setOffsetY(0);
-      }
-    };
-
-    window.addEventListener("scroll", recalc, { passive: true });
-    window.addEventListener("resize", recalc, { passive: true });
-    recalc();
-
-    return () => {
-      window.removeEventListener("scroll", recalc);
-      window.removeEventListener("resize", recalc);
-    };
-  }, []);
-
-  return (
-    <div
-      ref={ref}
-      className="flex flex-col items-center justify-start gap-2 pt-1 will-change-transform"
-      style={{ transform: offsetY > 0 ? `translateY(${offsetY}px)` : undefined }}
-    >
-      {children}
-    </div>
   );
 }
 
@@ -492,6 +551,37 @@ export function ContactFormSlide({
   };
 
   /**
+   * The logged-in user's own designations (User.designations, read by /api/profile).
+   *
+   * Their own contact is pre-populated from that profile, so the Designations
+   * section is populated from the same source — a seeded row written before the
+   * seeding copied designations onto it, or a contact the advisor enters their own
+   * address into, opens with the credentials their profile holds.
+   */
+  const profileDesignations = toDesignationList(
+    (advisorProfile as any)?.designations ??
+      (advisorProfile as any)?.user?.designations,
+  );
+  /** Key for the effect below — the array itself is rebuilt on every render. */
+  const profileDesignationsKey = profileDesignations.join("|");
+
+  /**
+   * The designations a form opens with: what the stored row already holds, else the
+   * user's profile designations when the row is THEIRS (matched by email, the same
+   * test `resolveCompanyName` uses above), else nothing.
+   */
+  const initialDesignations = (
+    source: Record<string, any>,
+    emailOverride?: string | null,
+  ): string[] => {
+    const stored = toDesignationList(source.designations ?? source.designation);
+    if (stored.length > 0) return stored;
+    return isOwnContactEmail(emailOverride ?? source.email)
+      ? profileDesignations
+      : [];
+  };
+
+  /**
    * When adding ANOTHER contact to a category that already holds the logged-in
    * user's own (profile-seeded) contact, assume the new contact works for the same
    * company: reuse that primary contact's Company / Organization and Contact
@@ -535,6 +625,27 @@ export function ContactFormSlide({
   const [firstName, setFirstName] = useState(step3bData.firstName || "");
   const [lastName, setLastName] = useState(step3bData.lastName || "");
   const [title, setTitle] = useState(step3bData.title || "");
+  // Opens with the stored list — and for the logged-in user's OWN contact, with the
+  // designations on their profile (see `initialDesignations`).
+  const [designations, setDesignations] = useState<string[]>(() =>
+    initialDesignations(step3bData as Record<string, any>, step3bData.email),
+  );
+
+  /**
+   * The pill list writes straight into state, capping each entry as it arrives: a
+   * custom designation can be longer than any label in the dictionary, and the
+   * per-row inputs this replaced enforced the same limit with `maxLength`.
+   *
+   * Editing also marks the field as touched, which stops the profile prefill (see
+   * the effect below) from re-adding the user's own designations once cleared.
+   */
+  const designationsTouchedRef = useRef(false);
+  const handleDesignationsChange = (values: string[]) => {
+    designationsTouchedRef.current = true;
+    setDesignations(
+      values.map((value) => value.slice(0, MAX_DESIGNATION_LENGTH)),
+    );
+  };
   const [displayName, setDisplayName] = useState(step3bData.displayName || "");
   const [email, setEmail] = useState(step3bData.email || "");
   const [phone, setPhone] = useState(step3bData.phone || "");
@@ -563,14 +674,14 @@ export function ContactFormSlide({
       // Company / Plan Sponsor follows the same rule: the first sponsor added
       // (the Main Contact) becomes primary, while additional sponsors added
       // from the category explorer default to non-primary.
-      const existingContacts = (
-        stepData.keyContacts?.contacts || []
-      ) as any[];
+      const existingContacts = (stepData.keyContacts?.contacts || []) as any[];
       // Editing an existing contact → mirror the primary state the Category
       // Explorer shows for it (either primary flag), so a contact that is
       // already the primary for its category opens with the box checked.
       const editingContact = step3bData.editingContactId
-        ? existingContacts.find((c: any) => c.id === step3bData.editingContactId)
+        ? existingContacts.find(
+            (c: any) => c.id === step3bData.editingContactId,
+          )
         : null;
       if (
         editingContact &&
@@ -625,24 +736,29 @@ export function ContactFormSlide({
       Boolean(storedCustomContactLogo),
   );
 
-  // CTA state
+  // CTA state — a MULTI-select capped at two (see `lib/contact-cta`). The first
+  // choice stays the card's primary button and the legacy `contactButtonType`.
   const [enableCtaButton, setEnableCtaButton] = useState(
     step3bData.enableContactButton ?? false,
   );
-  const [ctaType, setCtaType] = useState<"schedule" | "call" | "email" | "contact">(
-    step3bData.ctaType || "schedule",
+  const [ctaTypes, setCtaTypes] = useState<ContactCtaOption[]>(() =>
+    normalizeContactCtaOptions(
+      (step3bData as any).ctaTypes ?? step3bData.ctaType ?? ["schedule"],
+    ),
   );
+  const ctaType = ctaTypes[0] ?? "schedule";
+  const storedCtaTypes = enableCtaButton ? toStoredCtaTypes(ctaTypes) : [];
   const [schedulingUrl, setSchedulingUrl] = useState(
     step3bData.schedulingUrl || "",
   );
-  const [websiteUrl, setWebsiteUrl] = useState(
-    step3bData.websiteUrl || "",
-  );
+  const [websiteUrl, setWebsiteUrl] = useState(step3bData.websiteUrl || "");
   // "Topic of Interest" choices for the Plantelligence `/contact` form. Defaults
   // to the benefits category's suggested list on first open, then the advisor's
   // own configuration once they touch it.
-  const [contactFormTopics, setContactFormTopics] = useState<ContactFormTopic[]>(
-    () => resolveContactFormTopics(category, (step3bData as any).contactFormTopics),
+  const [contactFormTopics, setContactFormTopics] = useState<
+    ContactFormTopic[]
+  >(() =>
+    resolveContactFormTopics(category, (step3bData as any).contactFormTopics),
   );
   // Badge icon for Team / Support Line contacts (headset / multi-person / phone).
   const [supportIcon, setSupportIcon] = useState<SupportIconId>(() =>
@@ -650,6 +766,25 @@ export function ContactFormSlide({
   );
   // Whether the live Plantelligence `/contact` page preview modal is open.
   const [contactPreviewOpen, setContactPreviewOpen] = useState(false);
+
+  /**
+   * A contact's email must be unique across the plan and must not belong to the
+   * organization owner or a Team Member: the seat ladder matches the two by email, so
+   * a borrowed address would mislabel the card. Same rule the Client and Benefits
+   * editors enforce, resolved through the shared hook. The draft's plan id scopes the
+   * owner/assignment lookup; a brand-new plan has none, so only the in-memory roster
+   * (the contacts already added to this plan) is consulted.
+   */
+  const { conflict: emailConflict } = useContactEmailConflict({
+    planId: draftClientId,
+    email,
+    excludeContactId: step3bData.editingContactId || null,
+    originalEmail: contactBeingEdited?.email,
+    // Create Plan shows the generic "another contact is using this email" copy rather
+    // than naming the owner / teammate — the advisor only needs to know it is taken.
+    genericMessage: true,
+    contacts: (stepData.keyContacts?.contacts || []) as any[],
+  });
 
   // Validation state
   const [validationAttempted, setValidationAttempted] = useState(false);
@@ -679,12 +814,14 @@ export function ContactFormSlide({
   const firstNameValueRef = useRef(firstName);
   const lastNameValueRef = useRef(lastName);
   const titleValueRef = useRef(title);
+  const designationsValueRef = useRef(designations);
   const displayNameValueRef = useRef(displayName);
   phoneValueRef.current = phone;
   emailValueRef.current = email;
   firstNameValueRef.current = firstName;
   lastNameValueRef.current = lastName;
   titleValueRef.current = title;
+  designationsValueRef.current = designations;
   displayNameValueRef.current = displayName;
 
   // When the parent reuses this component instance (same category key) for a
@@ -706,6 +843,8 @@ export function ContactFormSlide({
       setFirstName(sb.firstName || "");
       setLastName(sb.lastName || "");
       setTitle(sb.title || "");
+      setDesignations(initialDesignations(sb, sb.email));
+      designationsTouchedRef.current = false;
       setDisplayName(sb.displayName || "");
       setEmail(sb.email || "");
       setPhone(sb.phone || "");
@@ -732,9 +871,8 @@ export function ContactFormSlide({
       );
       setIsPrimary(
         (() => {
-          const existingContacts = (
-            stepData.keyContacts?.contacts || []
-          ) as any[];
+          const existingContacts = (stepData.keyContacts?.contacts ||
+            []) as any[];
           const editingContact = sb.editingContactId
             ? existingContacts.find((c: any) => c.id === sb.editingContactId)
             : null;
@@ -758,7 +896,11 @@ export function ContactFormSlide({
       setDisplayEmail(sb.displayEmail ?? false);
       setDisplayPhone(sb.displayPhone ?? false);
       setEnableCtaButton(sb.enableContactButton ?? false);
-      setCtaType(sb.ctaType || "schedule");
+      setCtaTypes(
+        normalizeContactCtaOptions(
+          (sb as any).ctaTypes ?? sb.ctaType ?? "schedule",
+        ),
+      );
       setSchedulingUrl(sb.schedulingUrl || "");
       setWebsiteUrl(sb.websiteUrl || "");
       setContactFormTopics(
@@ -775,12 +917,32 @@ export function ContactFormSlide({
   // or when the stored value is a stale organization *type*.
   useEffect(() => {
     if (!userOrganizationName) return;
-    if (!isOwnContactEmail(email) && !isOwnContactEmail(step3bData.email)) return;
+    if (!isOwnContactEmail(email) && !isOwnContactEmail(step3bData.email))
+      return;
     setCompanyName((prev) =>
       isOrgTypePlaceholder(prev) ? userOrganizationName : prev,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userOrganizationName, email, step3bData.email]);
+
+  // Populate the Designations section for the logged-in user's own contact from
+  // their profile — the same authority the Company / Organization above is
+  // repaired from. The row may only identify them after render (useSession is
+  // async, the profile lands late, or the advisor types their own address into a
+  // new contact form), which is why this is an effect rather than initial state.
+  //
+  // It only ever fills an EMPTY list and only until the field is edited, so
+  // clearing the designations by hand is never undone.
+  useEffect(() => {
+    if (contactType !== "individual") return;
+    if (profileDesignations.length === 0) return;
+    if (designationsTouchedRef.current) return;
+    if (!isOwnContactEmail(email) && !isOwnContactEmail(step3bData.email))
+      return;
+    setDesignations((prev) => (prev.length > 0 ? prev : profileDesignations));
+    // Keyed on the joined profile list: the array itself is rebuilt every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [email, contactType, profileDesignationsKey, step3bData.email]);
 
   // Keep the Phone "show on card" toggle in sync with the phone field: uncheck
   // when there is no phone value. It is intentionally NOT auto-checked when the
@@ -830,6 +992,7 @@ export function ContactFormSlide({
       firstName,
       lastName,
       title,
+      designations,
       displayName,
       email,
       phone,
@@ -846,6 +1009,7 @@ export function ContactFormSlide({
       displayPhone,
       enableContactButton: enableCtaButton,
       ctaType,
+      ctaTypes,
       schedulingUrl,
       websiteUrl,
       contactFormTopics,
@@ -863,6 +1027,7 @@ export function ContactFormSlide({
     phoneExtension,
     headshot,
     headshotFileName,
+    designations,
     customBenefits,
     externalAdminLogo,
     externalAdminLogoFileName,
@@ -873,6 +1038,7 @@ export function ContactFormSlide({
     displayPhone,
     enableCtaButton,
     ctaType,
+    ctaTypes,
     schedulingUrl,
     websiteUrl,
     contactFormTopics,
@@ -897,6 +1063,7 @@ export function ContactFormSlide({
         firstName: firstNameValueRef.current,
         lastName: lastNameValueRef.current,
         title: titleValueRef.current,
+        designations: designationsValueRef.current,
         displayName: displayNameValueRef.current,
         email: emailValueRef.current,
         phone: phoneValueRef.current,
@@ -913,6 +1080,7 @@ export function ContactFormSlide({
         displayPhone,
         enableContactButton: enableCtaButton,
         ctaType,
+        ctaTypes,
         schedulingUrl,
         websiteUrl,
         contactFormTopics,
@@ -944,6 +1112,7 @@ export function ContactFormSlide({
     displayPhone,
     enableCtaButton,
     ctaType,
+    ctaTypes,
     schedulingUrl,
     websiteUrl,
     contactFormTopics,
@@ -1004,160 +1173,92 @@ export function ContactFormSlide({
       return c;
     });
 
-    const updatedKeyContacts = { ...keyContactsData, contacts: updatedContacts };
+    const updatedKeyContacts = {
+      ...keyContactsData,
+      contacts: updatedContacts,
+    };
     saveStepDataLocally("keyContacts", updatedKeyContacts);
   }, [isPrimary, category, stepData.keyContacts, saveStepDataLocally]);
 
   // Build contact object and save to keyContacts
   // Supports both creating new contacts and editing existing ones
-  const saveContact = useCallback(
-    (): string => {
-      const keyContactsData = stepData.keyContacts || { contacts: [] };
-      const savedContacts = keyContactsData.contacts || [];
-      const shouldBePrimary = isPrimary;
+  const saveContact = useCallback((): string => {
+    // A reused OWNER / TEAM MEMBER address would make this contact read as that person
+    // (the seat ladder matches by email), so it is refused — the same rule the Client and
+    // Benefits editors enforce. A plain duplicate CONTACT is different: that is the same
+    // person being added under another category, and their existing row is extended below
+    // rather than a second card being created. Returning "" marks the save failed for the
+    // bottom-bar Next button.
+    if (emailConflict && emailConflict.kind !== "contact") {
+      toast.error(emailConflict.message);
+      return "";
+    }
+    const keyContactsData = stepData.keyContacts || { contacts: [] };
+    const savedContacts = keyContactsData.contacts || [];
+    const shouldBePrimary = isPrimary;
 
-      // Check if we're editing an existing contact (passed via step3b.editingContactId)
-      const editingContactId = step3bData.editingContactId as string | undefined | null;
-      const existingContact = editingContactId
-        ? savedContacts.find((c: any) => c.id === editingContactId)
+    // Designations are stored as a list; blanks are dropped and Team/Support
+    // Line contacts never carry them.
+    const cleanedDesignations = cleanDesignationList(designations);
+    const designationsForContact =
+      contactType === "individual" && cleanedDesignations.length > 0
+        ? cleanedDesignations
+        : undefined;
+
+    // Check if we're editing an existing contact (passed via step3b.editingContactId)
+    const editingContactId = step3bData.editingContactId as
+      | string
+      | undefined
+      | null;
+    const explicitEdit = editingContactId
+      ? savedContacts.find((c: any) => c.id === editingContactId)
+      : null;
+
+    // The same person may already be on this plan under another category — the form stores
+    // one category per row, so saving them again would otherwise duplicate their card. Fold
+    // the new category into their existing row (and take the details just typed).
+    const normalizedEmail = email.trim().toLowerCase();
+    const samePersonRow =
+      !explicitEdit && normalizedEmail
+        ? savedContacts.find(
+            (c: any) =>
+              String(c?.email || "").trim().toLowerCase() === normalizedEmail,
+          ) ?? null
         : null;
+    const existingContact = explicitEdit ?? samePersonRow ?? null;
+    const isCategoryMerge = !explicitEdit && !!samePersonRow;
 
-      if (existingContact) {
-        // Update the existing contact in-place, resetting its category to the current one
-        const updatedContact = {
-          ...existingContact,
-          contactType,
-          benefitsCategories: [category],
-          benefitsCategory: category,
-          firstName: contactType === "individual" ? firstName : undefined,
-          lastName: contactType === "individual" ? lastName : undefined,
-          title: contactType === "individual" ? title : undefined,
-          displayName: contactType === "team_support" ? displayName : undefined,
-          email,
-          phone,
-          phoneExtension,
-          headshot: contactType === "individual" ? headshot || undefined : undefined,
-          headshotFileName:
-            contactType === "individual" ? headshotFileName || undefined : undefined,
-          companyName:
-            category === "Company / Plan Sponsor"
-              ? companyName || defaultCompanyName
-              : companyName || "",
-          companyLogo:
-            category !== "Company / Plan Sponsor" && externalAdminLogo
-              ? externalAdminLogo
-              : defaultCompanyLogo || undefined,
-          name:
-            contactType === "individual"
-              ? `${firstName} ${lastName}`.trim()
-              : displayName,
-          isPrimary: shouldBePrimary,
-          isPrimaryOverall: shouldBePrimary,
-          displayEmail,
-          displayPhone,
-          displayUrl: enableCtaButton ? ctaType === "contact" : false,
-          displayScheduleAppointment: enableCtaButton ? ctaType === "schedule" : false,
-          enableContactButton: enableCtaButton,
-          contactButtonType: enableCtaButton
-            ? ((ctaType === "schedule" ? "calendar" : ctaType === "call" ? "phone" : ctaType === "email" ? "email" : "url") as "calendar" | "phone" | "email" | "url")
-            : undefined,
-          schedulingUrl: enableCtaButton && ctaType === "schedule" ? schedulingUrl || undefined : undefined,
-          websiteUrl:
-            enableCtaButton && ctaType === "contact"
-              ? buildContactFormHref(
-                  email,
-                  companyName,
-                  contactType === "individual"
-                    ? `${firstName} ${lastName}`.trim()
-                    : displayName,
-                  headshot,
-                  category !== "Company / Plan Sponsor" && externalAdminLogo
-                    ? externalAdminLogo
-                    : defaultCompanyLogo,
-                  title,
-                  getActiveContactFormTopicLabels(contactFormTopics, {
-                    customBenefitTitle,
-                  }),
-                  category,
-                )
-              : undefined,
-          benefitsCategoryOther: category === "Other Benefits" ? customBenefits || undefined : undefined,
-          supportIcon: contactType === "team_support" ? supportIcon : undefined,
-          contactFormTopics,
-        };
-
-        // If this contact is being saved as primary, demote only contacts that
-        // share a category with the promoted contact (one primary per category)
-        const promotedCats: BenefitsCategory[] = [category];
-
-        const baseContacts = shouldBePrimary
-          ? savedContacts.map((c: any) => {
-              const contactCats: BenefitsCategory[] =
-                c.benefitsCategories ||
-                (c.benefitsCategory ? [c.benefitsCategory] : []);
-              const sharesCategory = promotedCats.some((cat) =>
-                contactCats.includes(cat),
-              );
-              if (sharesCategory) {
-                return {
-                  ...c,
-                  isPrimary: false,
-                  isPrimaryOverall: false,
-                };
-              }
-              return c;
-            })
-          : savedContacts;
-
-        const updatedContacts = baseContacts.map((c: any) =>
-          c.id === existingContact.id ? updatedContact : c,
-        );
-        const updatedKeyContacts = { ...keyContactsData, contacts: updatedContacts };
-        saveStepDataLocally("keyContacts", updatedKeyContacts);
-        // Persist editingContactId in step3b so re-entering the form after
-        // navigating back (e.g. via the breadcrumb dots) edits this contact
-        // instead of creating a duplicate.
-        editingContactIdRef.current = existingContact.id;
-        saveStepDataLocally("step3b", {
-          ...step3bData,
-          editingContactId: existingContact.id,
-        });
-        return existingContact.id;
-      }
-
-      // If this contact is being saved as primary, demote only contacts that share
-      // a category with the new contact (one primary per category)
-      const demotedContacts = shouldBePrimary
-        ? savedContacts.map((c: any) => {
-            const contactCats: BenefitsCategory[] =
-              c.benefitsCategories ||
-              (c.benefitsCategory ? [c.benefitsCategory] : []);
-            if (contactCats.includes(category)) {
-              return {
-                ...c,
-                isPrimary: false,
-                isPrimaryOverall: false,
-              };
-            }
-            return c;
-          })
-        : savedContacts;
-
-      const newContact = {
-        id: `contact-${Date.now()}-${Math.random()}`,
+    if (existingContact) {
+      // Update the existing contact in-place. Its categories are UNIONED with the form's
+      // category: an edit from one category's card must not silently drop the others.
+      const mergedCategories = mergeContactCategoryLists(
+        existingContact.benefitsCategories?.length
+          ? existingContact.benefitsCategories
+          : existingContact.benefitsCategory
+          ? [existingContact.benefitsCategory]
+          : [],
+        [category],
+      );
+      const updatedContact = {
+        ...existingContact,
         contactType,
-        benefitsCategories: [category],
-        benefitsCategory: category,
+        benefitsCategories: mergedCategories as KeyContact["benefitsCategories"],
+        benefitsCategory:
+          (mergedCategories[0] as KeyContact["benefitsCategory"]) ?? category,
         firstName: contactType === "individual" ? firstName : undefined,
         lastName: contactType === "individual" ? lastName : undefined,
         title: contactType === "individual" ? title : undefined,
+        designations: designationsForContact,
         displayName: contactType === "team_support" ? displayName : undefined,
         email,
         phone,
         phoneExtension,
-        headshot: contactType === "individual" ? headshot || undefined : undefined,
+        headshot:
+          contactType === "individual" ? headshot || undefined : undefined,
         headshotFileName:
-          contactType === "individual" ? headshotFileName || undefined : undefined,
+          contactType === "individual"
+            ? headshotFileName || undefined
+            : undefined,
         companyName:
           category === "Company / Plan Sponsor"
             ? companyName || defaultCompanyName
@@ -1170,21 +1271,38 @@ export function ContactFormSlide({
           contactType === "individual"
             ? `${firstName} ${lastName}`.trim()
             : displayName,
-        showOnPortal: true,
-        isPrimary: shouldBePrimary,
-        isPrimaryOverall: shouldBePrimary,
-        displayScope: "thisPortal" as const,
+        // A category merge must not demote a person who is primary for a category they
+        // already cover; an explicit edit still writes the checkbox state.
+        isPrimary: shouldBePrimary || (isCategoryMerge && !!existingContact.isPrimary),
+        isPrimaryOverall:
+          shouldBePrimary ||
+          (isCategoryMerge && !!existingContact.isPrimaryOverall),
+        ...(shouldBePrimary
+          ? {
+              isPrimaryByCategory: {
+                ...((existingContact.isPrimaryByCategory || {}) as Record<
+                  string,
+                  boolean
+                >),
+                [category]: true,
+              } as KeyContact["isPrimaryByCategory"],
+            }
+          : {}),
         displayEmail,
         displayPhone,
-        displayUrl: enableCtaButton ? ctaType === "contact" : false,
-        displayScheduleAppointment: enableCtaButton ? ctaType === "schedule" : false,
-        enableContactButton: enableCtaButton,
-        contactButtonType: enableCtaButton
-          ? ((ctaType === "schedule" ? "calendar" : ctaType === "call" ? "phone" : ctaType === "email" ? "email" : "url") as "calendar" | "phone" | "email" | "url")
+        // Every action the advisor chose, in their order — up to two. The
+        // single-value field carries the first for readers that predate the
+        // array (see `lib/contact-cta`).
+        displayUrl: storedCtaTypes.includes("url"),
+        displayScheduleAppointment: storedCtaTypes.includes("calendar"),
+        enableContactButton: storedCtaTypes.length > 0,
+        contactButtonType: storedCtaTypes[0],
+        contactButtonTypes: storedCtaTypes,
+        schedulingUrl: storedCtaTypes.includes("calendar")
+          ? schedulingUrl || undefined
           : undefined,
-        schedulingUrl: enableCtaButton && ctaType === "schedule" ? schedulingUrl || undefined : undefined,
         websiteUrl:
-          enableCtaButton && ctaType === "contact"
+          storedCtaTypes.includes("url")
             ? buildContactFormHref(
                 email,
                 companyName,
@@ -1202,55 +1320,193 @@ export function ContactFormSlide({
                 category,
               )
             : undefined,
-        benefitsCategoryOther: category === "Other Benefits" ? customBenefits || undefined : undefined,
+        benefitsCategoryOther:
+          category === "Other Benefits"
+            ? customBenefits || undefined
+            : undefined,
         supportIcon: contactType === "team_support" ? supportIcon : undefined,
         contactFormTopics,
       };
 
-      const updatedContacts = [...demotedContacts, newContact];
-      const updatedKeyContacts = { ...keyContactsData, contacts: updatedContacts };
+      // If this contact is being saved as primary, demote only contacts that
+      // share a category with the promoted contact (one primary per category)
+      const promotedCats: BenefitsCategory[] = [category];
+
+      const baseContacts = shouldBePrimary
+        ? savedContacts.map((c: any) => {
+            const contactCats: BenefitsCategory[] =
+              c.benefitsCategories ||
+              (c.benefitsCategory ? [c.benefitsCategory] : []);
+            const sharesCategory = promotedCats.some((cat) =>
+              contactCats.includes(cat),
+            );
+            if (sharesCategory) {
+              return {
+                ...c,
+                isPrimary: false,
+                isPrimaryOverall: false,
+              };
+            }
+            return c;
+          })
+        : savedContacts;
+
+      const updatedContacts = baseContacts.map((c: any) =>
+        c.id === existingContact.id ? updatedContact : c,
+      );
+      const updatedKeyContacts = {
+        ...keyContactsData,
+        contacts: updatedContacts,
+      };
       saveStepDataLocally("keyContacts", updatedKeyContacts);
-      // Persist the new contact's ID in step3b so re-entering the form
-      // edits this contact instead of creating a duplicate.
-      editingContactIdRef.current = newContact.id;
+      // Persist editingContactId in step3b so re-entering the form after
+      // navigating back (e.g. via the breadcrumb dots) edits this contact
+      // instead of creating a duplicate.
+      editingContactIdRef.current = existingContact.id;
       saveStepDataLocally("step3b", {
         ...step3bData,
-        editingContactId: newContact.id,
+        editingContactId: existingContact.id,
       });
-      return newContact.id;
-    },
-    [
-      stepData.keyContacts,
-      step3bData,
+      return existingContact.id;
+    }
+
+    // If this contact is being saved as primary, demote only contacts that share
+    // a category with the new contact (one primary per category)
+    const demotedContacts = shouldBePrimary
+      ? savedContacts.map((c: any) => {
+          const contactCats: BenefitsCategory[] =
+            c.benefitsCategories ||
+            (c.benefitsCategory ? [c.benefitsCategory] : []);
+          if (contactCats.includes(category)) {
+            return {
+              ...c,
+              isPrimary: false,
+              isPrimaryOverall: false,
+            };
+          }
+          return c;
+        })
+      : savedContacts;
+
+    const newContact = {
+      id: `contact-${Date.now()}-${Math.random()}`,
       contactType,
-      category,
-      customBenefits,
-      firstName,
-      lastName,
-      title,
-      displayName,
+      benefitsCategories: [category],
+      benefitsCategory: category,
+      firstName: contactType === "individual" ? firstName : undefined,
+      lastName: contactType === "individual" ? lastName : undefined,
+      title: contactType === "individual" ? title : undefined,
+      designations: designationsForContact,
+      displayName: contactType === "team_support" ? displayName : undefined,
       email,
       phone,
       phoneExtension,
-      headshot,
-      headshotFileName,
-      externalAdminLogo,
-      externalAdminLogoFileName,
-      useCustomLogo,
-      companyName,
-      defaultCompanyName,
-      defaultCompanyLogo,
-      isPrimary,
-      enableCtaButton,
-      ctaType,
-      schedulingUrl,
-      websiteUrl,
+      headshot:
+        contactType === "individual" ? headshot || undefined : undefined,
+      headshotFileName:
+        contactType === "individual"
+          ? headshotFileName || undefined
+          : undefined,
+      companyName:
+        category === "Company / Plan Sponsor"
+          ? companyName || defaultCompanyName
+          : companyName || "",
+      companyLogo:
+        category !== "Company / Plan Sponsor" && externalAdminLogo
+          ? externalAdminLogo
+          : defaultCompanyLogo || undefined,
+      name:
+        contactType === "individual"
+          ? `${firstName} ${lastName}`.trim()
+          : displayName,
+      showOnPortal: true,
+      isPrimary: shouldBePrimary,
+      isPrimaryOverall: shouldBePrimary,
+      displayScope: "thisPortal" as const,
+      displayEmail,
+      displayPhone,
+      // Same two-action shape as the edit branch above.
+      displayUrl: storedCtaTypes.includes("url"),
+      displayScheduleAppointment: storedCtaTypes.includes("calendar"),
+      enableContactButton: storedCtaTypes.length > 0,
+      contactButtonType: storedCtaTypes[0],
+      contactButtonTypes: storedCtaTypes,
+      schedulingUrl: storedCtaTypes.includes("calendar")
+        ? schedulingUrl || undefined
+        : undefined,
+      websiteUrl:
+        storedCtaTypes.includes("url")
+          ? buildContactFormHref(
+              email,
+              companyName,
+              contactType === "individual"
+                ? `${firstName} ${lastName}`.trim()
+                : displayName,
+              headshot,
+              category !== "Company / Plan Sponsor" && externalAdminLogo
+                ? externalAdminLogo
+                : defaultCompanyLogo,
+              title,
+              getActiveContactFormTopicLabels(contactFormTopics, {
+                customBenefitTitle,
+              }),
+              category,
+            )
+          : undefined,
+      benefitsCategoryOther:
+        category === "Other Benefits" ? customBenefits || undefined : undefined,
+      supportIcon: contactType === "team_support" ? supportIcon : undefined,
       contactFormTopics,
-      customBenefitTitle,
-      supportIcon,
-      saveStepDataLocally,
-    ],
-  );
+    };
+
+    const updatedContacts = [...demotedContacts, newContact];
+    const updatedKeyContacts = {
+      ...keyContactsData,
+      contacts: updatedContacts,
+    };
+    saveStepDataLocally("keyContacts", updatedKeyContacts);
+    // Persist the new contact's ID in step3b so re-entering the form
+    // edits this contact instead of creating a duplicate.
+    editingContactIdRef.current = newContact.id;
+    saveStepDataLocally("step3b", {
+      ...step3bData,
+      editingContactId: newContact.id,
+    });
+    return newContact.id;
+  }, [
+    stepData.keyContacts,
+    step3bData,
+    contactType,
+    category,
+    customBenefits,
+    firstName,
+    lastName,
+    title,
+    designations,
+    displayName,
+    email,
+    phone,
+    phoneExtension,
+    headshot,
+    headshotFileName,
+    externalAdminLogo,
+    externalAdminLogoFileName,
+    useCustomLogo,
+    companyName,
+    defaultCompanyName,
+    defaultCompanyLogo,
+    isPrimary,
+    enableCtaButton,
+    ctaType,
+    ctaTypes,
+    schedulingUrl,
+    websiteUrl,
+    contactFormTopics,
+    customBenefitTitle,
+    supportIcon,
+    emailConflict,
+    saveStepDataLocally,
+  ]);
 
   // Always point to the latest saveContact so the event listener below
   // never suffers from a stale closure (same root cause as the flush).
@@ -1268,8 +1524,7 @@ export function ContactFormSlide({
       );
     };
     window.addEventListener("step3SaveContactRequest", handler);
-    return () =>
-      window.removeEventListener("step3SaveContactRequest", handler);
+    return () => window.removeEventListener("step3SaveContactRequest", handler);
   }, []); // Stable subscription — handler reads latest saveContact via ref
 
   // Validate form
@@ -1313,19 +1568,52 @@ export function ContactFormSlide({
     }
 
     // Company / Organization is required for non-Plan-Sponsor contacts
-    if (category !== "Company / Plan Sponsor" && !isFromSomeoneElse && !companyName.trim()) {
+    if (
+      category !== "Company / Plan Sponsor" &&
+      !isFromSomeoneElse &&
+      !companyName.trim()
+    ) {
       errors.push("companyName");
     }
 
-    // Scheduling URL is required when the "Schedule Appt." CTA is enabled
-    if (enableCtaButton && ctaType === "schedule" && !schedulingUrl.trim()) {
+    // Scheduling URL is required when "Schedule Appt." is one of the chosen
+    // actions — whichever position it holds.
+    if (
+      enableCtaButton &&
+      ctaTypes.includes("schedule") &&
+      !schedulingUrl.trim()
+    ) {
       errors.push("schedulingUrl");
     }
 
     // The "Contact Form" CTA opens the Plantelligence-branded `/contact` page,
     // which emails the submission to this contact — so a valid email is
     // required whenever the Contact Form CTA is selected.
-    if (enableCtaButton && ctaType === "contact" && !emailValid) {
+    if (enableCtaButton && ctaTypes.includes("contact") && !emailValid) {
+      if (!errors.includes("email")) errors.push("email");
+    }
+
+    // The card must surface at least one way to reach the contact — the email,
+    // the phone, or the CTA button. The bottom-bar Save button is disabled until
+    // then; this is the backstop for anything that bypasses it, and it labels the
+    // "Show on contact card" section.
+    if (
+      !hasReachableMethod({
+        displayEmail,
+        displayPhone,
+        // An enabled section with nothing selected draws no button, so it does
+        // not count as a way to reach the contact.
+        enableContactButton: enableCtaButton && ctaTypes.length > 0,
+      })
+    ) {
+      errors.push(CONTACT_VISIBILITY_FIELD);
+    }
+
+    // A reused OWNER / TEAM MEMBER address would make this contact read as that person
+    // (the seat ladder matches by email), so it is a blocking error at the field — the
+    // same rule the Client and Benefits editors enforce. A duplicate CONTACT is not an
+    // error: the categories are merged into that person's row on save.
+    if (emailConflict && emailConflict.kind !== "contact") {
       if (!errors.includes("email")) errors.push("email");
     }
 
@@ -1335,7 +1623,10 @@ export function ContactFormSlide({
     if (errors.length > 0) {
       // Scroll to and focus the first invalid field, then show a toast
       const firstError = errors[0];
-      const errorRefMap: Record<string, React.RefObject<HTMLInputElement | null>> = {
+      const errorRefMap: Record<
+        string,
+        React.RefObject<HTMLInputElement | null>
+      > = {
         firstName: firstNameRef,
         lastName: lastNameRef,
         title: titleRef,
@@ -1355,7 +1646,11 @@ export function ContactFormSlide({
         targetRef.current.focus();
       }
       toast.error(
-        enableCtaButton && ctaType === "contact" && !emailValid
+        emailConflict && emailConflict.kind !== "contact"
+          ? emailConflict.message
+          : errors.includes(CONTACT_VISIBILITY_FIELD)
+          ? CONTACT_VISIBILITY_HELPER_TEXT
+          : enableCtaButton && ctaTypes.includes("contact") && !emailValid
           ? "Selecting the Contact Form CTA requires this contact's email, since form submissions are delivered to it."
           : "Please fill out all required fields",
       );
@@ -1372,10 +1667,13 @@ export function ContactFormSlide({
     phone,
     customBenefits,
     category,
+    displayEmail,
+    displayPhone,
     enableCtaButton,
-    ctaType,
+    ctaTypes,
     schedulingUrl,
     websiteUrl,
+    emailConflict,
   ]);
 
   // Handle Continue
@@ -1394,10 +1692,10 @@ export function ContactFormSlide({
     category === "Company / Plan Sponsor"
       ? "Company / Plan Sponsor"
       : category === "Other Benefits"
-        ? "Other Benefits"
-        : category === "Third Party Contact"
-          ? "External HR / Administrator"
-          : category;
+      ? "Other Benefits"
+      : category === "Third Party Contact"
+      ? "External HR / Administrator"
+      : category;
 
   // Category icons matching CategoryExplorer
   const categoryIcons: Record<
@@ -1429,7 +1727,10 @@ export function ContactFormSlide({
         value={companyName}
         onChange={(e) => setCompanyName(e.target.value)}
         placeholder="e.g. Benefits Provider Inc."
-        className={cn("h-8 text-sm", hasError("companyName") && "border-red-500")}
+        className={cn(
+          "h-8 text-sm",
+          hasError("companyName") && "border-red-500",
+        )}
       />
       {hasError("companyName") && (
         <p className="text-[10px] text-red-500">
@@ -1439,11 +1740,13 @@ export function ContactFormSlide({
     </div>
   ) : null;
 
-  // Contact Company Logo — shown for all non-Plan-Sponsor contacts. Hoisted into
-  // a variable so it can render at different positions depending on contact type:
-  //   • Team/Support Line → ABOVE the Company / Organization input (see the
-  //     Team/Support branch below).
-  //   • Individual        → at its original position further down the form.
+  // Contact Company Logo — shown for all non-Plan-Sponsor contacts ("benefit
+  // category" contacts). Hoisted into a variable so it can render at the TOP of
+  // the form for every contact type:
+  //   • Individual (and "Someone Else" / TPA) → rendered in the shared field list
+  //     near the top of the card, ahead of Company / Organization.
+  //   • Team/Support Line → rendered first inside the Team/Support branch, ahead
+  //     of the Support Icon picker and Company / Organization.
   const contactCompanyLogoInput =
     category !== "Company / Plan Sponsor" ? (
       <div className="border-t border-gray-100 dark:border-gray-700 pt-3 mt-2 space-y-2.5">
@@ -1451,7 +1754,8 @@ export function ContactFormSlide({
           Upload Contact Company Logo
         </Label>
         <p className="text-[10px] text-gray-400 dark:text-gray-500">
-          Upload a logo to display on this contact&rsquo;s portal card instead of the plan&rsquo;s company logo.
+          Upload a logo to display on this contact&rsquo;s portal card instead
+          of the plan&rsquo;s company logo.
         </p>
 
         {/* Upload logo */}
@@ -1468,7 +1772,7 @@ export function ContactFormSlide({
               setExternalAdminLogoFileName("");
             }}
             placeholder="Upload Contact Company Logo"
-            modalTitle="Edit Contact Company Logo"
+            modalTitle="Contact Company Logo"
             modalDescription="Upload a logo for this contact's portal card."
             saveButtonText="Save Logo"
             type="logo"
@@ -1486,6 +1790,10 @@ export function ContactFormSlide({
       </div>
     ) : null;
 
+  // Designations for the live card preview — blanks dropped, so the preview
+  // matches what the saved card will show.
+  const cardDesignations = cleanDesignationList(designations);
+
   return (
     <div className="flex flex-col items-center space-y-4 py-2">
       {/* Company Logo above header */}
@@ -1502,7 +1810,9 @@ export function ContactFormSlide({
       {/* Header - compact */}
       <div className="text-center space-y-1 max-w-lg">
         <div className="flex items-center justify-center gap-2">
-          {CategoryIcon && <CategoryIcon className="w-5 h-5 text-accent-blue" />}
+          {CategoryIcon && (
+            <CategoryIcon className="w-5 h-5 text-accent-blue" />
+          )}
           <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100">
             {isGuided
               ? "Tell us about your primary contact"
@@ -1527,588 +1837,650 @@ export function ContactFormSlide({
             {isFromSomeoneElse
               ? "Back to contact selection"
               : isGuided
-                ? "Back"
-                : "Back to categories"}
+              ? "Back"
+              : "Back to categories"}
           </button>
 
           <Card className="w-full dark:bg-gray-800 dark:border-gray-700 shadow-sm">
             <CardContent className="pt-3 space-y-2.5">
-            {/* Contact Type - Radio List (compact) */}
-            <div className="space-y-1.5">
-              <Label className="dark:text-gray-300 font-medium text-sm">
-                Contact Type
-              </Label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setContactType("individual")}
-                  className={cn(
-                    "flex items-center gap-2 p-3 rounded-lg border-2 text-left transition-all",
-                    contactType === "individual"
-                      ? "border-accent-blue bg-accent-blue/5 shadow-sm"
-                      : "border-gray-200 bg-white hover:border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:hover:border-gray-500",
-                  )}
-                >
-                  <div
+              {/* Contact Type - Radio List (compact) */}
+              <div className="space-y-1.5">
+                <Label className="dark:text-gray-300 font-medium text-sm">
+                  Contact Type
+                </Label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setContactType("individual")}
                     className={cn(
-                      "w-4 h-4 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-colors",
+                      "flex items-center gap-2 p-3 rounded-lg border-2 text-left transition-all",
                       contactType === "individual"
-                        ? "border-accent-blue"
-                        : "border-gray-300 dark:border-gray-500",
+                        ? "border-accent-blue bg-accent-blue/5 shadow-sm"
+                        : "border-gray-200 bg-white hover:border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:hover:border-gray-500",
                     )}
                   >
-                    {contactType === "individual" && (
-                      <div className="w-2 h-2 rounded-full bg-accent-blue" />
-                    )}
-                  </div>
-                  <div className="flex flex-col">
-                    <span className="text-[0.65em] font-semibold text-gray-900 dark:text-gray-100">
-                      Individual
-                    </span>
-                    <span className="text-[10px] text-gray-500 dark:text-gray-400">
-                      A specific person
-                    </span>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setContactType("team_support")}
-                  className={cn(
-                    "flex items-center gap-2 p-3 rounded-lg border-2 text-left transition-all",
-                    contactType === "team_support"
-                      ? "border-accent-blue bg-accent-blue/5 shadow-sm"
-                      : "border-gray-200 bg-white hover:border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:hover:border-gray-500",
-                  )}
-                >
-                  <div
+                    <div
+                      className={cn(
+                        "w-4 h-4 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-colors",
+                        contactType === "individual"
+                          ? "border-accent-blue"
+                          : "border-gray-300 dark:border-gray-500",
+                      )}
+                    >
+                      {contactType === "individual" && (
+                        <div className="w-2 h-2 rounded-full bg-accent-blue" />
+                      )}
+                    </div>
+                    <div className="flex flex-col">
+                      <span className="text-[0.65em] font-semibold text-gray-900 dark:text-gray-100">
+                        Individual
+                      </span>
+                      <span className="text-[10px] text-gray-500 dark:text-gray-400">
+                        A specific person
+                      </span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setContactType("team_support")}
                     className={cn(
-                      "w-4 h-4 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-colors",
+                      "flex items-center gap-2 p-3 rounded-lg border-2 text-left transition-all",
                       contactType === "team_support"
-                        ? "border-accent-blue"
-                        : "border-gray-300 dark:border-gray-500",
+                        ? "border-accent-blue bg-accent-blue/5 shadow-sm"
+                        : "border-gray-200 bg-white hover:border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:hover:border-gray-500",
                     )}
                   >
-                    {contactType === "team_support" && (
-                      <div className="w-2 h-2 rounded-full bg-accent-blue" />
-                    )}
-                  </div>
-                  <div className="flex flex-col">
-                    <span className="text-[0.65em] font-semibold text-gray-900 dark:text-gray-100">
-                      Team / Support Line
-                    </span>
-                    <span className="text-[10px] text-gray-500 dark:text-gray-400">
-                      A department or group
-                    </span>
-                  </div>
-                </button>
-              </div>
-            </div>
-
-            {/* Primary Contact Toggle — hidden for Company / Plan Sponsor and TPA (Someone Else) since they are always primary */}
-            {category !== "Company / Plan Sponsor" && !isFromSomeoneElse && (
-              <div className="pb-2 border-b border-gray-100 dark:border-gray-700 mb-1">
-                <div className="flex items-center space-x-2">
-                  <Checkbox
-                    id="is-primary-contact"
-                    checked={isPrimary}
-                    onCheckedChange={(checked) => setIsPrimary(checked === true)}
-                  />
-                  <Label
-                    htmlFor="is-primary-contact"
-                    className="text-xs font-medium cursor-pointer dark:text-gray-300"
-                  >
-                    Mark as primary contact for{" "}
-                    <span className="font-semibold">{categoryLabel}</span>
-                  </Label>
+                    <div
+                      className={cn(
+                        "w-4 h-4 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-colors",
+                        contactType === "team_support"
+                          ? "border-accent-blue"
+                          : "border-gray-300 dark:border-gray-500",
+                      )}
+                    >
+                      {contactType === "team_support" && (
+                        <div className="w-2 h-2 rounded-full bg-accent-blue" />
+                      )}
+                    </div>
+                    <div className="flex flex-col">
+                      <span className="text-[0.65em] font-semibold text-gray-900 dark:text-gray-100">
+                        Team / Support Line
+                      </span>
+                      <span className="text-[10px] text-gray-500 dark:text-gray-400">
+                        A department or group
+                      </span>
+                    </div>
+                  </button>
                 </div>
               </div>
-            )}
-            {/* Company / Organization — first input for TPA/Someone Else contacts */}
-            {isFromSomeoneElse && (
-              <div className="space-y-1">
-                <Label className="dark:text-gray-300 text-xs font-medium">
-                  Company / Organization <span className="text-red-500">*</span>
-                </Label>
-                <Input
-                  value={companyName}
-                  onChange={(e) => setCompanyName(e.target.value)}
-                  placeholder="e.g. Benefits Provider Inc."
-                  className="h-8 text-sm"
-                />
-              </div>
-            )}
 
-            {/* Custom Benefits — only shown for "Other Benefits" category */}
-            {category === "Other Benefits" && (
-              <div className="space-y-1.5 pb-2 border-b border-gray-100 dark:border-gray-700 mb-1" data-field="customBenefits">
+              {/* Primary Contact Toggle — hidden for Company / Plan Sponsor and TPA (Someone Else) since they are always primary */}
+              {category !== "Company / Plan Sponsor" && !isFromSomeoneElse && (
+                <div className="pb-2 border-b border-gray-100 dark:border-gray-700 mb-1">
+                  <div className="flex items-center space-x-2">
+                    <Checkbox
+                      id="is-primary-contact"
+                      checked={isPrimary}
+                      onCheckedChange={(checked) =>
+                        setIsPrimary(checked === true)
+                      }
+                    />
+                    <Label
+                      htmlFor="is-primary-contact"
+                      className="text-xs font-medium cursor-pointer dark:text-gray-300"
+                    >
+                      Mark as primary contact for{" "}
+                      <span className="font-semibold">{categoryLabel}</span>
+                    </Label>
+                  </div>
+                </div>
+              )}
+
+              {/* Contact Company Logo — first input for every benefit-category
+                contact (any category other than Company / Plan Sponsor).
+                Team/Support Line contacts render it first inside their branch
+                below, together with the Support Icon picker. */}
+              {contactType !== "team_support" && contactCompanyLogoInput}
+
+              {/* Company / Organization — first company input for TPA/Someone Else contacts */}
+              {isFromSomeoneElse && (
+                <div className="space-y-1">
+                  <Label className="dark:text-gray-300 text-xs font-medium">
+                    Company / Organization{" "}
+                    <span className="text-red-500">*</span>
+                  </Label>
+                  <Input
+                    value={companyName}
+                    onChange={(e) => setCompanyName(e.target.value)}
+                    placeholder="e.g. Benefits Provider Inc."
+                    className="h-8 text-sm"
+                  />
+                </div>
+              )}
+
+              {/* Custom Benefits — only shown for "Other Benefits" category */}
+              {category === "Other Benefits" && (
+                <div
+                  className="space-y-1.5 pb-2 border-b border-gray-100 dark:border-gray-700 mb-1"
+                  data-field="customBenefits"
+                >
+                  <Label className="dark:text-gray-300 text-xs font-medium">
+                    Custom Benefits <span className="text-red-500">*</span>
+                  </Label>
+                  <Input
+                    ref={customBenefitsRef}
+                    value={customBenefits}
+                    onChange={(e) => setCustomBenefits(e.target.value)}
+                    placeholder="e.g. Disability, Dental, Vision, etc."
+                    className={cn(
+                      "h-8 text-sm",
+                      hasError("customBenefits") && "border-red-500",
+                    )}
+                  />
+                  {hasError("customBenefits") ? (
+                    <p className="text-[10px] text-red-500">
+                      Please describe what &ldquo;Other Benefits&rdquo; this
+                      contact handles.
+                    </p>
+                  ) : (
+                    <p className="text-[10px] text-gray-400 dark:text-gray-500">
+                      Describe what &ldquo;Other Benefits&rdquo; this contact
+                      handles.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {contactType === "individual" ? (
+                <>
+                  {/* Company / Organization first, then the headshot and name. */}
+                  {companyNameInput}
+                  {/* Headshot (optional) — only for Individual contacts, placed
+                    before the name fields. */}
+                  <div className="space-y-1" data-field="headshot">
+                    <Label className="dark:text-gray-300 text-xs font-medium">
+                      Headshot (optional)
+                    </Label>
+                    <div className="items-start">
+                      <div className="flex-1">
+                        <UniversalImageEditorModal
+                          value={headshot || ""}
+                          fileName={headshotFileName || ""}
+                          onChange={(value, fileName) => {
+                            setHeadshot(value);
+                            setHeadshotFileName(fileName || "");
+                          }}
+                          onRemove={() => {
+                            setHeadshot("");
+                            setHeadshotFileName("");
+                          }}
+                          placeholder="Upload Headshot"
+                          modalTitle="Headshot"
+                          modalDescription="Upload a clear, front-facing photo. Keep the face inside the circle guide for best results."
+                          saveButtonText="Save Headshot"
+                          type="headshot"
+                          autoSizeOnOpen={true}
+                          forceCircularGuidelines={true}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  <div className="space-y-1" data-field="firstName">
+                    <Label className="dark:text-gray-300 text-xs font-medium">
+                      First Name <span className="text-red-500">*</span>
+                    </Label>
+                    <Input
+                      ref={firstNameRef}
+                      value={firstName}
+                      onChange={(e) => setFirstName(e.target.value)}
+                      placeholder="e.g. John"
+                      className={cn(
+                        "h-8 text-sm",
+                        hasError("firstName") && "border-red-500",
+                      )}
+                    />
+                    {hasError("firstName") && (
+                      <p className="text-[10px] text-red-500">
+                        First name is required
+                      </p>
+                    )}
+                  </div>
+                  <div className="space-y-1" data-field="lastName">
+                    <Label className="dark:text-gray-300 text-xs font-medium">
+                      Last Name <span className="text-red-500">*</span>
+                    </Label>
+                    <Input
+                      ref={lastNameRef}
+                      value={lastName}
+                      onChange={(e) => setLastName(e.target.value)}
+                      placeholder="e.g. Smith"
+                      className={cn(
+                        "h-8 text-sm",
+                        hasError("lastName") && "border-red-500",
+                      )}
+                    />
+                    {hasError("lastName") && (
+                      <p className="text-[10px] text-red-500">
+                        Last name is required
+                      </p>
+                    )}
+                  </div>
+                  <div className="space-y-1" data-field="title">
+                    <Label className="dark:text-gray-300 text-xs font-medium">
+                      Job Title <span className="text-red-500">*</span>
+                    </Label>
+                    <Input
+                      ref={titleRef}
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder="e.g. HR Director"
+                      className={cn(
+                        "h-8 text-sm",
+                        hasError("title") && "border-red-500",
+                      )}
+                    />
+                    {hasError("title") && (
+                      <p className="text-[10px] text-red-500">
+                        Job title is required
+                      </p>
+                    )}
+                  </div>
+                  {/* Designations — the pill picker the advisor's own profile uses:
+                    a typeahead over the shared dictionary, chips you can drag to
+                    reorder, and a custom entry for anything the dictionary does not
+                    list. Pills show the ACRONYM (`chipLabel`), as Step 4's do; the
+                    match list still offers acronym and full name together, so the
+                    spelled-out credential stays visible while choosing. */}
+                  <div className="space-y-1" data-field="designations">
+                    <Label className="dark:text-gray-300 text-xs font-medium">
+                      Designations (optional)
+                    </Label>
+                    <ChipTypeahead
+                      options={DESIGNATION_OPTIONS}
+                      selectedValues={designations}
+                      valueLabel={designationLabel}
+                      chipLabel={designationAcronym}
+                      onChange={handleDesignationsChange}
+                      placeholder="Type a designation, e.g. CFP®…"
+                      allowCustom
+                      customOptionLabel={(query) =>
+                        `Add as custom designation: “${query}”`
+                      }
+                      maxSelections={MAX_DESIGNATIONS}
+                      dataField="designations"
+                    />
+                    <p className="text-[10px] text-gray-400 dark:text-gray-500">
+                      Up to {MAX_DESIGNATIONS}. They display in this order. Drag
+                      to reorder.
+                    </p>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* Upload Contact Company Logo first, then Company / Organization,
+                    then the team name — the desired field order for Team/Support
+                    Line contacts. */}
+                  {contactCompanyLogoInput}
+                  {supportIconPicker}
+                  {companyNameInput}
+                  <div className="space-y-1" data-field="displayName">
+                    <Label className="dark:text-gray-300 text-xs font-medium">
+                      Team / Department Name{" "}
+                      <span className="text-red-500">*</span>
+                    </Label>
+                    <Input
+                      ref={displayNameRef}
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="e.g. Benefits Support Team"
+                      className={cn(
+                        "h-8 text-sm",
+                        hasError("displayName") && "border-red-500",
+                      )}
+                    />
+                    {hasError("displayName") && (
+                      <p className="text-[10px] text-red-500">
+                        Team name is required
+                      </p>
+                    )}
+                  </div>
+                </>
+              )}
+
+              <div className="space-y-1" data-field="phone">
+                {/* A phone or an email must exist on the contact itself — a CTA
+                  button alone is not a way to reach them. */}
+                <p className="text-[10px] text-gray-400 dark:text-gray-500">
+                  {CONTACT_METHOD_HELPER_TEXT}
+                </p>
                 <Label className="dark:text-gray-300 text-xs font-medium">
-                  Custom Benefits <span className="text-red-500">*</span>
+                  Phone
                 </Label>
-                <Input
-                  ref={customBenefitsRef}
-                  value={customBenefits}
-                  onChange={(e) => setCustomBenefits(e.target.value)}
-                  placeholder="e.g. Disability, Dental, Vision, etc."
-                  className={cn("h-8 text-sm", hasError("customBenefits") && "border-red-500")}
-                />
-                {hasError("customBenefits") ? (
-                  <p className="text-[10px] text-red-500">Please describe what &ldquo;Other Benefits&rdquo; this contact handles.</p>
-                ) : (
-                  <p className="text-[10px] text-gray-400 dark:text-gray-500">
-                    Describe what &ldquo;Other Benefits&rdquo; this contact handles.
+                <div className="flex gap-2">
+                  <div className="flex-1">
+                    <Input
+                      ref={phoneRef}
+                      type="tel"
+                      value={phone ? formatPhoneNumber(phone) : ""}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/\D/g, "");
+                        if (digits.length <= 10) {
+                          setPhone(digits);
+                          const store = useNewClientWizardStore.getState();
+                          // Persist the phone directly to the store on every
+                          // keystroke. This guarantees the wizard validation
+                          // always sees the latest phone value regardless of
+                          // React effect timing (useEffect runs after paint).
+                          const currentStep3b =
+                            (store.stepData as any)?.step3b || {};
+                          store.saveStepDataLocally("step3b", {
+                            ...currentStep3b,
+                            phone: digits,
+                          });
+                          // Clear phone validation error as soon as the user
+                          // starts typing, so the red border disappears immediately.
+                          if (digits.length > 0) {
+                            const filtered = store.errorFields.filter(
+                              (f) => f !== "phone" && !/_phone$/.test(f),
+                            );
+                            // A complete phone number also satisfies the
+                            // "at least one of Phone or Email" requirement,
+                            // so clear any email error too.
+                            if (digits.length >= 10) {
+                              const filteredEmail = filtered.filter(
+                                (f) => f !== "email",
+                              );
+                              if (
+                                filteredEmail.length !==
+                                store.errorFields.length
+                              ) {
+                                store.setErrorFields(filteredEmail);
+                              }
+                            } else if (
+                              filtered.length !== store.errorFields.length
+                            ) {
+                              store.setErrorFields(filtered);
+                            }
+                          }
+                        }
+                      }}
+                      placeholder="(555) 123-4567"
+                      className={cn(
+                        "h-8 text-sm",
+                        hasError("phone") && "border-red-500",
+                      )}
+                    />
+                  </div>
+                  <div className="w-20">
+                    <Input
+                      type="text"
+                      maxLength={5}
+                      value={phoneExtension}
+                      onChange={(e) => {
+                        const val = e.target.value.replace(/\D/g, "");
+                        if (val.length <= 8) setPhoneExtension(val);
+                      }}
+                      placeholder="Ext."
+                      className="h-8 text-sm text-center"
+                    />
+                  </div>
+                </div>
+                {hasError("phone") && (
+                  <p className="text-[10px] text-red-500">
+                    Enter a valid phone number
                   </p>
                 )}
               </div>
-            )}
 
-            {contactType === "individual" ? (
-              <>
-                {/* Company / Organization first, then the headshot and name. */}
-                {companyNameInput}
-                {/* Headshot (optional) — only for Individual contacts, placed
-                    before the name fields. */}
-                <div className="space-y-1" data-field="headshot">
-                  <Label className="dark:text-gray-300 text-xs font-medium">
-                    Headshot (optional)
-                  </Label>
-                  <div className="items-start">
-                    <div className="flex-1">
-                      <UniversalImageEditorModal
-                        value={headshot || ""}
-                        fileName={headshotFileName || ""}
-                        onChange={(value, fileName) => {
-                          setHeadshot(value);
-                          setHeadshotFileName(fileName || "");
-                        }}
-                        onRemove={() => {
-                          setHeadshot("");
-                          setHeadshotFileName("");
-                        }}
-                        placeholder="Upload Headshot"
-                        modalTitle="Edit Headshot"
-                        modalDescription="Upload a clear, front-facing photo. Keep the face inside the circle guide for best results."
-                        saveButtonText="Save Headshot"
-                        type="headshot"
-                        autoSizeOnOpen={true}
-                        forceCircularGuidelines={true}
-                      />
-                    </div>
-                  </div>
-                </div>
-                <div className="space-y-1" data-field="firstName">
-                  <Label className="dark:text-gray-300 text-xs font-medium">
-                    First Name <span className="text-red-500">*</span>
-                  </Label>
-                  <Input
-                    ref={firstNameRef}
-                    value={firstName}
-                    onChange={(e) => setFirstName(e.target.value)}
-                    placeholder="e.g. John"
-                    className={cn("h-8 text-sm", hasError("firstName") && "border-red-500")}
-                  />
-                  {hasError("firstName") && (
-                    <p className="text-[10px] text-red-500">First name is required</p>
-                  )}
-                </div>
-                <div className="space-y-1" data-field="lastName">
-                  <Label className="dark:text-gray-300 text-xs font-medium">
-                    Last Name <span className="text-red-500">*</span>
-                  </Label>
-                  <Input
-                    ref={lastNameRef}
-                    value={lastName}
-                    onChange={(e) => setLastName(e.target.value)}
-                    placeholder="e.g. Smith"
-                    className={cn("h-8 text-sm", hasError("lastName") && "border-red-500")}
-                  />
-                  {hasError("lastName") && (
-                    <p className="text-[10px] text-red-500">Last name is required</p>
-                  )}
-                </div>
-                <div className="space-y-1" data-field="title">
-                  <Label className="dark:text-gray-300 text-xs font-medium">
-                    Job Title <span className="text-red-500">*</span>
-                  </Label>
-                  <Input
-                    ref={titleRef}
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="e.g. HR Director"
-                    className={cn("h-8 text-sm", hasError("title") && "border-red-500")}
-                  />
-                  {hasError("title") && (
-                    <p className="text-[10px] text-red-500">Job title is required</p>
-                  )}
-                </div>
-              </>
-            ) : (
-              <>
-                {/* Upload Contact Company Logo first, then Company / Organization,
-                    then the team name — the desired field order for Team/Support
-                    Line contacts. */}
-                {contactCompanyLogoInput}
-                {supportIconPicker}
-                {companyNameInput}
-                <div className="space-y-1" data-field="displayName">
-                  <Label className="dark:text-gray-300 text-xs font-medium">
-                    Team / Department Name <span className="text-red-500">*</span>
-                  </Label>
-                  <Input
-                    ref={displayNameRef}
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="e.g. Benefits Support Team"
-                    className={cn("h-8 text-sm", hasError("displayName") && "border-red-500")}
-                  />
-                  {hasError("displayName") && (
-                    <p className="text-[10px] text-red-500">Team name is required</p>
-                  )}
-                </div>
-              </>
-            )}
-
-            <div className="space-y-1" data-field="phone">
-              {/* Note explaining the either/or contact-method requirement */}
-              <p className="text-[10px] text-gray-400 dark:text-gray-500">
-                Provide at least one of the following so employees can reach
-                this contact: <b>Phone or Email.</b>
-              </p>
-              <Label className="dark:text-gray-300 text-xs font-medium">
-                Phone
-              </Label>
-              <div className="flex gap-2">
-                <div className="flex-1">
-                  <Input
-                    ref={phoneRef}
-                    type="tel"
-                    value={phone ? formatPhoneNumber(phone) : ""}
-                    onChange={(e) => {
-                      const digits = e.target.value.replace(/\D/g, "");
-                      if (digits.length <= 10) {
-                        setPhone(digits);
-                        const store = useNewClientWizardStore.getState();
-                        // Persist the phone directly to the store on every
-                        // keystroke. This guarantees the wizard validation
-                        // always sees the latest phone value regardless of
-                        // React effect timing (useEffect runs after paint).
-                        const currentStep3b =
-                          (store.stepData as any)?.step3b || {};
-                        store.saveStepDataLocally("step3b", {
-                          ...currentStep3b,
-                          phone: digits,
-                        });
-                        // Clear phone validation error as soon as the user
-                        // starts typing, so the red border disappears immediately.
-                        if (digits.length > 0) {
-                          const filtered = store.errorFields.filter(
-                            (f) => f !== "phone" && !/_phone$/.test(f),
-                          );
-                          // A complete phone number also satisfies the
-                          // "at least one of Phone or Email" requirement,
-                          // so clear any email error too.
-                          if (digits.length >= 10) {
-                            const filteredEmail = filtered.filter(
-                              (f) => f !== "email",
-                            );
-                            if (
-                              filteredEmail.length !== store.errorFields.length
-                            ) {
-                              store.setErrorFields(filteredEmail);
-                            }
-                          } else if (
-                            filtered.length !== store.errorFields.length
-                          ) {
-                            store.setErrorFields(filtered);
-                          }
-                        }
-                      }
-                    }}
-                    placeholder="(555) 123-4567"
-                    className={cn(
-                      "h-8 text-sm",
-                      hasError("phone") && "border-red-500",
-                    )}
-                  />
-                </div>
-                <div className="w-20">
-                  <Input
-                    type="text"
-                    maxLength={5}
-                    value={phoneExtension}
-                    onChange={(e) => {
-                      const val = e.target.value.replace(/\D/g, "");
-                      if (val.length <= 8) setPhoneExtension(val);
-                    }}
-                    placeholder="Ext."
-                    className="h-8 text-sm text-center"
-                  />
-                </div>
-              </div>
-              {hasError("phone") && (
-                <p className="text-[10px] text-red-500">
-                  Enter a valid phone number
-                </p>
-              )}
-            </div>
-
-            <div className="space-y-1" data-field="email">
-              <Label className="dark:text-gray-300 text-xs font-medium">
-                Email
-              </Label>
-              <Input
-                ref={emailRef}
-                type="email"
-                value={email}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  setEmail(value);
-                  // Clear the email error while typing. Once the email looks
-                  // valid it also satisfies the "at least one of Phone or
-                  // Email" requirement, so clear any phone error too — the red
-                  // border disappears as soon as a contact method is in place.
-                  const store = useNewClientWizardStore.getState();
-                  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-                  const filtered = store.errorFields.filter((f) => {
-                    if (f === "email") return false;
-                    if (
-                      emailRegex.test(value.trim()) &&
-                      (f === "phone" || /_phone$/.test(f))
-                    ) {
-                      return false;
-                    }
-                    return true;
-                  });
-                  if (filtered.length !== store.errorFields.length) {
-                    store.setErrorFields(filtered);
-                  }
-                }}
-                placeholder="e.g. john@company.com"
-                className={cn("h-8 text-sm", hasError("email") && "border-red-500")}
-              />
-              {hasError("email") && (
-                <p className="text-[10px] text-red-500">Please enter a valid email address</p>
-              )}
-            </div>
-
-            {/* Email / Phone Visibility Toggles — shown directly below the Email
-                input for both contact types */}
-            <div className="border-t border-gray-100 dark:border-gray-700 pt-3 mt-2 space-y-2">
-              <Label className="dark:text-gray-300 text-xs font-medium">
-                Show on contact card
-              </Label>
-              <div className="flex items-center space-x-2">
-                <Checkbox
-                  id="display-email"
-                  checked={displayEmail}
-                  onCheckedChange={(checked) => setDisplayEmail(checked === true)}
-                />
-                <Label
-                  htmlFor="display-email"
-                  className="text-xs font-medium cursor-pointer dark:text-gray-300"
-                >
+              <div className="space-y-1" data-field="email">
+                <Label className="dark:text-gray-300 text-xs font-medium">
                   Email
                 </Label>
-              </div>
-              <div className="flex items-center space-x-2">
-                <Checkbox
-                  id="display-phone"
-                  checked={displayPhone}
-                  onCheckedChange={(checked) => setDisplayPhone(checked === true)}
+                <Input
+                  ref={emailRef}
+                  type="email"
+                  value={email}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setEmail(value);
+                    // Clear the email error while typing. Once the email looks
+                    // valid it also satisfies the "at least one of Phone or
+                    // Email" requirement, so clear any phone error too — the red
+                    // border disappears as soon as a contact method is in place.
+                    const store = useNewClientWizardStore.getState();
+                    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+                    const filtered = store.errorFields.filter((f) => {
+                      if (f === "email") return false;
+                      if (
+                        emailRegex.test(value.trim()) &&
+                        (f === "phone" || /_phone$/.test(f))
+                      ) {
+                        return false;
+                      }
+                      return true;
+                    });
+                    if (filtered.length !== store.errorFields.length) {
+                      store.setErrorFields(filtered);
+                    }
+                  }}
+                  placeholder="e.g. john@company.com"
+                  className={cn(
+                    "h-8 text-sm",
+                    (hasError("email") ||
+                      (emailConflict && emailConflict.kind !== "contact")) &&
+                      "border-red-500",
+                  )}
                 />
-                <Label
-                  htmlFor="display-phone"
-                  className="text-xs font-medium cursor-pointer dark:text-gray-300"
-                >
-                  Phone
-                </Label>
-              </div>
-            </div>
-
-            {/* Call-to-Action Button Section */}
-            <div className="border-t border-gray-100 dark:border-gray-700 pt-3 mt-2 space-y-2.5">
-              <div className="flex items-center space-x-2">
-                <Checkbox
-                  id="enable-cta-button"
-                  checked={enableCtaButton}
-                  onCheckedChange={(checked) => setEnableCtaButton(checked === true)}
-                />
-                <Label
-                  htmlFor="enable-cta-button"
-                  className="text-xs font-medium cursor-pointer dark:text-gray-300"
-                >
-                  Add a call to action button
-                </Label>
+                {hasError("email") && (
+                  <p className="text-[10px] text-red-500">
+                    Please enter a valid email address
+                  </p>
+                )}
+                {emailConflict && emailConflict.kind !== "contact" ? (
+                  <ContactEmailConflictNotice conflict={emailConflict} />
+                ) : null}
               </div>
 
-              {enableCtaButton && (
-                <>
-                  {/* CTA Type Radio Group */}
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(
-                      [
-                        { value: "schedule", label: "Schedule Appt.", icon: Calendar },
-                        { value: "call", label: "Call", icon: Phone },
-                        { value: "email", label: "Email", icon: Mail },
-                        { value: "contact", label: "Contact Form", icon: Globe },
-                      ] as const
-                    ).map((opt) => {
-                      const isActive = ctaType === opt.value;
-                      const Icon = opt.icon;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => setCtaType(opt.value)}
-                          className={cn(
-                            "flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-left transition-all",
-                            isActive
-                              ? "border-accent-blue bg-accent-blue/5 shadow-sm"
-                              : "border-gray-200 bg-white hover:border-gray-300 dark:border-gray-600 dark:bg-gray-800 dark:hover:border-gray-500",
-                          )}
-                        >
-                          <Icon
+              {/* Email / Phone Visibility Toggles — shown directly below the Email
+                input for both contact types */}
+              <div className="border-t border-gray-100 dark:border-gray-700 pt-3 mt-2 space-y-2">
+                <Label className="dark:text-gray-300 text-xs font-medium">
+                  Show on contact card
+                </Label>
+                <p
+                  className={cn(
+                    "text-[10px]",
+                    hasError(CONTACT_VISIBILITY_FIELD)
+                      ? "text-red-500"
+                      : "text-gray-400 dark:text-gray-500",
+                  )}
+                >
+                  {CONTACT_VISIBILITY_HELPER_TEXT}
+                </p>
+                <div className="flex items-center space-x-2">
+                  <Checkbox
+                    id="display-email"
+                    checked={displayEmail}
+                    onCheckedChange={(checked) =>
+                      setDisplayEmail(checked === true)
+                    }
+                  />
+                  <Label
+                    htmlFor="display-email"
+                    className="text-xs font-medium cursor-pointer dark:text-gray-300"
+                  >
+                    Email
+                  </Label>
+                </div>
+                <div className="flex items-center space-x-2">
+                  <Checkbox
+                    id="display-phone"
+                    checked={displayPhone}
+                    onCheckedChange={(checked) =>
+                      setDisplayPhone(checked === true)
+                    }
+                  />
+                  <Label
+                    htmlFor="display-phone"
+                    className="text-xs font-medium cursor-pointer dark:text-gray-300"
+                  >
+                    Phone
+                  </Label>
+                </div>
+              </div>
+
+              {/* Call-to-Action Button Section */}
+              <div className="border-t border-gray-100 dark:border-gray-700 pt-3 mt-2 space-y-2.5">
+                <div className="flex items-center space-x-2">
+                  <Checkbox
+                    id="enable-cta-button"
+                    checked={enableCtaButton}
+                    onCheckedChange={(checked) =>
+                      setEnableCtaButton(checked === true)
+                    }
+                  />
+                  <Label
+                    htmlFor="enable-cta-button"
+                    className="text-xs font-medium cursor-pointer dark:text-gray-300"
+                  >
+                    Add a call to action button
+                  </Label>
+                </div>
+
+                {enableCtaButton && (
+                  <>
+                    {/* The shared two-CTA control — the same rule (and wording)
+                        every other contact editor uses. Selection order is the
+                        order the buttons appear in. */}
+                    <ContactCtaPicker value={ctaTypes} onChange={setCtaTypes} />
+
+                    {/* Conditional inputs for whichever actions are chosen. */}
+                    {ctaTypes.includes("schedule") && (
+                      <div className="space-y-1" data-field="schedulingUrl">
+                        <Label className="dark:text-gray-300 text-xs font-medium">
+                          Scheduling URL <span className="text-red-500">*</span>
+                        </Label>
+                        <div className="flex items-center gap-2">
+                          <Input
+                            ref={schedulingUrlRef}
+                            value={schedulingUrl}
+                            onChange={(e) => setSchedulingUrl(e.target.value)}
+                            placeholder="https://calendly.com/..."
                             className={cn(
-                              "w-3.5 h-3.5 flex-shrink-0",
-                              isActive
-                                ? "text-accent-blue"
-                                : "text-gray-400 dark:text-gray-500",
+                              "h-8 text-sm flex-1",
+                              hasError("schedulingUrl") && "border-red-500",
                             )}
                           />
-                          <span className="text-[11px] font-medium">
-                            {opt.label}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Conditional input based on type */}
-                  {ctaType === "schedule" && (
-                    <div className="space-y-1" data-field="schedulingUrl">
-                      <Label className="dark:text-gray-300 text-xs font-medium">
-                        Scheduling URL <span className="text-red-500">*</span>
-                      </Label>
-                      <div className="flex items-center gap-2">
-                        <Input
-                          ref={schedulingUrlRef}
-                          value={schedulingUrl}
-                          onChange={(e) => setSchedulingUrl(e.target.value)}
-                          placeholder="https://calendly.com/..."
-                          className={cn(
-                            "h-8 text-sm flex-1",
-                            hasError("schedulingUrl") && "border-red-500",
-                          )}
-                        />
-                        <Popover>
-                          <PopoverTrigger asChild>
-                            <button
-                              type="button"
-                              className="flex-shrink-0 w-5 h-5 rounded-full border border-gray-300 dark:border-gray-600 flex items-center justify-center hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-                              aria-label="Info about CTA button types"
+                          <Popover>
+                            <PopoverTrigger asChild>
+                              <button
+                                type="button"
+                                className="flex-shrink-0 w-5 h-5 rounded-full border border-gray-300 dark:border-gray-600 flex items-center justify-center hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+                                aria-label="Info about CTA button types"
+                              >
+                                <Info className="w-3 h-3 text-gray-400" />
+                              </button>
+                            </PopoverTrigger>
+                            <PopoverContent
+                              className="w-72 p-3 text-xs"
+                              side="left"
+                              align="center"
                             >
-                              <Info className="w-3 h-3 text-gray-400" />
-                            </button>
-                          </PopoverTrigger>
-                          <PopoverContent className="w-72 p-3 text-xs" side="left" align="center">
-                            <p className="font-medium mb-1 text-gray-900 dark:text-gray-100">
-                              Schedule Appt (Appointment)
-                            </p>
-                            <p className="text-gray-500 dark:text-gray-400 mb-3">
-                              When an employee clicks this button, they can book a meeting
-                              directly using the scheduling link you provide (e.g., Calendly,
-                              Microsoft Bookings).
-                            </p>
-                            <p className="font-medium mb-1 text-gray-900 dark:text-gray-100">
-                              Contact Form
-                            </p>
-                            <p className="text-gray-500 dark:text-gray-400">
-                              This opens a contact form or external page where the employee
-                              can send a message or submit an inquiry.
-                            </p>
-                          </PopoverContent>
-                        </Popover>
+                              <p className="font-medium mb-1 text-gray-900 dark:text-gray-100">
+                                Schedule Appt (Appointment)
+                              </p>
+                              <p className="text-gray-500 dark:text-gray-400 mb-3">
+                                When an employee clicks this button, they can
+                                book a meeting directly using the scheduling
+                                link you provide (e.g., Calendly, Microsoft
+                                Bookings).
+                              </p>
+                              <p className="font-medium mb-1 text-gray-900 dark:text-gray-100">
+                                Contact Form
+                              </p>
+                              <p className="text-gray-500 dark:text-gray-400">
+                                This opens a contact form or external page where
+                                the employee can send a message or submit an
+                                inquiry.
+                              </p>
+                            </PopoverContent>
+                          </Popover>
+                        </div>
+                        {hasError("schedulingUrl") && (
+                          <p className="text-[10px] text-red-500">
+                            Scheduling URL is required when &ldquo;Schedule
+                            Appt.&rdquo; is enabled
+                          </p>
+                        )}
                       </div>
-                      {hasError("schedulingUrl") && (
-                        <p className="text-[10px] text-red-500">
-                          Scheduling URL is required when &ldquo;Schedule
-                          Appt.&rdquo; is enabled
+                    )}
+
+                    {ctaTypes.includes("contact") && (
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <Label className="dark:text-gray-300 text-xs font-medium">
+                            Plantelligence Contact Form
+                          </Label>
+                          <button
+                            type="button"
+                            onClick={() => setContactPreviewOpen(true)}
+                            className="flex-shrink-0 w-5 h-5 rounded-full border border-gray-300 dark:border-gray-600 flex items-center justify-center hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+                            aria-label="Preview the Contact Form page"
+                            title="Preview the Contact Form page"
+                          >
+                            <Info className="w-3 h-3 text-gray-400" />
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-700/50 rounded px-2.5 py-1.5 leading-relaxed">
+                          This CTA opens a Plantelligence-branded contact form
+                          on the /contact page. Submissions are delivered to
+                          this contact&rsquo;s email.
+                          {email
+                            ? ` Incoming messages will be sent to ${email}.`
+                            : " Enter this contact's email above to receive incoming messages."}
                         </p>
-                      )}
-                    </div>
-                  )}
 
-                  {ctaType === "contact" && (
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <Label className="dark:text-gray-300 text-xs font-medium">
-                          Plantelligence Contact Form
-                        </Label>
-                        <button
-                          type="button"
-                          onClick={() => setContactPreviewOpen(true)}
-                          className="flex-shrink-0 w-5 h-5 rounded-full border border-gray-300 dark:border-gray-600 flex items-center justify-center hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-                          aria-label="Preview the Contact Form page"
-                          title="Preview the Contact Form page"
-                        >
-                          <Info className="w-3 h-3 text-gray-400" />
-                        </button>
-                      </div>
-                      <p className="text-[11px] text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-700/50 rounded px-2.5 py-1.5 leading-relaxed">
-                        This CTA opens a Plantelligence-branded contact form on
-                        the /contact page. Submissions are delivered to this
-                        contact&rsquo;s email.
-                        {email
-                          ? ` Incoming messages will be sent to ${email}.`
-                          : " Enter this contact's email above to receive incoming messages."}
-                      </p>
-
-                      {/* Participant-facing "Topic of Interest" choices. The
+                        {/* Participant-facing "Topic of Interest" choices. The
                           category's suggestions are pre-loaded; the advisor
                           decides which ones participants actually see. */}
-                      <div className="border-t border-gray-100 dark:border-gray-700 pt-3 mt-1">
-                        <ContactFormTopicBuilder
-                          category={category}
-                          customBenefitTitle={customBenefitTitle}
-                          topics={contactFormTopics}
-                          onChange={setContactFormTopics}
-                        />
+                        <div className="border-t border-gray-100 dark:border-gray-700 pt-3 mt-1">
+                          <ContactFormTopicBuilder
+                            category={category}
+                            customBenefitTitle={customBenefitTitle}
+                            topics={contactFormTopics}
+                            onChange={setContactFormTopics}
+                          />
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  {ctaType === "call" && (
-                    <div className="space-y-1">
-                      <Label className="dark:text-gray-300 text-xs font-medium">
-                        Phone Number
-                      </Label>
-                      <p className="text-[11px] text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-700/50 rounded px-2.5 py-1.5">
-                        {phone
-                          ? formatPhoneWithExtension(phone, phoneExtension)
-                          : "Complete the Phone field above first"}
-                      </p>
-                    </div>
-                  )}
+                    {ctaTypes.includes("call") && (
+                      <div className="space-y-1">
+                        <Label className="dark:text-gray-300 text-xs font-medium">
+                          Phone Number
+                        </Label>
+                        <p className="text-[11px] text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-700/50 rounded px-2.5 py-1.5">
+                          {phone
+                            ? formatPhoneWithExtension(phone, phoneExtension)
+                            : "Complete the Phone field above first"}
+                        </p>
+                      </div>
+                    )}
 
-                  {ctaType === "email" && (
-                    <div className="space-y-1">
-                      <Label className="dark:text-gray-300 text-xs font-medium">
-                        Email
-                      </Label>
-                      <p className="text-[11px] text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-700/50 rounded px-2.5 py-1.5">
-                        {email || "Complete the Email field above first"}
-                      </p>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-
-            {/* Contact Company Logo — for Individual contacts. Team/Support Line
-                contacts render it earlier (above the Company / Organization
-                input); see the Team/Support branch above. */}
-            {contactType !== "team_support" && contactCompanyLogoInput}
-
-          </CardContent>
+                    {ctaTypes.includes("email") && (
+                      <div className="space-y-1">
+                        <Label className="dark:text-gray-300 text-xs font-medium">
+                          Email
+                        </Label>
+                        <p className="text-[11px] text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-700/50 rounded px-2.5 py-1.5">
+                          {email || "Complete the Email field above first"}
+                        </p>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </CardContent>
           </Card>
         </div>
 
@@ -2128,7 +2500,12 @@ export function ContactFormSlide({
               firstName,
               lastName,
               title: contactType === "individual" ? title : undefined,
-              displayName: contactType === "team_support" ? displayName : undefined,
+              designations:
+                contactType === "individual" && cardDesignations.length > 0
+                  ? cardDesignations
+                  : undefined,
+              displayName:
+                contactType === "team_support" ? displayName : undefined,
               email,
               phone,
               phoneExtension,
@@ -2139,31 +2516,32 @@ export function ContactFormSlide({
                 category !== "Company / Plan Sponsor" && externalAdminLogo
                   ? externalAdminLogo
                   : category === "Company / Plan Sponsor"
-                    ? defaultCompanyLogo
-                    : undefined,
+                  ? defaultCompanyLogo
+                  : undefined,
               benefitsCategory:
                 category === "Group Health"
                   ? "Health Insurance"
                   : category === "Group Life"
-                    ? "Life Insurance"
-                    : (category as any),
+                  ? "Life Insurance"
+                  : (category as any),
               benefitsCategoryOther: customBenefits,
               supportIcon,
               isPrimary,
               displayEmail,
               displayPhone,
-              enableContactButton: enableCtaButton,
-              contactButtonType: enableCtaButton
-                ? (ctaType === "schedule" ? "calendar" : ctaType === "call" ? "phone" : ctaType === "email" ? "email" : "url")
+              enableContactButton: storedCtaTypes.length > 0,
+              contactButtonType: storedCtaTypes[0],
+              contactButtonTypes: storedCtaTypes,
+              schedulingUrl: storedCtaTypes.includes("calendar")
+                ? schedulingUrl
                 : undefined,
-              schedulingUrl: enableCtaButton && ctaType === "schedule" ? schedulingUrl : undefined,
               // For the preview, derive the contact-form URL live from the form's
               // email so the Contact Form CTA button actually renders (the saved
               // websiteUrl is only written on save).
               // The topic choices are embedded in the built URL below so the
               // preview card opens the same form employees will see.
               websiteUrl:
-                enableCtaButton && ctaType === "contact"
+                storedCtaTypes.includes("url")
                   ? buildContactFormHref(
                       email,
                       companyName,
@@ -2184,6 +2562,8 @@ export function ContactFormSlide({
             }}
             brandColor={brandColor}
             secondaryColor={secondaryColor}
+            // The portal's CTAs wear the plan's PRIMARY colour.
+            ctaColor={brandColor}
             appointmentLink={stepData?.companyBasics?.appointmentLink || ""}
             companyName={
               companyName || (!isFromSomeoneElse ? defaultCompanyName : "")
@@ -2193,6 +2573,7 @@ export function ContactFormSlide({
             baselineBackgroundColor="#ffffff"
             compact={true}
             previewPlaceholders
+            disableContactFormButton
           />
         </StickyPreviewContainer>
       </div>
@@ -2237,7 +2618,6 @@ export function ContactFormSlide({
           </div>
         </DialogContent>
       </Dialog>
-
     </div>
   );
 }

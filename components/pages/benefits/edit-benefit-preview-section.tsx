@@ -4,8 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Monitor, Smartphone, X } from "lucide-react";
 import { PortalHeader } from "@/components/pages/client-portal/sections/portal-header";
 import { BenefitPortalPreview } from "@/components/wizard/benefits-steps/benefit-portal-preview";
+import { ACCOUNT_ACCESS_CARD_ID } from "@/components/pages/client-portal/sections/how-can-we-help-section";
 import { BenefitsEditorPanel } from "@/components/wizard/benefits-steps/benefits-editor-panel";
 import { MobilePreviewFrame } from "@/components/wizard/benefits-steps/step-2";
+import { PREVIEW_SAFE_AREA_TOP } from "@/lib/preview-safe-areas";
 import { useBenefitsWizardStore } from "@/lib/benefits-wizard-store";
 import { fetchClientOnce } from "@/lib/fetch-client";
 import { applyTypographyToElement } from "@/lib/typography-themes";
@@ -63,6 +65,13 @@ export function EditBenefitPreviewSection({
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [isEditorAnimating, setIsEditorAnimating] = useState(false);
   const editorIsOpen = isEditorOpen || isEditorAnimating;
+
+  // Which section the panel should scroll to. The preview's edit pencils dispatch
+  // `openBenefitsEditor` (the same event the wizard's Step 2 handles via
+  // `useBenefitsEditorState`); this page owns its panel state, so it subscribes
+  // here — without this nothing happened when a preview section was clicked.
+  const [activeSection, setActiveSection] = useState<string | null>(null);
+  const [highlightedField, setHighlightedField] = useState<string | null>(null);
 
   // Auto-open the Editing Panel when the Preview tab mounts so the advisor lands
   // straight in the editor — matching Edit Plan's Preview tab and the Create
@@ -328,6 +337,39 @@ export function EditBenefitPreviewSection({
   const handleCloseEditor = useCallback(() => {
     setIsEditorAnimating(false);
     setIsEditorOpen(false);
+    setActiveSection(null);
+    setHighlightedField(null);
+  }, []);
+
+  /**
+   * Open the panel at a requested section (and field), from a preview edit pencil
+   * or a click on the section itself.
+   *
+   * The section is reset first and re-applied on the next tick so the panel's
+   * scroll effect re-runs even when the same section is requested twice — the
+   * behaviour `useBenefitsEditorState` gives the wizard.
+   */
+  useEffect(() => {
+    const handleOpenEditorEvent = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ sectionId?: string; fieldId?: string }>
+      ).detail;
+      const sectionId = detail?.sectionId || null;
+      const fieldId = detail?.fieldId || null;
+
+      setActiveSection(null);
+      setHighlightedField(null);
+      setTimeout(() => {
+        setActiveSection(sectionId);
+        setHighlightedField(fieldId);
+      }, 0);
+      setIsEditorOpen(true);
+      setTimeout(() => setIsEditorAnimating(true), 10);
+    };
+
+    window.addEventListener("openBenefitsEditor", handleOpenEditorEvent);
+    return () =>
+      window.removeEventListener("openBenefitsEditor", handleOpenEditorEvent);
   }, []);
 
   const handleOpenEditor = useCallback(() => {
@@ -348,17 +390,37 @@ export function EditBenefitPreviewSection({
   // carries `data-preview-scroll-container` and `BenefitPortalPreview` the
   // matching `data-preview-field` markers.
   useEffect(() => {
+    // Fields edited on a CARD inside a section rather than at section level: the
+    // Account Access card in "How Can We Help You Today?".
+    const cardTargets: Record<string, string> = {
+      insurancePlanId: ACCOUNT_ACCESS_CARD_ID,
+      insuranceLoginUrl: ACCOUNT_ACCESS_CARD_ID,
+      providerContact: ACCOUNT_ACCESS_CARD_ID,
+    };
+
     const handlePreviewScroll = (e: Event) => {
       const field = (e as CustomEvent<{ field?: string }>).detail?.field;
       if (!field) return;
-      const container = document.querySelector(
-        "[data-preview-scroll-container]",
-      ) as HTMLElement | null;
-      if (!container) return;
+      const cardId = cardTargets[field];
 
       requestAnimationFrame(() => {
-        const el = document.querySelector(`[data-preview-field="${field}"]`);
+        const el = cardId
+          ? document.querySelector(`[data-help-card="${cardId}"]`)
+          : document.querySelector(`[data-preview-field="${field}"]`);
         if (!el) return;
+
+        // Resolve the container FROM the element: the Edit page mounts two previews
+        // (desktop + phone frame), so the first container in the document may belong
+        // to the other one — measuring against it clamped the scroll to its end.
+        const container =
+          (el.closest(
+            "[data-preview-scroll-container]",
+          ) as HTMLElement | null) ??
+          (document.querySelector(
+            "[data-preview-scroll-container]",
+          ) as HTMLElement | null);
+        if (!container) return;
+
         const elRect = el.getBoundingClientRect();
         const containerRect = container.getBoundingClientRect();
         const elCenter = elRect.top + elRect.height / 2;
@@ -394,7 +456,12 @@ export function EditBenefitPreviewSection({
           top: `${topOffset}px`,
           left:
             "calc(var(--sidebar-width, 16rem) + var(--editor-inset, 0px))",
-          right: 0,
+          // Stop where the rail begins rather than running on under it. This bar used to lean on
+          // `z-[45]` beating the rail's `z-40`, which no longer holds now that EITHER rail claims
+          // `z-50`; clearing the column is what keeps these controls off the rail's header. The
+          // `max` covers the Messages rail, which takes the same column. See
+          // docs/teammates-module.md §9i.
+          right: "max(var(--comments-inset, 0px), var(--messages-inset, 0px))",
           transition: "left 300ms ease-in-out",
         }}
       >
@@ -463,7 +530,10 @@ export function EditBenefitPreviewSection({
           top: `${topOffset + (barHeight > 0 ? barHeight : 50)}px`,
           left:
             "calc(var(--sidebar-width, 16rem) + var(--editor-inset, 0px))",
-          right: 0,
+          // Reserve the rail's column too, so the preview is pushed beside it instead of having
+          // its right-hand side covered while the conversation about it is being read —
+          // whichever of the two rails is open, since they share this column.
+          right: "max(var(--comments-inset, 0px), var(--messages-inset, 0px))",
           // Stop at the top of the page's action bar so the preview's own scroll
           // area ends where the bar begins — the bottom of the portal content stays
           // reachable instead of hiding behind it.
@@ -482,6 +552,17 @@ export function EditBenefitPreviewSection({
               clientId={planId}
               categoryPortalVisibility={step1Data?.benefitVisibility ?? null}
               benefits={selectedPlan?.employeePortalPreview?.benefits ?? null}
+              // The header button from Section 1, live: the store value is what the
+              // advisor just chose, and the plan's stored value covers the first
+              // render before the wizard syncs.
+              headerCta={
+                step1Data?.headerCta ??
+                selectedPlan?.employeePortalPreview?.headerCta ??
+                null
+              }
+              // The header is mounted beside the preview root, so it needs the
+              // theme itself to follow the plan's corner treatment.
+              typographyTheme={typographyTheme}
               enableNavigation={false}
               scale={scale}
               referenceWidth={contentWidth}
@@ -493,31 +574,43 @@ export function EditBenefitPreviewSection({
         <div
           ref={scrollableRef}
           data-preview-scroll-container
-          className={`flex-1 overflow-x-hidden bg-gray-300 dark:bg-gray-950 flex flex-col items-center ${
-            previewMode === "mobile"
-              ? "overflow-y-hidden justify-center"
-              : "overflow-y-auto"
-          }`}
+          className="flex-1 overflow-x-hidden overflow-y-auto bg-gray-300 dark:bg-gray-950 flex flex-col items-center"
         >
           {previewMode === "mobile" ? (
-            /* ── Mobile phone frame — centered without scrolling ── */
-            <div className="flex items-center justify-center w-full py-6 px-4 flex-shrink-0">
+            /* ── Mobile phone frame ──
+             * Centred by its own auto margins rather than by the container's
+             * `justify-center`: an auto margin resolves to 0 once the device is
+             * taller than the viewport, so a short window scrolls the whole bezel
+             * instead of slicing its top and bottom edges off an overhang. */
+            <div className="my-auto flex w-full flex-shrink-0 items-center justify-center px-4 py-6">
               <div
-                className="relative rounded-[36px] border-[4px] border-gray-800 dark:border-gray-700 bg-gray-900 shadow-2xl flex-shrink-0 overflow-hidden"
+                className="relative rounded-[36px] border-[4px] border-gray-800 dark:border-gray-700 bg-gray-900 p-[4px] shadow-2xl flex-shrink-0"
                 style={{ width: MOBILE_WIDTH + 20 }}
               >
-                {/* Phone notch */}
+                {/* Phone notch — over the screen's status strip, never the header. */}
                 <div className="absolute top-[7px] left-1/2 -translate-x-1/2 w-[90px] h-[5px] bg-gray-900 dark:bg-gray-800 rounded-full z-50" />
                 {/* Side buttons (decorative) */}
                 <div className="absolute top-24 -left-[3px] w-[3px] h-8 bg-gray-700 dark:bg-gray-600 rounded-l" />
                 <div className="absolute top-36 -left-[3px] w-[3px] h-12 bg-gray-700 dark:bg-gray-600 rounded-l" />
                 <div className="absolute top-20 -right-[3px] w-[3px] h-10 bg-gray-700 dark:bg-gray-600 rounded-r" />
-                <div className="flex items-center justify-center py-2">
+                {/* The screen carries the rounded clip, so the page is cut by a
+                    phone-shaped screen rather than by the outer bezel. The bezel
+                    keeps no clip of its own, which is what lets the decorative
+                    side buttons sit outside its edge. */}
+                <div className="overflow-hidden rounded-[25px] bg-white">
                   <MobilePreviewFrame
                     width={MOBILE_WIDTH}
                     themeKey={typographyTheme}
                   >
-                    <div className="sticky top-0 w-full z-50 shrink-0">
+                    {/* The screen's top safe area rides WITH the header: one
+                        sticky, opaque surface flush with the screen's top edge.
+                        As a separate band it left a seam the page scrolled
+                        through, so section content showed above the header. */}
+                    <div className="sticky top-0 w-full z-50 shrink-0 bg-white">
+                      <div
+                        aria-hidden
+                        style={{ height: PREVIEW_SAFE_AREA_TOP }}
+                      />
                       <PortalHeader
                         companyData={{ companyLogo: planCompanyLogo }}
                         brandColor={brandColor}
@@ -529,6 +622,12 @@ export function EditBenefitPreviewSection({
                         benefits={
                           selectedPlan?.employeePortalPreview?.benefits ?? null
                         }
+                        headerCta={
+                          step1Data?.headerCta ??
+                          selectedPlan?.employeePortalPreview?.headerCta ??
+                          null
+                        }
+                        typographyTheme={typographyTheme}
                         enableNavigation={false}
                       />
                     </div>
@@ -591,6 +690,8 @@ export function EditBenefitPreviewSection({
             isOpen={isEditorOpen}
             isAnimating={isEditorAnimating}
             onClose={handleCloseEditor}
+            activeSection={activeSection}
+            highlightedField={highlightedField}
             planCompanyName={planCompanyName}
             companyWebsite={companyWebsite}
           />

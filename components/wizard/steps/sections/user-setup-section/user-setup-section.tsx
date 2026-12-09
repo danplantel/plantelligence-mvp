@@ -10,15 +10,21 @@ import { SimpleImageEditorModal } from "@/components/ui/simple-image-editor-moda
 import { UniversalImageEditorModal } from "@/components/ui/universal-image-editor-modal";
 import { Headshot } from "@/components/ui/headshot";
 import { FormError } from "@/components/ui/form-error";
-import { MultiSelectDropdown } from "@/components/ui/multi-select-dropdown";
+import { ChipTypeahead } from "@/components/ui/chip-typeahead";
 import {
   UserSetupData,
   onTitleChange,
   onHeadshotChange,
   formatPhoneNumber,
   normalizePhoneNumber,
-  getRelevantDesignations,
 } from "@/components/wizard/steps/sections/user-setup-section/user-setup-section.funcs";
+import {
+  designationAcronym,
+  designationAcronyms,
+  designationLabel,
+  getDesignationOptions,
+  getRelevantDesignations,
+} from "@/config/onboarding/designations";
 import { EmailChangeSection } from "@/components/pages/settings/email-change-section";
 import { PasswordChangeSection } from "@/components/pages/settings/password-change-section";
 import { GoogleAccountSection } from "@/components/pages/settings/google-account-section";
@@ -33,23 +39,65 @@ interface UserSetupSectionProps {
   data: UserSetupData;
   errorFields?: string[];
   onDataChange: (field: keyof UserSetupData, value: any) => void;
+  /**
+   * Called when the user leaves a required field, so the parent can validate just
+   * that field ("leaves a field" half of the validation-timing rule). Optional —
+   * Settings renders this section without it.
+   */
+  onFieldBlur?: (field: keyof UserSetupData) => void;
   hideCard?: boolean;
   /** Show Primary Service Categories (e.g. in Settings). Hidden in Step 4 onboarding. */
   showPrimaryServiceCategories?: boolean;
   /** When true, replaces the plain email input with a verified email-change flow (Settings page). */
   emailChangeMode?: boolean;
+  /**
+   * Render the Designations field even when this reader's title maps to none for it.
+   *
+   * `getRelevantDesignations` returns `[]` for two very different situations — a title that
+   * carries no designations by design (relationship / success / plan / compliance roles), and a
+   * title that is simply empty or unrecognised. The field was rendered only when that list was
+   * non-empty, so in Settings anybody with no title saved (an invited teammate, before the seat
+   * pre-fill reached them) or one of those roles saw NO Designations section at all, with no way
+   * to record a designation they actually hold.
+   *
+   * Settings always shows the field, offering the full list when the title suggests nothing.
+   * Onboarding keeps the curated behaviour: there the title has just been chosen and it is what
+   * drives the suggestions.
+   */
+  alwaysShowDesignations?: boolean;
   /** Auth provider (e.g. "google", "credentials") — Google accounts have no password to change. */
   authProvider?: string;
+  /**
+   * Render the Headshot before "Your Name" instead of after the email fields.
+   *
+   * Settings → Profile wants the photo first: it is the one field that cannot be typed, so it
+   * reads as the identity the rest of the form describes. Onboarding Step 4 keeps the original
+   * order (name, title, email, then photo), so this is opt-in rather than a reorder of the shared
+   * component.
+   */
+  headshotFirst?: boolean;
+  /**
+   * Never render the Designations field, whatever the title suggests.
+   *
+   * A Collaborator is a guest completing an assigned section of someone else's plan, so a
+   * professional-designation list is not theirs to fill in — Settings → Profile hides the
+   * row for them. Onboarding, and an owner's or a Team Member's Settings, keep it.
+   */
+  hideDesignations?: boolean;
 }
 
 export function UserSetupSection({
   data,
   errorFields = [],
   onDataChange,
+  onFieldBlur,
   hideCard = false,
   showPrimaryServiceCategories = false,
   emailChangeMode = false,
+  alwaysShowDesignations = false,
   authProvider,
+  headshotFirst = false,
+  hideDesignations = false,
 }: UserSetupSectionProps) {
   const {
     name,
@@ -63,8 +111,7 @@ export function UserSetupSection({
   } = data;
 
   // Get organization type from wizard store
-  const { stepData, validateCurrentStepFields, setErrorFields, loadAllWizardData } =
-    useOnboardingWizardStore();
+  const { stepData, loadAllWizardData } = useOnboardingWizardStore();
 
   // Use the parent form context instead of creating a new form
   const {
@@ -79,11 +126,84 @@ export function UserSetupSection({
   const watchedDesignations = watch("designations") || [];
   const watchedHeadshotData = watch("headshotData");
 
+  // Live preview of how the name line renders in the portal: name, then the
+  // designation acronyms, then title, then organization.
+  const previewAcronyms = designationAcronyms(watchedDesignations);
+  const previewNameLine = (() => {
+    const name = (watchedName || "").trim();
+    const acronyms = previewAcronyms.join(", ");
+    if (name && acronyms) return `${name}, ${acronyms}`;
+    return name || acronyms || "Your Name";
+  })();
+  const previewOrganizationName =
+    stepData.branding?.organizationName ||
+    (stepData.clientProfile as { organizationName?: string } | undefined)
+      ?.organizationName ||
+    "";
+
   // Get relevant designations based on title
   const relevantDesignations = getRelevantDesignations(watchedTitle);
 
+  // What the picker offers: the title's own suggestions when it has any, otherwise the full list —
+  // which is what `alwaysShowDesignations` (Settings) needs, since "no suggestion for this title"
+  // must not mean "no field". See the prop's doc.
+  const designationOptions =
+    relevantDesignations.length > 0
+      ? relevantDesignations
+      : getDesignationOptions();
+
+  // Defined once and positioned by `headshotFirst`: Settings renders it first (above "Your Name"),
+  // onboarding keeps it after the email fields. One definition means the two placements cannot
+  // drift apart.
+  const headshotField = (
+    <div className="space-y-2">
+      <label className="block font-medium text-sm text-left">
+        Your Headshot{" "}
+        <span className="text-muted-foreground font-normal">(optional)</span>
+      </label>
+      <Controller
+        name="headshot"
+        control={control}
+        render={({ field }) => (
+          <div className="flex flex-col gap-4" data-field="headshot">
+            <div>
+              <UniversalImageEditorModal
+                value={field.value || ""}
+                fileName={headshotFileName || ""}
+                onChange={(value, fileName, headshotDataFromModal) => {
+                  field.onChange(value);
+                  onDataChange("headshot", value);
+                  onDataChange("headshotFileName", fileName);
+                  if (headshotDataFromModal != null) {
+                    onDataChange("headshotData", headshotDataFromModal);
+                  }
+                }}
+                onRemove={async () => {
+                  await deleteFromR2(field.value);
+                  field.onChange("");
+                  onDataChange("headshot", "");
+                  onDataChange("headshotFileName", "");
+                  onDataChange("headshotData", null);
+                }}
+                placeholder="Upload Headshot"
+                modalTitle="Headshot"
+                modalDescription="Upload a clear, front-facing photo. Keep your face inside the circle guide for best results."
+                saveButtonText="Save Headshot"
+                type="headshot"
+                autoSizeOnOpen={true}
+              />
+            </div>
+          </div>
+        )}
+      />
+    </div>
+  );
+
   const content = (
     <div className="grid grid-cols-1 gap-6">
+      {/* Settings → Profile leads with the photo, before the name it depicts. */}
+      {headshotFirst && headshotField}
+
       {/* Row 1: Name & Title */}
       <div className="space-y-2">
         <label className="block font-medium text-sm">
@@ -103,6 +223,7 @@ export function UserSetupSection({
                 field.onBlur();
                 const value = e.target.value;
                 onDataChange("name", value);
+                onFieldBlur?.("name");
               }}
               placeholder="Enter your full name"
               required
@@ -135,7 +256,7 @@ export function UserSetupSection({
                 field.onBlur();
                 const value = e.target.value;
                 onTitleChange(value, onDataChange);
-                // Validation is handled inside onDataChange to ensure current form values are used
+                onFieldBlur?.("title");
               }}
               placeholder="Enter your professional title"
               required
@@ -167,7 +288,8 @@ export function UserSetupSection({
         />
       )}
 
-      {/* Row 2: Email & Headshot */}
+      {/* Row 2: Email — a verified email-change flow in Settings, Organization Email in onboarding.
+          The Headshot is rendered separately (see `headshotField`) so its position can differ. */}
       {emailChangeMode ? (
         <EmailChangeSection
           currentEmail={data.email || ""}
@@ -206,6 +328,7 @@ export function UserSetupSection({
                 onBlur={(e) => {
                   field.onBlur();
                   onDataChange("organizationEmail", e.target.value);
+                  onFieldBlur?.("organizationEmail");
                 }}
                 placeholder="your.organization@example.com"
                 data-field="organizationEmail"
@@ -279,47 +402,9 @@ export function UserSetupSection({
         </div>
       )}
 
-      <div className="space-y-2">
-        <label className="block font-medium text-sm text-left">
-          Your Headshot{" "}
-          <span className="text-muted-foreground font-normal">(optional)</span>
-        </label>
-        <Controller
-          name="headshot"
-          control={control}
-          render={({ field }) => (
-            <div className="flex flex-col gap-4" data-field="headshot">
-              <div>
-                <UniversalImageEditorModal
-                  value={field.value || ""}
-                  fileName={headshotFileName || ""}
-                  onChange={(value, fileName, headshotDataFromModal) => {
-                    field.onChange(value);
-                    onDataChange("headshot", value);
-                    onDataChange("headshotFileName", fileName);
-                    if (headshotDataFromModal != null) {
-                      onDataChange("headshotData", headshotDataFromModal);
-                    }
-                  }}
-                  onRemove={async () => {
-                    await deleteFromR2(field.value);
-                    field.onChange("");
-                    onDataChange("headshot", "");
-                    onDataChange("headshotFileName", "");
-                    onDataChange("headshotData", null);
-                  }}
-                  placeholder="Upload Headshot"
-                  modalTitle="Edit Headshot"
-                  modalDescription="Upload a clear, front-facing photo. Keep your face inside the circle guide for best results."
-                  saveButtonText="Save Headshot"
-                  type="headshot"
-                  autoSizeOnOpen={true}
-                />
-              </div>
-            </div>
-          )}
-        />
-      </div>
+      {/* Onboarding keeps the photo here, after the email fields; Settings renders it at the top
+          through the `headshotFirst` block above. */}
+      {!headshotFirst && headshotField}
 
       {/* Row 3: Phone */}
       <div className="space-y-2">
@@ -336,14 +421,18 @@ export function UserSetupSection({
               icon={<Phone className="h-4 w-4" />}
               value={field.value ? formatPhoneNumber(field.value) : ""}
               onChange={(e) => {
-                const normalized = normalizePhoneNumber(e.target.value);
-                if (normalized.length > 10) return;
-                field.onChange(normalized);
+                // Clamp, never reject. Returning without a state update left the extra
+                // keystroke in the DOM — a controlled input does not re-render when its
+                // value is unchanged — so the field showed a number the form never
+                // stored, and the wizard (which validates the DOM value) then failed its
+                // 7–10 digit check on a number the advisor could see and believed correct.
+                field.onChange(normalizePhoneNumber(e.target.value).slice(0, 10));
               }}
               onBlur={async (e) => {
                 field.onBlur();
                 const normalized = normalizePhoneNumber(e.target.value);
                 onDataChange("phone", normalized);
+                onFieldBlur?.("phone");
               }}
               placeholder="(555) 123-4567"
               required
@@ -420,26 +509,61 @@ export function UserSetupSection({
 
        {/* Row 5: Designations */}
        <div>
-        {relevantDesignations.length > 0 && (
-          <div className="space-y-2">
-            <label className="block font-medium text-sm dark:text-gray-200">
-              Designations (Optional)
-            </label>
-            <MultiSelectDropdown
-              options={relevantDesignations}
-              selectedValues={watchedDesignations || []}
-              onSelectionChange={(values) => {
-                setValue("designations", values);
-                onDataChange("designations", values);
-              }}
-              placeholder="Select designations..."
-              allowCustomInput
-              customInputPlaceholder="Add custom designation"
-              data-field="designations"
-              maxSelections={5}
-              displayMode="chips"
-              showActionButtons
-            />
+        {!hideDesignations &&
+          (alwaysShowDesignations || relevantDesignations.length > 0) && (
+          <div className="grid gap-4 md:grid-cols-2 md:items-start">
+            {/* Left column: the designations picker */}
+            <div className="space-y-2">
+              <label className="block font-medium text-sm dark:text-gray-200">
+                Designations (Optional)
+              </label>
+              <ChipTypeahead
+                // `keywords` lets a typed query match the acronym too, so "shrm cp"
+                // resolves to SHRM-CP® (recognized entries normalize through config).
+                options={designationOptions.map((o) => ({
+                  value: o.value,
+                  // Match list shows acronym + full name; the selected pill shows
+                  // the acronym only.
+                  label: `${o.acronym} – ${o.label}`,
+                  keywords: [o.acronym, o.value, o.label],
+                }))}
+                selectedValues={watchedDesignations || []}
+                valueLabel={designationLabel}
+                chipLabel={designationAcronym}
+                onChange={(values) => {
+                  setValue("designations", values);
+                  onDataChange("designations", values);
+                }}
+                placeholder="Type a designation, e.g. CFP…"
+                allowCustom
+                customOptionLabel={(query) =>
+                  `Add as custom designation: “${query}”`
+                }
+                maxSelections={5}
+                dataField="designations"
+              />
+              <p className="text-xs text-muted-foreground">
+                Add up to 5. They display in this order. Drag to reorder.
+              </p>
+            </div>
+
+            {/* Right column: live preview of the rendered name line */}
+            <div className="space-y-2">
+              <label className="block font-medium text-sm dark:text-gray-200">
+                Live Preview
+              </label>
+              <div className="space-y-0.5 rounded-lg border border-border bg-muted/50 p-3">
+                <p className="text-sm font-bold text-foreground">
+                  {previewNameLine}
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  {watchedTitle?.trim() || "Your Title"}
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  {previewOrganizationName || "Organization Name"}
+                </p>
+              </div>
+            </div>
           </div>
         )}
       </div>

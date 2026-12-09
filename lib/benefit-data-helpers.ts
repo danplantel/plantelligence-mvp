@@ -5,6 +5,7 @@
  */
 
 import type { ProviderContact } from "@/types/benefit";
+import type { KeyContactCardStyle } from "@/lib/key-contact-card-style";
 
 export interface PortalBenefitData {
   id?: string;
@@ -16,6 +17,23 @@ export interface PortalBenefitData {
   journeyBodyText?: string;
   planVideo?: string;
   planVideoFileName?: string;
+  /** "Advisor Intro" | "This benefit" | "Our Services" */
+  planVideoLabel?: string;
+  /** Poster image (R2 key, external URL, or data URL) */
+  planVideoThumbnail?: string;
+  /** Image shown instead of a video (R2 key or external URL). */
+  planVideoFallbackImage?: string | null;
+  /**
+   * Plan / group ID printed by the Access & Materials hero and the Account Access
+   * card (the editor's "Plan / Group ID" field).
+   */
+  insurancePlanId?: string | null;
+  /** Required login / registration URL for the "Register or Login Here" button. */
+  insuranceLoginUrl?: string | null;
+  /** "Show on page" toggle: `false` hides the video section on the portal. */
+  planVideoVisible?: boolean;
+  /** "Have Questions?" key contact card style (Section 8 of the editor). */
+  keyContactCardStyle?: KeyContactCardStyle | null;
   faqs?: any[];
   supportContacts?: any[];
   isEnabled?: boolean;
@@ -31,7 +49,7 @@ export interface PortalBenefitData {
  */
 export function getBenefitFromPreview(
   employeePortalPreview: unknown,
-  category: string
+  category: string,
 ): PortalBenefitData | undefined {
   if (!employeePortalPreview || typeof employeePortalPreview !== "object") {
     return undefined;
@@ -39,7 +57,7 @@ export function getBenefitFromPreview(
   const ep = employeePortalPreview as Record<string, unknown>;
   const benefits = Array.isArray(ep.benefits) ? ep.benefits : [];
   return benefits.find(
-    (b: Record<string, unknown>) => b.category === category
+    (b: Record<string, unknown>) => b.category === category,
   ) as PortalBenefitData | undefined;
 }
 
@@ -47,7 +65,9 @@ export function getBenefitFromPreview(
  * Extracts the planVideo URL from a benefit, handling both raw R2 keys
  * and already-signed URLs. Returns undefined if no video is set.
  */
-export function getPlanVideoUrl(benefit: PortalBenefitData | undefined): string | undefined {
+export function getPlanVideoUrl(
+  benefit: PortalBenefitData | undefined,
+): string | undefined {
   if (!benefit?.planVideo) return undefined;
   return benefit.planVideo;
 }

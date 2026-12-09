@@ -1,7 +1,10 @@
 "use client";
 
 import UserAuthForm from "@/components/forms/user-auth-form";
+import { ResumeOnboardingLink } from "@/components/forms/resume-onboarding-link";
+import { getCallbackUrl, resolveSignInRedirect } from "@/lib/sign-in-redirect";
 import { useTheme } from "next-themes";
+import { useSession } from "next-auth/react";
 import React, { useEffect, useState } from "react";
 import { Moon, Sun } from "lucide-react";
 
@@ -12,6 +15,20 @@ const SignIn = () => {
   useEffect(() => {
     setThemeMode(theme);
   }, [theme]);
+
+  const { status } = useSession();
+
+  // A user who is ALREADY signed in but lands on /signin with a callbackUrl
+  // (e.g. from the onboarding resume email) should go straight through instead
+  // of staring at the sign-in form.
+  useEffect(() => {
+    const target = resolveSignInRedirect(
+      status,
+      getCallbackUrl(window.location.search),
+    );
+    if (!target) return;
+    window.location.href = target;
+  }, [status]);
 
   const toggleTheme = () => {
     setTheme(theme === "dark" ? "light" : "dark");
@@ -43,6 +60,7 @@ const SignIn = () => {
               alt="PlanTelligence"
             />
             <UserAuthForm />
+            <ResumeOnboardingLink className="text-center" />
           </div>
         </div>
       </div>

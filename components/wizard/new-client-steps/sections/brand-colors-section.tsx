@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,7 +11,7 @@ import {
   CheckCircle2,
   AlertCircle,
   ArrowLeftRight,
-  Loader2,
+  Building2,
   Globe,
   Info,
   Search,
@@ -22,6 +22,7 @@ import {
   type ColorSetSuggestion,
   type SiteTechInfo,
 } from "@/lib/brand-color-extraction";
+import { resolveBrandImageUrl } from "./utils/image-utils";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -49,6 +50,21 @@ const setIcons: Record<ColorSetSuggestion["id"], typeof Sparkles> = {
   "ai-2": Sparkles,
   "ai-3": Sparkles,
 };
+
+/** One line of the extraction sequence: the logo, the website, then the palette. */
+type ExtractionStage = "logo" | "website" | "palette";
+
+/** How long each step of the sequence is on screen while the request is in flight. */
+const EXTRACTION_STAGE_MS = 1100;
+/** Client-facing floor for the whole sequence, so a fast response does not flicker. */
+const EXTRACTION_MIN_MS = 2500;
+/** How long the palette circles sit empty before the suggested colours fill them. */
+const EXTRACTION_FILL_MS = 450;
+
+const wait = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
 
 // ── Component ────────────────────────────────────────────────────────────────
 
@@ -78,29 +94,189 @@ export function BrandColorsSection({
   // description to the "here are your suggestions" copy once extraction starts.
   const [hasExtracted, setHasExtracted] = useState(false);
 
+  /**
+   * The `errorFields` snapshot an extraction reset, so the styling it cleared stays
+   * cleared until the wizard validates again.
+   *
+   * The wizard stores its error list and hands down the same array on every render, so a
+   * change of reference means a new validation run — which is where a reset has to end.
+   * That is what keeps a genuinely new error visible: pressing Next with the colours
+   * still empty reports them again. It also means an extraction does not hide the red
+   * borders the user arrived with, it only clears the state they chose to redo.
+   */
+  const [resetForSnapshot, setResetForSnapshot] = useState<string[] | null>(null);
+
+  /** Whether a company website has been entered — step 2 of the sequence. */
+  const hasWebsite = !!(websiteUrl || "").trim();
+
+  /**
+   * The company logo in a form the animation can actually render.
+   *
+   * A persisted logo is an R2 KEY (`org/…`), which `<img>` treats as a relative
+   * path and 404s — so the "Reading your logo…" step silently fell back to its
+   * placeholder glyph despite a logo being set. Resolving the key to the
+   * same-origin proxy is what puts the real logo back in the scan. Inline
+   * `data:` URLs and absolute URLs pass through untouched.
+   */
+  const logoForDisplay = resolveBrandImageUrl(logoDataUrl);
+
+  /**
+   * The URL the box has actually painted.
+   *
+   * Held as state rather than a plain `onLoad` boolean so that a *changed* logo
+   * re-shows the placeholder until its own image arrives, instead of briefly
+   * flashing the previous logo.
+   */
+  const [loadedLogoUrl, setLoadedLogoUrl] = useState<string | null>(null);
+  const isLogoReady = Boolean(logoForDisplay) && loadedLogoUrl === logoForDisplay;
+
+  /**
+   * Warm the logo as soon as it is known.
+   *
+   * The box only mounts while extraction is running, which is also when the
+   * request starts — so on a slow connection the fetch and the animation race,
+   * and the logo could land seconds in. Fetching it ahead of time means it is
+   * already in the HTTP cache (and the browser reuses an in-flight request) by
+   * the time the `<img>` mounts, so the box has it from the first frame.
+   */
+  useEffect(() => {
+    if (!logoForDisplay) return;
+    const preload = new Image();
+    preload.src = logoForDisplay;
+  }, [logoForDisplay]);
+
+  /** The step of the extraction sequence currently on screen, or `null` when idle. */
+  const [stage, setStage] = useState<ExtractionStage | null>(null);
+  /** Suggested colours, shown filling the palette circles before the cards land. */
+  const [palettePreview, setPalettePreview] = useState<ColorSetSuggestion[]>([]);
+  /** Identifies the current run so a superseded or finished run stops touching state. */
+  const runIdRef = useRef(0);
+
   const handleExtract = useCallback(async () => {
-    if (!logoDataUrl && !websiteUrl?.trim()) return;
+    if (!logoDataUrl && !hasWebsite) return;
+
+    // Reset the validation state this extraction supersedes — both when it first runs and
+    // on a re-extract, which is what "Re-extract Colors" means to the user.
+    setResetForSnapshot(errorFields);
+
+    const runId = runIdRef.current + 1;
+    runIdRef.current = runId;
+    const startedAt = Date.now();
+    // The sequence has to at least reach its last step before the results land, so record
+    // how long that is; the whole run is also floored at EXTRACTION_MIN_MS below.
+    let stageBudget = EXTRACTION_STAGE_MS;
+    const isStale = () => runIdRef.current !== runId;
 
     setIsExtracting(true);
     setHasExtracted(true);
     setExtractionError(null);
     setSelectedSetId(null);
     setSiteType(null);
+    setPalettePreview([]);
+    setStage("logo");
+
+    // Advance the copy (and the website outline) while the request is in flight. The scan
+    // line over the logo loops on its own via CSS, so only the steps move here.
+    const runStages = async () => {
+      await wait(EXTRACTION_STAGE_MS);
+      if (isStale() || !hasWebsite) return;
+      setStage("website");
+      stageBudget += EXTRACTION_STAGE_MS;
+      await wait(EXTRACTION_STAGE_MS);
+    };
+
+    const stages = runStages();
 
     try {
       const sets = await extractColorSets(
-        logoDataUrl,
+        // Hand the extraction the same loadable URL the animation uses — a stored
+        // R2 key has to be resolved first, or the canvas analysis reads nothing.
+        logoForDisplay,
         websiteUrl,
         organizationName,
         setSiteType,
       );
-      setColorSets(sets);
+
+      await stages;
+      if (isStale()) return;
+
+      // Hold the animation for the client's minimum so a fast response does not flash.
+      const holdFor =
+        Math.max(EXTRACTION_MIN_MS, stageBudget) - (Date.now() - startedAt);
+      if (holdFor > 0) await wait(holdFor);
+      if (isStale()) return;
+
+      setColorSets(sets || []);
+
+      const usable = (sets || []).filter((set) => set.available);
+      if (usable.length === 0) return;
+
+      // "Picking your palette…": the circles pop in empty, then fill a beat later.
+      setStage("palette");
+      await wait(EXTRACTION_FILL_MS);
+      if (isStale()) return;
+
+      setPalettePreview(usable);
     } catch (err: any) {
+      if (isStale()) return;
       setExtractionError(err?.message || "Failed to extract colors");
     } finally {
-      setIsExtracting(false);
+      if (runIdRef.current === runId) {
+        // Bump the id so a pending stage timer cannot revive this finished run.
+        runIdRef.current += 1;
+        setIsExtracting(false);
+        setStage(null);
+      }
     }
-  }, [logoDataUrl, websiteUrl, organizationName]);
+  }, [
+    logoDataUrl,
+    logoForDisplay,
+    websiteUrl,
+    organizationName,
+    errorFields,
+    hasWebsite,
+  ]);
+
+  /** The logo the last extraction was started for. */
+  const extractionLogoRef = useRef<string | null>(null);
+
+  // A logo already present on the first render came from a resumed draft (or an earlier
+  // visit), not from an upload in this visit — record it as done so mounting does not fire
+  // an AI run the user did not ask for. A logo that arrives later is an upload, and does
+  // run.
+  if (extractionLogoRef.current === null && logoDataUrl) {
+    extractionLogoRef.current = logoDataUrl;
+  }
+
+  /**
+   * Re-extract automatically when the logo is uploaded or replaced.
+   *
+   * The logo is the only trigger. The website is typed one character at a time, so
+   * reacting to it would fire an AI request per keystroke; it is still required, because a
+   * logo on its own has nothing to extract from — this is the "a logo *and* a website have
+   * been provided" condition.
+   *
+   * A run never touches the chosen colors, only the suggestions, so re-uploading a logo
+   * cannot overwrite what the user picked.
+   */
+  useEffect(() => {
+    if (!logoDataUrl) return;
+    if (extractionLogoRef.current === logoDataUrl) return;
+
+    if (!(websiteUrl || "").trim()) {
+      // Record it anyway: the run belongs to the logo, so a website typed afterwards must
+      // not be the thing that fires it.
+      extractionLogoRef.current = logoDataUrl;
+      return;
+    }
+
+    // A run is already in flight — leave the logo unrecorded so this retries once it
+    // settles rather than being dropped.
+    if (isExtracting) return;
+
+    extractionLogoRef.current = logoDataUrl;
+    void handleExtract();
+  }, [logoDataUrl, websiteUrl, isExtracting, handleExtract]);
 
   const selectSet = (set: ColorSetSuggestion) => {
     if (!set.available) return;
@@ -109,7 +285,24 @@ export function BrandColorsSection({
     onSecondaryChange(set.secondary);
   };
 
+  /**
+   * True while the current error snapshot is the one an extraction reset.
+   *
+   * Compared by reference on purpose: the list is replaced on every validation run, so
+   * this is true from the moment extraction starts until the wizard reports fresh errors
+   * — covering the extraction itself and the window where its suggestions are on offer.
+   * The locally-tracked half (`touchedFields`/`fieldErrors`) is deliberately left alone:
+   * it is recomputed from the live value on every change, so it is never stale.
+   */
+  const validationWasReset =
+    resetForSnapshot !== null && resetForSnapshot === errorFields;
+
+  /**
+   * Whether a field should show its error styling. Every red border, the swatch ring and
+   * both messages read from here, so they clear together.
+   */
   const isFieldInvalid = (field: string): boolean => {
+    if (validationWasReset) return false;
     return (
       errorFields.includes(field) ||
       (touchedFields[field] && !!fieldErrors[field])
@@ -131,19 +324,29 @@ export function BrandColorsSection({
     </div>
   );
 
+  const stageLabel =
+    stage === "logo"
+      ? "Reading your logo…"
+      : stage === "website"
+        ? "Checking your website…"
+        : stage === "palette"
+          ? "Picking your palette…"
+          : "Generating color suggestions…";
+
   return (
     <Card className="dark:bg-gray-800">
       <CardHeader>
         <CardTitle className="flex items-center gap-2 dark:text-gray-100">
           <Palette className="w-5 h-5 text-accent-blue" />
           Brand Colors
-          {isExtracting && (
-            <Loader2 className="w-4 h-4 animate-spin text-muted-foreground ml-1" />
-          )}
         </CardTitle>
         <p className="text-sm text-muted-foreground dark:text-gray-400">
-          {hasExtracted ? (
-            "Here are three color suggestions based on your logo and website. Select one, or fine-tune manually below."
+          {isExtracting ? (
+            stageLabel
+          ) : hasExtracted && colorSets.length > 0 ? (
+            "3 colors suggested. Select one, or fine-tune the colors manually below."
+          ) : hasExtracted ? (
+            "No color suggestions were found. Fine-tune the colors manually below."
           ) : (
             <>
               Click <strong>Extract Colors</strong> to generate three AI brand
@@ -179,11 +382,190 @@ export function BrandColorsSection({
 
         {/* ── Loading state ─────────────────────────────────────────────── */}
         {isExtracting && (
-          <div className="mb-4 p-3 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20">
-            <div className="flex items-center gap-2 text-sm text-blue-700 dark:text-blue-400">
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Generating three AI color suggestions from your logo & website…</span>
+          <div className="mx-auto mb-4 w-fit rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20 p-4">
+            <div className="flex items-center justify-center gap-4 min-h-[72px]">
+              {/* 1 — Reading your logo: a thin scan line sweeps the company logo.
+                  Always runs first, ahead of the website outline, so the sequence
+                  reads logo → website → palette. It stays on screen (dimmed) for
+                  the later steps, so the logo is never lost mid-sequence.
+                  The box is never empty: a placeholder holds the space until the
+                  logo has actually painted, then fades out from under it. */}
+              <div
+                className={`relative w-16 h-16 shrink-0 rounded-md border border-blue-200 dark:border-blue-800 bg-white dark:bg-gray-900 overflow-hidden flex items-center justify-center transition-opacity ${
+                  stage === "logo" ? "opacity-100" : "opacity-60"
+                }`}
+              >
+                {!isLogoReady && (
+                  // Shows when there is no logo at all, and while a logo is still
+                  // loading. A company glyph rather than a globe, so this step is
+                  // never mistaken for the website one that follows.
+                  <Building2 className="w-7 h-7 text-blue-400" aria-hidden="true" />
+                )}
+                {logoForDisplay && (
+                  <span className="absolute inset-0 flex items-center justify-center">
+                    <img
+                      src={logoForDisplay}
+                      alt="Your logo"
+                      onLoad={() => setLoadedLogoUrl(logoForDisplay)}
+                      onError={() => setLoadedLogoUrl(null)}
+                      className={`max-h-[80%] max-w-[80%] object-contain transition-opacity duration-300 ${
+                        isLogoReady ? "opacity-100" : "opacity-0"
+                      }`}
+                    />
+                  </span>
+                )}
+                <span className="pointer-events-none absolute inset-x-0 h-[2px] bg-gradient-to-r from-transparent via-accent-blue to-transparent animate-logo-scan motion-reduce:animate-none" />
+              </div>
+
+              {/* 2 — Checking your website: the browser outline draws itself on. */}
+              {hasWebsite && stage !== "logo" && (
+                <div className="shrink-0 animate-fade-in-soft motion-reduce:animate-none">
+                  <svg
+                    width="56"
+                    height="44"
+                    viewBox="0 0 56 44"
+                    fill="none"
+                    className="text-blue-400"
+                    aria-hidden="true"
+                  >
+                    {/* The frame draws itself on… */}
+                    <rect
+                      x="1"
+                      y="1"
+                      width="54"
+                      height="42"
+                      rx="4"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      pathLength={1}
+                      strokeDasharray="1"
+                      className="animate-browser-draw motion-reduce:animate-none"
+                    />
+                    {/* …then the toolbar divider. */}
+                    <path
+                      d="M1 13h54"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      pathLength={1}
+                      strokeDasharray="1"
+                      className="animate-browser-draw motion-reduce:animate-none"
+                      style={{ animationDelay: "250ms" }}
+                    />
+                    {/* Traffic-light dots pop in one at a time. */}
+                    <circle
+                      cx="8"
+                      cy="7"
+                      r="1.5"
+                      fill="currentColor"
+                      className="animate-pop-in motion-reduce:animate-none"
+                      style={{
+                        animationDelay: "420ms",
+                        transformBox: "fill-box",
+                        transformOrigin: "center",
+                      }}
+                    />
+                    <circle
+                      cx="14"
+                      cy="7"
+                      r="1.5"
+                      fill="currentColor"
+                      className="animate-pop-in motion-reduce:animate-none"
+                      style={{
+                        animationDelay: "520ms",
+                        transformBox: "fill-box",
+                        transformOrigin: "center",
+                      }}
+                    />
+                    <circle
+                      cx="20"
+                      cy="7"
+                      r="1.5"
+                      fill="currentColor"
+                      className="animate-pop-in motion-reduce:animate-none"
+                      style={{
+                        animationDelay: "620ms",
+                        transformBox: "fill-box",
+                        transformOrigin: "center",
+                      }}
+                    />
+                    {/* The URL bar keeps loading for as long as the request is in flight. */}
+                    <line
+                      x1="26"
+                      y1="7"
+                      x2="49"
+                      y2="7"
+                      stroke="currentColor"
+                      strokeWidth="4"
+                      strokeLinecap="round"
+                      opacity="0.55"
+                      pathLength={1}
+                      strokeDasharray="1"
+                      className="animate-browser-url motion-reduce:animate-none"
+                    />
+                    {/* Page content fills in behind it. */}
+                    <rect
+                      x="7"
+                      y="20"
+                      width="24"
+                      height="3"
+                      rx="1.5"
+                      fill="currentColor"
+                      opacity="0.35"
+                      className="animate-fade-in-soft motion-reduce:animate-none"
+                      style={{ animationDelay: "620ms" }}
+                    />
+                    <rect
+                      x="7"
+                      y="27"
+                      width="42"
+                      height="3"
+                      rx="1.5"
+                      fill="currentColor"
+                      opacity="0.25"
+                      className="animate-fade-in-soft motion-reduce:animate-none"
+                      style={{ animationDelay: "760ms" }}
+                    />
+                    <rect
+                      x="7"
+                      y="34"
+                      width="30"
+                      height="3"
+                      rx="1.5"
+                      fill="currentColor"
+                      opacity="0.2"
+                      className="animate-fade-in-soft motion-reduce:animate-none"
+                      style={{ animationDelay: "900ms" }}
+                    />
+                  </svg>
+                </div>
+              )}
+
+              {/* 3 — Picking your palette: three dashed circles pop in, then fill. */}
+              {stage === "palette" && (
+                <div className="flex items-center gap-2 shrink-0">
+                  {[0, 1, 2].map((index) => {
+                    const set = palettePreview[index];
+                    return (
+                      <span
+                        key={index}
+                        className={`w-7 h-7 rounded-full border-2 animate-pop-in motion-reduce:animate-none ${
+                          set
+                            ? "border-transparent"
+                            : "border-dashed border-blue-400/70"
+                        }`}
+                        style={{
+                          animationDelay: `${index * 180}ms`,
+                          background: set?.primary ?? "transparent",
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              )}
             </div>
+            <p className="mt-3 text-sm font-medium text-blue-700 dark:text-blue-400">
+              {stageLabel}
+            </p>
           </div>
         )}
 
@@ -200,6 +582,39 @@ export function BrandColorsSection({
         {/* ── Color Set Selection ───────────────────────────────────────── */}
         {colorSets.length > 0 && !isExtracting && (
           <div className="mb-4">
+            {/* End state of the sequence: the circles stay and act as the picker. */}
+            <div className="mb-3 flex items-center gap-3">
+              <div className="flex items-center gap-2">
+                {colorSets.map((set) => {
+                  const isSelected = selectedSetId === set.id;
+                  return (
+                    <button
+                      key={set.id}
+                      type="button"
+                      onClick={() => selectSet(set)}
+                      disabled={!set.available}
+                      title={set.label}
+                      aria-label={`Select ${set.label}`}
+                      className={`w-7 h-7 rounded-full border-2 transition-transform ${
+                        isSelected
+                          ? "border-accent-blue ring-2 ring-accent-blue/40 scale-110"
+                          : "border-gray-300 dark:border-gray-600"
+                      } ${
+                        set.available
+                          ? "cursor-pointer hover:scale-110"
+                          : "opacity-40 cursor-not-allowed"
+                      }`}
+                      style={{
+                        background: set.available ? set.primary : "transparent",
+                      }}
+                    />
+                  );
+                })}
+              </div>
+              <span className="text-sm font-medium dark:text-gray-100">
+                3 colors suggested
+              </span>
+            </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {colorSets.map((set) => {
                 const Icon = setIcons[set.id];

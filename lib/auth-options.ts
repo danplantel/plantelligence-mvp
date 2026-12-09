@@ -5,6 +5,10 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import GoogleProvider from "next-auth/providers/google";
 import prisma from "./prisma";
 import { sendSignInNotificationEmail } from "@/lib/email";
+import {
+  getOrCreateOrganizationForUser,
+  resolveOrganizationId,
+} from "@/lib/organization";
 
 export const authOptions: NextAuthOptions = {
   providers: [
@@ -110,6 +114,9 @@ export const authOptions: NextAuthOptions = {
           (token as any).organizationName || null;
         (session.user as any).organizationEmail =
           (token as any).organizationEmail || null;
+        // T1: the tenancy anchor for all teammate reads/writes.
+        (session.user as any).organizationId =
+          (token as any).organizationId || null;
       }
       (session as any).provider = token.provider;
       return session;
@@ -174,17 +181,61 @@ export const authOptions: NextAuthOptions = {
       // afterwards. The flag is mirrored into the JWT and consumed by
       // middleware (see middleware.ts) to replace the old client-side
       // OnboardingGuard, eliminating the per-navigation onboarding-status call.
+      //
+      // T9: a COLLABORATOR must not be sent through the advisor onboarding wizard. Until
+      // invite acceptance existed, nobody external could sign in at all, so the gate
+      // only ever saw advisors. It now sees people whose access comes from an assignment
+      // in someone else's organization — and who have no wizard session to complete, so
+      // they would be bounced to `/onboarding` forever.
+      //
+      // The rule is deliberately about the FACT of granted access, not about how the
+      // account was created: "another organization has already given you active
+      // access" is what makes the org-creation wizard inapplicable. A brand-new advisor
+      // has no TeammateProfile at all — the owner of an organization is synthesized from
+      // the Organization, never materialised as a profile — so this cannot accidentally
+      // mark a new advisor as onboarded. A deactivated profile does not count, so
+      // deactivating somebody does not leave them with a bypass.
       if (token.id && !(token as any).onboardingComplete) {
         try {
           const completed = await prisma.wizardSession.findFirst({
             where: { userId: token.id as string, completed: true },
             select: { id: true },
           });
-          (token as any).onboardingComplete = !!completed;
+          if (completed) {
+            (token as any).onboardingComplete = true;
+          } else {
+            const teammateAccess = await prisma.teammateProfile.findFirst({
+              where: {
+                loginUserId: token.id as string,
+                state: "active",
+                // PostgreSQL stores "never set" as NULL, so one predicate is enough. The
+                // two-shape `OR` this used to need was a MongoDB artefact (docs §7.3).
+                deactivatedAt: null,
+              },
+              select: { id: true },
+            });
+            (token as any).onboardingComplete = !!teammateAccess;
+          }
         } catch {
           (token as any).onboardingComplete = false;
         }
       }
+
+      // Team & Collaborator Access (T1): resolve the Organization once and
+      // latch it on the token. Runs only while the value is missing, so a
+      // session created before the migration pays the backfill cost a single
+      // time and every later request reads it from the JWT.
+      if (token.id && !(token as any).organizationId) {
+        try {
+          (token as any).organizationId = await resolveOrganizationId(
+            token.id as string,
+          );
+        } catch (err) {
+          console.error("[jwt callback] Organization resolve failed:", err);
+          (token as any).organizationId = null;
+        }
+      }
+
       return token;
     },
     async signIn(params) {
@@ -211,8 +262,16 @@ export const authOptions: NextAuthOptions = {
             provider: (account?.provider as any) || "credentials",
             name: user?.name || "",
           };
-          await prisma.user.create({
+          const createdUser = await prisma.user.create({
             data: newUser,
+          });
+          // T1: every User owns an Organization. Best-effort so a failure here
+          // can never block a first sign-in; the JWT callback backfills later.
+          await getOrCreateOrganizationForUser(createdUser.id).catch((err) => {
+            console.error(
+              "[signIn callback] Organization bootstrap failed:",
+              err,
+            );
           });
         } else {
           // Existing user — send a sign-in notification email (best-effort).
@@ -245,6 +304,17 @@ export const authOptions: NextAuthOptions = {
                 provider: (account?.provider as any) || "credentials",
                 name: existUser.name || user?.name || "",
               },
+            });
+          }
+
+          // T1: backfill an Organization for accounts created before the model
+          // existed. Idempotent, and only runs while the user has no org.
+          if (!existUser.organizationId) {
+            await getOrCreateOrganizationForUser(existUser.id).catch((err) => {
+              console.error(
+                "[signIn callback] Organization backfill failed:",
+                err,
+              );
             });
           }
         }

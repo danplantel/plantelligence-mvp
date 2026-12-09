@@ -1,0 +1,796 @@
+import React from "react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  toast: vi.fn(),
+  fetch: vi.fn(),
+  push: vi.fn(),
+  downloadFlyerPdf: vi.fn(),
+  meetings: [] as any[],
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: mocks.push }),
+}));
+
+vi.mock("swr", () => ({
+  default: (key: string | null) => {
+    if (!key) return { data: undefined };
+    if (key.startsWith("/api/meetings")) return { data: { data: mocks.meetings } };
+    if (key.startsWith("/api/clients/")) {
+      return { data: { data: { brandColor: "#111111", secondaryColor: "#222222" } } };
+    }
+    if (key === "/api/profile") {
+      return { data: { advisorLogoUrl: null, advisorLogo: null } };
+    }
+    return { data: undefined };
+  },
+}));
+
+vi.mock("@/components/ui/use-toast", () => ({
+  useToast: () => ({ toast: mocks.toast }),
+}));
+
+vi.mock("@/hooks/useBrandingImageUrl", () => ({
+  useBrandingImageUrl: () => ({ url: null }),
+}));
+
+vi.mock("@/lib/marketing/flyer-pdf", () => ({
+  downloadFlyerPdf: mocks.downloadFlyerPdf,
+}));
+
+vi.mock("../flyer-image-position-editor", () => ({
+  FlyerImagePositionEditor: () => <div data-testid="image-position-editor" />,
+}));
+
+vi.mock("../flyer-templates", () => ({
+  FlyerPreview: () => <div data-testid="flyer-preview" />,
+  TemplateThumbnail: () => <div data-testid="template-thumbnail" />,
+  TopicalTemplate2: () => <div />,
+  TopicalTemplate3: () => <div />,
+  TopicalTemplate4: () => <div />,
+  TopicalTemplate1: () => <div />,
+  MeetingTemplate1: () => <div />,
+  MeetingTemplate2: () => <div />,
+  FLYER_TEMPLATE_BENEFITS_CATEGORY: {
+    MeetingTemplate1: "Retirement",
+    MeetingTemplate2: "Retirement",
+    TopicalTemplate2: "Retirement",
+    TopicalTemplate3: "Group Health",
+    TopicalTemplate4: "Group Life",
+    TopicalTemplate1: "Retirement",
+  },
+  FLYER_TEMPLATE_CHAR_LIMITS: {
+    TopicalTemplate1: { headline: 30, subtitle: 30, body: 125, disclaimer: 425 },
+    MeetingTemplate1: { headline: 60, subtitle: 60, body: 200, disclaimer: 425 },
+    MeetingTemplate2: { headline: 44, subtitle: 38, body: 180, disclaimer: 425 },
+    MeetingTemplate3: { headline: 48, subtitle: 38, body: 150, disclaimer: 425 },
+  },
+}));
+
+vi.mock("@/components/ui/dialog", () => ({
+  Dialog: ({ open, children }: any) =>
+    open ? <div role="dialog">{children}</div> : null,
+  DialogContent: ({ children }: any) => <div>{children}</div>,
+  DialogTitle: ({ children }: any) => <h2>{children}</h2>,
+  DialogClose: ({ children }: any) => <>{children}</>,
+}));
+
+vi.mock("@/components/ui/select", () => ({
+  Select: ({ value, onValueChange, children }: any) => (
+    <select
+      aria-label="select"
+      value={value ?? ""}
+      onChange={(event) => onValueChange?.(event.target.value)}
+    >
+      {children}
+    </select>
+  ),
+  SelectTrigger: () => null,
+  SelectContent: ({ children }: any) => <>{children}</>,
+  SelectItem: ({ value, children }: any) => (
+    <option value={value}>{children}</option>
+  ),
+  SelectValue: () => null,
+}));
+
+vi.mock("@/components/ui/checkbox", () => ({
+  Checkbox: ({ checked, onCheckedChange }: any) => (
+    <input
+      type="checkbox"
+      checked={!!checked}
+      onChange={() => onCheckedChange?.(!checked)}
+    />
+  ),
+}));
+
+import MarketingAssetModal from "../marketing-asset-modal";
+
+const editingNotice = {
+  id: "notice-1",
+  type: "portal-notice",
+  status: "Draft",
+  headline: "Open Enrollment",
+  body: "Body",
+  startDate: "2026-01-01",
+  endDate: "2026-02-01",
+  createdAt: "2026-01-01T00:00:00Z",
+  data: {
+    noticeType: "text",
+    ctaText: "",
+    ctaUrl: "",
+    buttonColor: "#ffffff",
+  },
+};
+
+function renderModal(overrides: Record<string, unknown> = {}) {
+  const onOpenChange = vi.fn();
+  const onSave = vi.fn();
+  const onEditFromPreview = vi.fn();
+  render(
+    <MarketingAssetModal
+      open
+      onOpenChange={onOpenChange}
+      assetType="flyer"
+      planName="Acme"
+      planId="plan-1"
+      onSave={onSave}
+      onEditFromPreview={onEditFromPreview}
+      {...overrides}
+    />,
+  );
+  return { onOpenChange, onSave, onEditFromPreview };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.meetings = [];
+  mocks.fetch.mockResolvedValue({
+    ok: true,
+    json: async () => ({ success: true }),
+  });
+  vi.stubGlobal("fetch", mocks.fetch);
+});
+
+describe("MarketingAssetModal", () => {
+  it("renders nothing when closed", () => {
+    renderModal({ open: false });
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("starts a flyer at the meeting/topical choice", () => {
+    renderModal();
+
+    expect(screen.getByText("Meeting Based")).toBeInTheDocument();
+    expect(screen.getByText("Topical Flyer")).toBeInTheDocument();
+    // No PDF, status, or save until the flyer is designed (final step).
+    expect(screen.queryByText("Download PDF")).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Save Flyer/ })).not.toBeInTheDocument();
+  });
+
+  it("advances a meeting flyer to the meeting selection step", async () => {
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Meeting Based"));
+
+    // Meeting flyers skip the benefit-category step: step 2 is meetings.
+    expect(screen.getByText("Select meeting(s)")).toBeInTheDocument();
+    expect(screen.queryByText("Select a benefit category")).not.toBeInTheDocument();
+  });
+
+  it("only offers meetings that have not happened yet", async () => {
+    mocks.meetings = [
+      {
+        id: "past-1",
+        meeting: "Past Session",
+        meetingType: "Open Enrollment",
+        client: "Acme",
+        date: "2000-01-01",
+        time: "10:00",
+        duration: "1 hour",
+        format: "Virtual",
+        attendees: 0,
+        status: "Completed",
+      },
+      {
+        id: "next-1",
+        meeting: "Future Session",
+        meetingType: "Open Enrollment",
+        client: "Acme",
+        date: "2999-01-01",
+        time: "10:00",
+        duration: "1 hour",
+        format: "Virtual",
+        attendees: 0,
+        status: "Upcoming",
+      },
+    ];
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Meeting Based"));
+
+    expect(screen.getByText("Future Session")).toBeInTheDocument();
+    expect(screen.queryByText("Past Session")).not.toBeInTheDocument();
+  });
+
+  it("explains when every meeting is already past", async () => {
+    mocks.meetings = [
+      {
+        id: "past-1",
+        meeting: "Past Session",
+        meetingType: "Open Enrollment",
+        client: "Acme",
+        date: "2000-01-01",
+        time: "10:00",
+        duration: "1 hour",
+        format: "Virtual",
+        attendees: 0,
+        status: "Upcoming",
+      },
+    ];
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Meeting Based"));
+
+    expect(
+      screen.getByText("No upcoming meetings for this plan"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Past Session")).not.toBeInTheDocument();
+  });
+
+  it("tells the advisor the meeting picker caps at four", async () => {
+    mocks.meetings = Array.from({ length: 5 }, (_, i) => ({
+      id: `m-${i + 1}`,
+      meeting: `Session ${i + 1}`,
+      meetingType: "Open Enrollment",
+      client: "Acme",
+      date: "2999-01-01",
+      time: "10:00",
+      duration: "1 hour",
+      format: "Virtual",
+      attendees: 0,
+      status: "Upcoming",
+    }));
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Meeting Based"));
+    expect(screen.getByText(/Choose up to 4 meetings/)).toBeInTheDocument();
+
+    for (const n of [1, 2, 3, 4]) {
+      await user.click(screen.getByText(`Session ${n}`));
+    }
+
+    expect(screen.getByText("4/4 selected")).toBeInTheDocument();
+    expect(screen.getByText("Session 5").closest("button")).toBeDisabled();
+  });
+
+  it("keeps the meeting template step's Back and Next in the stepper row", async () => {
+    mocks.meetings = [
+      {
+        id: "m-1",
+        meeting: "Future Session",
+        meetingType: "Open Enrollment",
+        client: "Acme",
+        date: "2999-01-01",
+        time: "10:00",
+        duration: "1 hour",
+        format: "Virtual",
+        attendees: 0,
+        status: "Upcoming",
+      },
+    ];
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Meeting Based"));
+    await user.click(screen.getByText("Future Session"));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    expect(screen.getByText("Select a template")).toBeInTheDocument();
+    const stepperRow = screen.getByTestId("flyer-stepper-row");
+    expect(
+      within(stepperRow).getByRole("button", { name: "Back" }),
+    ).toBeInTheDocument();
+    expect(
+      within(stepperRow).getByRole("button", { name: "Next" }),
+    ).toBeInTheDocument();
+    // Still before Step 4: no status select or save action in the footer.
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Save Flyer/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps one Back in the fixed stepper header at the meeting editor step", async () => {
+    mocks.meetings = [
+      {
+        id: "m-1",
+        meeting: "Future Session",
+        meetingType: "Open Enrollment",
+        client: "Acme",
+        date: "2999-01-01",
+        time: "10:00",
+        duration: "1 hour",
+        format: "Virtual",
+        attendees: 0,
+        status: "Upcoming",
+      },
+    ];
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Meeting Based"));
+    await user.click(screen.getByText("Future Session"));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    // Step 3: choose a design, then advance to the editor.
+    await user.click(screen.getAllByText("Open Enrollment Meeting")[0]);
+    await user.click(
+      within(screen.getByTestId("flyer-stepper-row")).getByRole("button", { name: "Next" }),
+    );
+
+    expect(
+      screen.getByText("Fine-tune the content for your flyer below."),
+    ).toBeInTheDocument();
+
+    const stepperRow = screen.getByTestId("flyer-stepper-row");
+    // The header sits outside the scrolling pane, so it never scrolls away.
+    expect(stepperRow.closest(".overflow-y-auto")).toBeNull();
+    // Meeting flyers cap their copy (and so show counters per template).
+    expect(document.querySelector("#headline")?.getAttribute("maxlength")).toBe("44");
+    // The footer phone is prefilled and formatted as it is typed.
+    expect(screen.getByDisplayValue("(877) 757-3263")).toBeInTheDocument();
+    // One Back button for the whole step, and it lives in that header.
+    const backButtons = screen.getAllByRole("button", { name: "Back" });
+    expect(backButtons).toHaveLength(1);
+    expect(stepperRow).toContainElement(backButtons[0]);
+
+    await user.click(backButtons[0]);
+    expect(screen.getByText("Select a template")).toBeInTheDocument();
+  });
+
+  it("hides the footer status and save until the topical editor step", async () => {
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Topical Flyer"));
+    await user.click(screen.getByText("Next"));
+
+    // Step 3: the flyer-topic grid.
+    expect(screen.getByText("Choose a flyer topic")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Save Flyer/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByText("All Your Benefits, One Place"));
+
+    // Step 4: the editor restores the footer actions.
+    expect(screen.getByDisplayValue("Draft")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Save Flyer/ })).toBeInTheDocument();
+  });
+
+  it("jumps directly to the flyer editor with initialFlyerStep", () => {
+    renderModal({ initialFlyerStep: 3 });
+
+    expect(
+      screen.getByText("Fine-tune the content for your flyer below."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Download PDF")).toBeInTheDocument();
+    // Step 4 keeps the status select and save action.
+    expect(screen.getByDisplayValue("Draft")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Save Flyer/ })).toBeInTheDocument();
+  });
+
+  it("renders preview-only flyers without form actions", () => {
+    renderModal({
+      previewOnly: true,
+      editingAsset: {
+        id: "flyer-1",
+        type: "flyer",
+        status: "Published",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Headline",
+        body: "Body",
+        data: {
+          flyerTemplate: "MeetingTemplate1",
+          flyerCategory: "Retirement",
+          flyerSubtitle: "Subtitle",
+          flyerQrUrl: "https://hub.example",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+
+    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Save Flyer/ })).not.toBeInTheDocument();
+  });
+
+  it("asks a portal notice to pick an element", () => {
+    renderModal({ assetType: "portal-notice" });
+
+    expect(screen.getByText("Portal Notice Element")).toBeInTheDocument();
+    expect(screen.getByText("Top Banner")).toBeInTheDocument();
+    expect(screen.getByText("Pop-Up")).toBeInTheDocument();
+    expect(screen.getByText("News & Event Post")).toBeInTheDocument();
+  });
+
+  it("skips the picker with initialPortalElement", () => {
+    renderModal({
+      assetType: "portal-notice",
+      initialPortalElement: "top-banner",
+    });
+
+    // The picker slide stays mounted; selecting an element slides it off-screen.
+    const slider = screen
+      .getByText("Portal Notice Element")
+      .closest('[style*="translateX"]');
+    expect(slider).toHaveStyle({ transform: "translateX(-100%)" });
+    expect(screen.getByRole("button", { name: /Save Portal Notice/ })).toBeInTheDocument();
+  });
+
+  it("applies TopicalTemplate1 character limits to the flyer fields", async () => {
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Topical Flyer"));
+    await user.click(screen.getByText("Next"));
+    await user.click(screen.getByText("All Your Benefits, One Place"));
+
+    expect(document.getElementById("headline")).toHaveAttribute("maxLength", "30");
+    expect(document.getElementById("subtitle")).toHaveAttribute("maxLength", "30");
+    expect(document.getElementById("body")).toHaveAttribute("maxLength", "125");
+    expect(document.getElementById("disclaimer")).toHaveAttribute("maxLength", "425");
+  });
+
+  it("closes from Cancel", async () => {
+    const user = userEvent.setup();
+    const { onOpenChange } = renderModal();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("asks before discarding unsaved edits", async () => {
+    const user = userEvent.setup();
+    const { onOpenChange } = renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-1",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Headline",
+        body: "Body",
+        data: {
+          flyerTemplate: "MeetingTemplate1",
+          flyerCategory: "Retirement",
+          flyerSubtitle: "Subtitle",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+    // The dirty baseline is captured a tick after the seeding effects land.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    fireEvent.change(document.getElementById("headline")!, {
+      target: { value: "Edited headline" },
+    });
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(screen.getByText("Discard unsaved changes?")).toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(
+      screen.queryByText("Discard unsaved changes?"),
+    ).not.toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Discard changes" }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("reports the first missing flyer field before saving", async () => {
+    const user = userEvent.setup();
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-1",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Headline",
+        body: "Body",
+        data: {
+          flyerTemplate: "MeetingTemplate1",
+          flyerCategory: "Retirement",
+          flyerSubtitle: "Subtitle",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+
+    await user.click(screen.getByRole("button", { name: /Update Flyer/ }));
+
+    // Everything is present except the QR link.
+    expect(mocks.toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Validation error",
+        description: "QR code link is required.",
+      }),
+    );
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("validates a top-banner headline", async () => {
+    const user = userEvent.setup();
+    renderModal({
+      assetType: "portal-notice",
+      initialPortalElement: "top-banner",
+    });
+
+    await user.click(screen.getByRole("button", { name: /Save Portal Notice/ }));
+
+    expect(mocks.toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        description: "Headline is required for Top Banner.",
+      }),
+    );
+  });
+
+  it("updates an existing top banner", async () => {
+    const user = userEvent.setup();
+    const { onSave } = renderModal({
+      assetType: "portal-notice",
+      initialPortalElement: "top-banner",
+      editingAsset: editingNotice,
+    });
+
+    await user.click(screen.getByRole("button", { name: /Update Portal Notice/ }));
+
+    await waitFor(() =>
+      expect(mocks.fetch).toHaveBeenCalledWith(
+        "/api/marketing/assets/notice-1",
+        expect.objectContaining({ method: "PATCH" }),
+      ),
+    );
+    const call = mocks.fetch.mock.calls.find(
+      ([url, init]) =>
+        url === "/api/marketing/assets/notice-1" && init?.method === "PATCH",
+    );
+    const payload = JSON.parse((call![1] as any).body);
+    expect(payload).toEqual(
+      expect.objectContaining({
+        headline: "Open Enrollment",
+        startDate: "2026-01-01",
+        endDate: "2026-02-01",
+      }),
+    );
+    expect(onSave).toHaveBeenCalled();
+  });
+
+  it("hands the saved record to the caller so the list can skip the refetch", async () => {
+    const savedRecord = {
+      id: "notice-1",
+      type: "portal-notice",
+      status: "Published",
+      headline: "Open Enrollment",
+    };
+    mocks.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, data: savedRecord }),
+    });
+    const user = userEvent.setup();
+    const { onSave } = renderModal({
+      assetType: "portal-notice",
+      initialPortalElement: "top-banner",
+      editingAsset: editingNotice,
+    });
+
+    await user.click(screen.getByRole("button", { name: /Update Portal Notice/ }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(savedRecord));
+  });
+
+  it("reserves a background image another post of the plan already uses", async () => {
+    // The plan's own list (drafts included) is what reserves the artwork — the
+    // public endpoint only carries published posts.
+    mocks.fetch.mockImplementation((url: string) =>
+      Promise.resolve({
+        ok: true,
+        json: async () =>
+          String(url) === "/api/marketing/assets?clientId=plan-1"
+            ? {
+                success: true,
+                data: [
+                  { id: "post-1", type: "news-post", data: { bgImage: "bg_01" } },
+                ],
+              }
+            : { success: true },
+      }),
+    );
+
+    renderModal({ assetType: "news-post" });
+
+    const usedBadge = await screen.findByText("Used");
+    expect(usedBadge.closest("button")).toBeDisabled();
+  });
+
+  it("keeps a post's own background image available while editing it", async () => {
+    mocks.fetch.mockImplementation((url: string) =>
+      Promise.resolve({
+        ok: true,
+        json: async () =>
+          String(url) === "/api/marketing/assets?clientId=plan-1"
+            ? {
+                success: true,
+                data: [
+                  { id: "post-1", type: "news-post", data: { bgImage: "bg_01" } },
+                ],
+              }
+            : { success: true },
+      }),
+    );
+
+    renderModal({
+      assetType: "news-post",
+      editingAsset: {
+        id: "post-1",
+        type: "news-post",
+        status: "Draft",
+        headline: "Existing",
+        body: "Body",
+        createdAt: "2026-01-01T00:00:00Z",
+        data: { bgImage: "bg_01", category: "Retirement" },
+      },
+    });
+
+    await waitFor(() =>
+      expect(mocks.fetch).toHaveBeenCalledWith(
+        "/api/marketing/assets?clientId=plan-1",
+      ),
+    );
+    // Its own artwork is not "used" and stays selected.
+    expect(screen.queryByText("Used")).not.toBeInTheDocument();
+  });
+
+  it("re-reads the plan's posts when the form is opened again", async () => {
+    mocks.fetch.mockImplementation((url: string) =>
+      Promise.resolve({
+        ok: true,
+        json: async () =>
+          String(url) === "/api/marketing/assets?clientId=plan-1"
+            ? {
+                success: true,
+                data: [
+                  { id: "post-1", type: "news-post", data: { bgImage: "bg_01" } },
+                ],
+              }
+            : { success: true },
+      }),
+    );
+
+    const modal = (open: boolean) => (
+      <MarketingAssetModal
+        open={open}
+        onOpenChange={() => {}}
+        assetType="news-post"
+        planName="Acme"
+        planId="plan-1"
+      />
+    );
+
+    const { rerender } = render(modal(true));
+    expect(await screen.findByText("Used")).toBeInTheDocument();
+
+    // Closing empties the list (create-mode reset)…
+    rerender(modal(false));
+    await waitFor(() =>
+      expect(screen.queryByText("Used")).not.toBeInTheDocument(),
+    );
+
+    // …so reopening HAS to read the plan's posts again, or every image would
+    // look free even though another post already wears it.
+    mocks.fetch.mockClear();
+    rerender(modal(true));
+
+    await waitFor(() =>
+      expect(mocks.fetch).toHaveBeenCalledWith(
+        "/api/marketing/assets?clientId=plan-1",
+      ),
+    );
+    expect(await screen.findByText("Used")).toBeInTheDocument();
+  });
+
+  it("offers no button colour on a news post", () => {
+    // The portal draws every news-post CTA as the same frosted-glass button, so a
+    // per-post colour would never reach the page.
+    renderModal({ assetType: "news-post" });
+
+    expect(screen.queryByText("Button color")).not.toBeInTheDocument();
+  });
+
+  it("still offers a button colour on the other assets", () => {
+    renderModal({ assetType: "portal-notice", initialPortalElement: "top-banner" });
+
+    expect(screen.getByText("Button color")).toBeInTheDocument();
+  });
+
+  it("caps a top banner's headline tighter than a card's", () => {
+    // A banner is one truncated line of portal chrome beside the CTA, so it gets
+    // its own cap rather than the 80 a card headline may use.
+    renderModal({
+      assetType: "portal-notice",
+      initialPortalElement: "top-banner",
+    });
+
+    expect(screen.getByLabelText(/Headline/)).toHaveAttribute("maxlength", "70");
+  });
+
+  it("caps the news post's headline, subtitle and button label", () => {
+    renderModal({ assetType: "news-post" });
+
+    expect(screen.getByLabelText(/Headline/)).toHaveAttribute(
+      "maxlength",
+      "80",
+    );
+    expect(screen.getByLabelText("Subtitle")).toHaveAttribute(
+      "maxlength",
+      "120",
+    );
+    expect(screen.getByLabelText("Button text")).toHaveAttribute(
+      "maxlength",
+      "32",
+    );
+  });
+
+  it("widens the desktop preview by folding the form away", async () => {
+    const user = userEvent.setup();
+    renderModal({ assetType: "news-post" });
+
+    await user.click(screen.getByRole("button", { name: "Widen preview" }));
+
+    // The form column is gone; the preview is now the whole modal.
+    expect(screen.queryByLabelText(/Headline/)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Shrink preview" }),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(screen.getByRole("button", { name: "Shrink preview" }));
+
+    expect(screen.getByLabelText(/Headline/)).toBeInTheDocument();
+  });
+
+  it("calls onEditFromPreview in preview mode", async () => {
+    const user = userEvent.setup();
+    const { onEditFromPreview } = renderModal({
+      previewOnly: true,
+      editingAsset: {
+        id: "notice-1",
+        type: "portal-notice",
+        status: "Published",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Open",
+        data: { noticeType: "text" },
+      },
+    });
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+
+    expect(onEditFromPreview).toHaveBeenCalledTimes(1);
+  });
+});

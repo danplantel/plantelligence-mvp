@@ -1,15 +1,21 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Loader2, Save, Trash2 } from "lucide-react";
+import { mutate as mutateSwr } from "swr";
+import { ArrowLeft, ExternalLink, Loader2, Save, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import {
+  HEADER_TAB_TRIGGER_CLASS,
+  HEADER_TABS_LIST_CLASS,
+} from "@/lib/header-tabs";
 import { useBenefitsWizardStore } from "@/lib/benefits-wizard-store";
 import { saveBenefit } from "@/lib/save-benefit";
 import { forgetDraftBenefit, purgeDraftBenefit } from "@/lib/benefit-draft";
@@ -20,6 +26,20 @@ import {
 } from "@/lib/fetch-client";
 import { persistPlanSelection } from "@/lib/plan-selector-storage";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
+import { useAutosave } from "@/hooks/useAutosave";
+import type { SaveStatus } from "@/components/layout/save-status-badge";
+import { HeaderSaveStatus } from "@/components/layout/header-save-status";
+import {
+  getBenefitPortalSegment,
+  getBenefitsHubOpenPortalUrl,
+} from "@/lib/marketing/hub-url";
+import { withCommentsRail } from "@/lib/comments/portal-surface";
+import {
+  BENEFIT_TITLE_MAX_LENGTH,
+  displayCategoryName,
+  isCustomHubCategory,
+  isPlaceholderBenefitName,
+} from "@/lib/benefit-custom-name";
 import {
   BenefitsStep1,
   BenefitsStep3,
@@ -27,6 +47,9 @@ import {
   BenefitsStep5,
 } from "@/components/wizard/benefits-steps";
 import { EditBenefitPreviewSection } from "@/components/pages/benefits/edit-benefit-preview-section";
+import { CommentAnchor } from "@/components/comments/comment-anchor";
+import { CommentableField } from "@/components/comments/commentable-field";
+import { useCommentSurface } from "@/components/comments/comment-mode-provider";
 
 /**
  * Edit Benefit tabs — mirrors the Edit Plan page (`/edit-client/[id]`): the tab
@@ -45,9 +68,8 @@ const EDIT_TABS = [
   { id: "branding", label: "Branding" },
   { id: "preview", label: "Preview" },
   { id: "contacts", label: "Contacts" },
-  { id: "faqs", label: "FAQs" },
   { id: "documents", label: "Documents" },
-  { id: "disclaimers", label: "Disclaimers" },
+  { id: "disclaimers", label: "Disclosures" },
 ] as const;
 
 type EditTabId = (typeof EDIT_TABS)[number]["id"];
@@ -95,8 +117,112 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
   );
 
   const step1Data = useBenefitsWizardStore((s) => s.stepData.step1);
+  const saveStepData = useBenefitsWizardStore((s) => s.saveStepData);
   const selectedPlan = step1Data?.selectedPlan as any;
   const companyName = selectedPlan?.companyName || "";
+
+  // Local draft for the Custom Benefit Name input. `null` = untouched (show the resolved value
+  // below); a string (including "") = the advisor's own text, so clearing the field is not undone
+  // by the fallback. Reset when the route points at another plan or benefit.
+  const [customNameDraft, setCustomNameDraft] = useState<string | null>(null);
+  // True once the advisor edits the name here, so the load-time sync below never fights them.
+  const customNameEditedRef = useRef(false);
+  // Step 1 renders its own skeleton while it loads the plan; the name field sits above it, so it
+  // must not appear until Step 1 reports ready (see `BenefitsStep1`'s `onReady`).
+  const [step1Ready, setStep1Ready] = useState(false);
+  useEffect(() => {
+    setCustomNameDraft(null);
+    customNameEditedRef.current = false;
+    setStep1Ready(false);
+  }, [planId, category]);
+
+  // Comments: this page is the comment surface for this benefit category. A Benefit row
+  // may not exist yet, but threads key off (plan, category), so commenting is available.
+  useCommentSurface({
+    clientId: planId,
+    targetType: "benefit",
+    category,
+    persisted: true,
+  });
+
+  /**
+   * Load the Custom benefit's SAVED name straight from its Benefit row.
+   *
+   * The field's value otherwise comes from the persisted wizard draft AND Step 1's cached row
+   * snapshot, both of which can lag a rename made elsewhere (the Benefits list, another session) —
+   * which is exactly why this page showed a stale name while Browse Benefits showed the current
+   * one. `fetchBenefitRowsOnce` caches rows for 5s, so this read deliberately bypasses it with
+   * `cache: "no-store"`. When the DB holds a name it re-seeds `benefitTitle` — the column
+   * `saveBenefit()` writes — so the field, the page header and Step 1's Messaging headline all
+   * show the same value. An advisor who has already typed here is left alone, and an empty DB
+   * value leaves the existing draft/row fallbacks in place.
+   */
+  useEffect(() => {
+    if (!planId || !isCustomHubCategory(category)) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/clients/${encodeURIComponent(planId)}/benefits/${encodeURIComponent(
+            "Company / Plan Sponsor",
+          )}`,
+          { cache: "no-store", credentials: "same-origin" },
+        );
+        if (!res.ok) return;
+        const body = await res.json().catch(() => null);
+        if (cancelled || customNameEditedRef.current) return;
+        const saved =
+          typeof body?.benefit?.title === "string" ? body.benefit.title.trim() : "";
+        if (!saved) return;
+        const current = (useBenefitsWizardStore.getState().stepData.step1 ||
+          {}) as Record<string, unknown>;
+        if (current.benefitTitle !== saved) {
+          saveStepData(1, { ...current, benefitTitle: saved });
+        }
+      } catch {
+        // Fall back to the draft/row value already in the store.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [planId, category, saveStepData]);
+
+  /**
+   * The Custom benefit's name.
+   *
+   * The wizard's "Custom Category Name" input lives in the Plan & Benefit Selection card, which is
+   * hidden in edit mode (`!isEditMode` inside `BenefitsStep1`), and `benefitTitle` is only hydrated
+   * from the Benefit row by `handleCategoryChange` — which edit mode never calls. So the name is
+   * read from the live draft when it holds a real one, and otherwise from the persisted Benefit row
+   * this plan already loaded into the store (`categoryBenefitByApi`, keyed by the API-spelled
+   * category). `isPlaceholderBenefitName` filters out the storage label and the generated
+   * "Welcome to …" headline, neither of which is a name.
+   */
+  const storedCustomName = isPlaceholderBenefitName(step1Data?.benefitTitle)
+    ? ""
+    : String(step1Data?.benefitTitle ?? "").trim();
+  const rowCustomName = String(
+    (step1Data?.categoryBenefitByApi as any)?.["company / plan sponsor"]?.title ?? "",
+  ).trim();
+  const customBenefitName = customNameDraft ?? (storedCustomName || rowCustomName);
+
+  const handleCustomNameChange = (value: string) => {
+    customNameEditedRef.current = true;
+    setCustomNameDraft(value);
+    const current = useBenefitsWizardStore.getState().stepData.step1 || {};
+    saveStepData(1, { ...current, benefitTitle: value });
+  };
+
+  /**
+   * The category the header names.
+   *
+   * `category` arrives API-spelled, so the Custom hub reaches this page as its STORAGE key
+   * and the subtitle read "Acme Corp - Company / Plan Sponsor". `customBenefitName` is the
+   * advisor's own name for that hub (read from the draft or the Benefit row), and for every other
+   * category `displayCategoryName` simply returns the category back.
+   */
+  const displayCategory = displayCategoryName(category, customBenefitName);
 
   useEffect(() => {
     setHeaderPortalTarget(document.getElementById("header-tabs-portal"));
@@ -134,11 +260,9 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
   }, [setTitle]);
 
   useEffect(() => {
-    setSubtitle(
-      companyName ? `${companyName} - ${category || ""}`.replace(/ - $/, "") : "",
-    );
+    setSubtitle(companyName ? `${companyName} - ${displayCategory}`.replace(/ - $/, "") : "");
     return () => setSubtitle("");
-  }, [companyName, category, setSubtitle]);
+  }, [companyName, displayCategory, setSubtitle]);
 
   // Deep link may target a tab, e.g. "/edit-benefit/<planId>/<category>?tab=documents".
   useEffect(() => {
@@ -164,30 +288,198 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
    * Persist every section using the shared `saveBenefit()` helper (identical
    * merge logic to the Create Benefit wizard). Per-field autosave from the step
    * components keeps the draft current in between.
+   *
+   * `silent` is the page's own autosave mode: a debounced write must not announce
+   * itself (or a not-yet-complete draft) with a toast — the bottom bar reports
+   * the outcome instead. The explicit Save keeps every message.
    */
-  const handleSave = async () => {
+  const handleSave = async (
+    options: { silent?: boolean } = {},
+  ): Promise<boolean> => {
+    // Re-assert the Custom benefit's name before saving.
+    //
+    // `benefitTitle` is the field `saveBenefit()` writes to `Benefit.title`, and for the Custom
+    // hub that column IS the benefit's name. This page seeds `benefitTitle` from the route's
+    // category key (a placeholder), and Step 1's own "Custom Category Name" input — the only
+    // thing that would restore the saved name — is hidden in edit mode (`!isEditMode`). So the
+    // value could still be the placeholder at save time, and `saveBenefit()` wrote
+    // "Company / Plan Sponsor" over the name; `/api/benefits` then returned it and Browse
+    // Benefits fell back to "Custom". Writing the field's current value here means what the
+    // advisor sees in the input is exactly what is saved.
+    if (isCustomHubCategory(category)) {
+      const current = (useBenefitsWizardStore.getState().stepData.step1 ||
+        {}) as Record<string, unknown>;
+      const name = customBenefitName.trim();
+      if (name && current.benefitTitle !== name) {
+        saveStepData(1, { ...current, benefitTitle: name });
+      }
+    }
+
     const stepData = useBenefitsWizardStore.getState().stepData;
     if (!stepData.step1?.planId) {
-      toast.error("Plan ID missing. Cannot save benefit.");
-      return;
+      if (!options.silent) toast.error("Plan ID missing. Cannot save benefit.");
+      return false;
+    }
+    // The Your Benefits at a Glance Card is required. Its image and body live on
+    // Step 1's Branding tab, which may not be the tab the Save button was pressed
+    // from, so point at the section rather than leaving the advisor to hunt for it.
+    const landingCardMissing: string[] = [];
+    if (!stepData.step1?.landingCardImage?.url?.trim())
+      landingCardMissing.push("image");
+    if (!(stepData.step1?.landingCardBody || "").trim())
+      landingCardMissing.push("body text");
+    if (landingCardMissing.length > 0) {
+      if (!options.silent) {
+        toast.error("Your Benefits at a Glance Card is required", {
+          description: `Add the card ${landingCardMissing.join(
+            " and ",
+          )} in Branding → Your Benefits at a Glance Card before saving.`,
+        });
+      }
+      return false;
     }
     setSaving(true);
     try {
       const result = await saveBenefit(stepData);
       if (!result.success) throw new Error(result.error || "Failed to save benefit");
       setSaved(true);
-      toast.success("Benefit saved successfully!");
+      if (!options.silent) toast.success("Benefit saved successfully!");
       setTimeout(() => setSaved(false), 2500);
+
+      // Browse Benefits is a different route with its own SWR cache for `/api/benefits`, so a
+      // rename would not show there until that read refetched — the delay the advisor saw.
+      // Patch the cached payload in place so the new name is on screen the moment they navigate
+      // back, and let the next read confirm it. Only the Custom hub has a name distinct from its
+      // category label.
+      if (isCustomHubCategory(category)) {
+        const newName = customBenefitName.trim();
+        if (newName) {
+          void mutateSwr(
+            "/api/benefits",
+            (current: any) =>
+              current?.benefits
+                ? {
+                    ...current,
+                    benefits: current.benefits.map((row: any) =>
+                      row.planId === planId &&
+                      (row.category === "Company / Plan Sponsor" ||
+                        row.visibilityKey === "Other")
+                        ? { ...row, title: newName }
+                        : row,
+                    ),
+                  }
+                : current,
+            { revalidate: false },
+          );
+        }
+      }
+      return true;
     } catch (error: any) {
       console.error("Benefit save error:", error);
-      toast.error("Cannot save benefit:", {
-        description: error.message,
-        duration: 5000,
-      });
+      if (!options.silent) {
+        toast.error("Cannot save benefit:", {
+          description: error.message,
+          duration: 5000,
+        });
+      }
+      return false;
     } finally {
       setSaving(false);
     }
   };
+
+  // ── Autosave ───────────────────────────────────────────────────────────────
+  // The page writes itself a beat after the last edit (see
+  // [`useAutosave`](../../../hooks/useAutosave.ts:1)). The bottom bar keeps an
+  // explicit Save only while the draft cannot be written yet: the Glance Card is
+  // required, and the advisor has to see that before it disappears behind a
+  // silently failing save.
+  const stepDataAll = useBenefitsWizardStore((s) => s.stepData);
+
+  /** One string that changes whenever anything `saveBenefit` writes changes. */
+  const draftSignature = useMemo(
+    () =>
+      JSON.stringify(stepDataAll, (_key, value) => {
+        if (typeof File !== "undefined" && value instanceof File) {
+          return `file:${value.name}:${value.size}:${value.lastModified}`;
+        }
+        if (
+          typeof value === "string" &&
+          value.length > 512 &&
+          value.startsWith("data:")
+        ) {
+          return `data:${value.length}:${value.slice(0, 512)}`;
+        }
+        return value;
+      }),
+    [stepDataAll],
+  );
+
+  /**
+   * What the last write committed. `null` until the page has hydrated, so the
+   * load-time seeding is never mistaken for an edit.
+   */
+  const [savedSignature, setSavedSignature] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isHydrated || savedSignature !== null) return;
+    setSavedSignature(draftSignature);
+  }, [isHydrated, savedSignature, draftSignature]);
+
+  const autosavePauseReason =
+    !stepDataAll?.step1?.landingCardImage?.url?.trim() ||
+    !(stepDataAll?.step1?.landingCardBody || "").trim()
+      ? "Add your Glance Card image and body text to save"
+      : null;
+
+  /** The last automatic write failed. The draft is kept; the bar says so. */
+  const [autosaveFailed, setAutosaveFailed] = useState(false);
+  // A new edit is a new attempt, so the message clears as soon as they type.
+  useEffect(() => {
+    setAutosaveFailed(false);
+  }, [draftSignature]);
+
+  const hasUnsavedChanges =
+    savedSignature !== null && savedSignature !== draftSignature;
+
+  /**
+   * The autosave's write. Silent on purpose — the bar reports the outcome — and
+   * it moves the baseline only to the state it actually SENT, so an edit made
+   * while the request was in flight stays dirty and goes out on the next pass.
+   */
+  const autosaveBenefit = useCallback(async (): Promise<boolean> => {
+    if (autosavePauseReason) return true;
+    const sentSignature = draftSignature;
+    const ok = await handleSave({ silent: true });
+    if (!ok) {
+      setAutosaveFailed(true);
+      return false;
+    }
+    setSavedSignature(sentSignature);
+    return true;
+  }, [autosavePauseReason, draftSignature, handleSave]);
+
+  useAutosave({
+    isDirty: hasUnsavedChanges && !autosavePauseReason,
+    version: draftSignature,
+    save: autosaveBenefit,
+  });
+
+  /**
+   * What this page is doing with the draft, so the advisor never has to wonder
+   * whether their edit was kept. Rendered in the header at the left edge of the
+   * action cluster (portalled into `#header-save-status-portal`); the footer bar
+   * keeps only the Cancel/Save actions.
+   */
+  const autosaveStatus: { status: SaveStatus; label: string } =
+    autosavePauseReason
+      ? { status: "paused", label: autosavePauseReason }
+      : autosaveFailed
+        ? { status: "error", label: "Couldn’t save — your changes are kept" }
+        : saving
+          ? { status: "saving", label: "Saving…" }
+          : hasUnsavedChanges
+            ? { status: "pending", label: "Saving automatically…" }
+            : { status: "saved", label: "All changes saved" };
 
   /**
    * Delete this category's Benefit page, then forget it locally.
@@ -228,23 +520,47 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
     }
   };
 
+  /**
+   * Open this benefit on the employee portal, WITH the Comments rail.
+   *
+   * The plan segment is the plan's own portal slug (falling back to its id, which the
+   * portal resolves too), and the benefit segment is the category's portal page —
+   * `/retirement`, `/health-insurance`, `/life-insurance`, or the Custom hub's own
+   * name-slug. `getBenefitPortalSegment` returns "" for a category with no dedicated
+   * page, so the plan root opens rather than a segment that would 404.
+   *
+   * The rail flag is applied to the FINISHED URL, after the segment — it has to be the last thing
+   * in the URL, which is why `withCommentsRail` wraps the whole expression rather than feeding an
+   * argument to the builder above. See lib/comments/portal-surface.
+   */
+  const handleOpenPortal = () => {
+    const slugOrId = String(selectedPlan?.slug || planId || "").trim();
+    if (!slugOrId) return;
+    const segment = getBenefitPortalSegment(category, customBenefitName);
+    const url = withCommentsRail(
+      `${getBenefitsHubOpenPortalUrl(slugOrId)}${segment ? `/${segment}` : ""}`,
+    );
+    window.open(url, "_blank", "noopener,noreferrer");
+  };
+
   const tabList = (
     // `border-0` kills the shared TabsList border so the nav has no outline,
     // and `bg-transparent dark:bg-transparent` overrides the base TabsList
     // background so the nav element stays fully transparent.
     <TabsList
       className={cn(
-        "w-full gap-1 rounded-none border-0 bg-transparent dark:bg-transparent p-0 flex-nowrap h-auto min-h-fit overflow-x-auto",
-        "[&::-webkit-scrollbar]:hidden [scrollbar-width:none]",
+        // Shared with Settings and Edit Plan: one line, no card chrome, and a
+        // responsive step-down below `xl`/`2xl` (see lib/header-tabs.ts). This
+        // strip is the longest one (six tabs), so it is what the header's centre
+        // column has to fit.
+        HEADER_TABS_LIST_CLASS,
         // Centring that survives an overflow. `justify-center` inside a scroll
         // container clips the START of an overlong strip, leaving the first tabs
-        // off-screen and unreachable by scrolling — which the header can now produce,
-        // because it gives this page's "Edit Benefit / <company> - <category>" column
-        // the width its text actually needs. Auto margins centre the strip while it
-        // fits and collapse to 0 when it does not, so the strip stays flush with the
-        // start and scrolls normally. With the inline Editing Panel open the strip has
-        // to hug the panel edge instead, so it starts flush (the header also forces
-        // `justify-start` there for the tabs it portals).
+        // off-screen and unreachable by scrolling. Auto margins centre the strip
+        // while it fits and collapse to 0 when it does not, so the strip stays
+        // flush with the start and scrolls normally. With the inline Editing Panel
+        // open the strip has to hug the panel edge instead, so it starts flush
+        // (the header also forces `justify-start` there for the tabs it portals).
         previewEditorOpen
           ? "justify-start"
           : "[&>*:first-child]:ml-auto [&>*:last-child]:mr-auto",
@@ -254,7 +570,7 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
         <TabsTrigger
           key={tab.id}
           value={tab.id}
-          className="rounded-none px-4 py-3 text-sm font-medium whitespace-nowrap data-[state=active]:border-b-2 data-[state=active]:border-accent-blue data-[state=active]:font-bold data-[state=active]:text-accent-blue"
+          className={HEADER_TAB_TRIGGER_CLASS}
         >
           {tab.label}
         </TabsTrigger>
@@ -268,9 +584,12 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
         {/* In-page header — hidden on the Preview tab, exactly like Edit Plan
             hides its EditClientHeader there: the preview is a full-bleed fixed
             layout, and Save lives in the fixed bottom action bar on every tab. */}
+        {/* The band is what separates this row from the tab panels below it: every
+            section under it is a white/card surface on the page background, so the header
+            gets a muted tint and its own border instead of floating as loose text. */}
         <div
           className={cn(
-            "mb-4 flex items-center justify-between gap-4",
+            "mb-4 flex items-center justify-between gap-4 rounded-xl border bg-muted/40 px-3 py-2.5 dark:border-gray-700 dark:bg-gray-800/60",
             activeTab === "preview" && "hidden",
           )}
         >
@@ -283,28 +602,39 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
             >
               <ArrowLeft className="h-4 w-4" />
             </Button>
-            <div className="min-w-0">
-              <h1 className="text-xl font-bold text-foreground">Edit Benefit</h1>
-              <p className="truncate text-sm text-muted-foreground">
-                {[companyName, category].filter(Boolean).join(" - ") ||
-                  "Editing benefit"}
-              </p>
-            </div>
+            {/* Just the page name. The plan and the benefit are already named in the
+                sticky bar above, so repeating them here read as a duplicate of it —
+                this band carries the controls, not the identity. */}
+            <h1 className="text-xl font-bold text-foreground">Edit Benefit</h1>
           </div>
           {/* Save is not here — the fixed bottom action bar owns it on every tab (see
               the bar at the end of this component). This end of the row holds the
-              destructive action instead; the parent's `justify-between` is what puts it
-              hard against the end. */}
-          <Button
-            variant="outline"
-            size="sm"
-            className="shrink-0 gap-1.5 border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/40"
-            onClick={() => setIsDeleteOpen(true)}
-            disabled={!isHydrated || isDeleting}
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Delete Benefit
-          </Button>
+              page-level actions instead: open the published benefit on the employee
+              portal, or delete it. The parent's `justify-between` puts them hard against
+              the end. */}
+          <div className="flex shrink-0 items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              onClick={handleOpenPortal}
+              disabled={!isHydrated || !planId}
+              title="Open this benefit on the employee portal"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              Open Portal
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5 border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/40"
+              onClick={() => setIsDeleteOpen(true)}
+              disabled={!isHydrated || isDeleting}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete Benefit
+            </Button>
+          </div>
         </div>
 
         {!isHydrated ? (
@@ -329,20 +659,75 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
                 the plan's contacts from it). */}
             {!STEP1_VISIBLE_TABS.includes(activeTab) && (
               <div className="hidden" aria-hidden="true">
-                <BenefitsStep1 mode="edit" />
+                <BenefitsStep1 mode="edit" onReady={() => setStep1Ready(true)} />
               </div>
             )}
 
-            {/* Branding — the wizard's Step 1 accordions, unchanged. */}
+            {/* Branding — the wizard's Step 1 accordions, plus the Custom Benefit Name field.
+                That field's only home is Step 1's Plan & Benefit Selection card, which is hidden in
+                edit mode, so a Custom benefit could not be renamed from this page at all. Only the
+                Custom hub gets it: every canonical category names itself. */}
             <TabsContent value="branding" className="mt-0">
-              <BenefitsStep1 mode="edit" />
+              <CommentAnchor sectionKey="branding" label="Branding" className="space-y-6">
+              {isCustomHubCategory(category) && step1Ready && (
+                <Card className="mb-4 border-gray-200 shadow-sm dark:border-gray-700 dark:bg-gray-800">
+                  <CardContent className="pt-5">
+                    <div className="space-y-2">
+                      <Label
+                        htmlFor="custom-benefit-name"
+                        className="block font-medium text-sm"
+                      >
+                        Custom Benefit Name <span className="text-red-500">*</span>
+                      </Label>
+                      <CommentableField
+                        sectionKey="branding"
+                        fieldKey="benefitTitle"
+                      >
+                        <Input
+                          id="custom-benefit-name"
+                          value={customBenefitName}
+                          onChange={(e) => handleCustomNameChange(e.target.value)}
+                          placeholder="e.g. Disability Insurance, Wellness Program, HSA..."
+                          data-field="benefitTitle"
+                          // Same cap as the wizard's Custom Category Name and the Messaging Intro
+                          // Headline — all three write `Benefit.title`.
+                          maxLength={BENEFIT_TITLE_MAX_LENGTH}
+                          className="h-10"
+                        />
+                      </CommentableField>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs text-muted-foreground">
+                          The name shown for this benefit in the Benefits list and on the
+                          portal.
+                        </p>
+                        <span
+                          className={cn(
+                            "shrink-0 text-[10px] font-semibold",
+                            customBenefitName.length >= BENEFIT_TITLE_MAX_LENGTH
+                              ? "text-red-500"
+                              : customBenefitName.length < 10
+                                ? "text-amber-500"
+                                : "text-muted-foreground",
+                          )}
+                        >
+                          {customBenefitName.length}/{BENEFIT_TITLE_MAX_LENGTH}
+                        </span>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+              <BenefitsStep1 mode="edit" onReady={() => setStep1Ready(true)} />
+              </CommentAnchor>
             </TabsContent>
 
             {/* Preview — live portal preview + inline Editing Panel, scaled down
                 while the panel is open (mirrors Edit Plan's Preview tab). */}
             <TabsContent value="preview" className="mt-0">
-              {/* Save lives in the fixed bottom action bar, not the toolbar. */}
-              <EditBenefitPreviewSection />
+              <CommentAnchor sectionKey="preview" label="Preview">
+                {/* Save lives in the fixed bottom action bar, not the toolbar. */}
+                <EditBenefitPreviewSection />
+              </CommentAnchor>
             </TabsContent>
 
             {/* Contacts shows ONLY the support team (Step 3). Step 1's "Key Contact"
@@ -356,19 +741,23 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
                 prefill, debounced auto-save) keep running and Step 3 sees the same
                 state it did when both were rendered. */}
             <TabsContent value="contacts" className="mt-0 space-y-6">
-              <BenefitsStep3 section="contacts" />
-            </TabsContent>
-
-            <TabsContent value="faqs" className="mt-0">
-              <BenefitsStep3 section="faqs" />
+              <CommentAnchor sectionKey="contacts" label="Contacts">
+                {/* FAQs are no longer edited here: a hub answers questions with its
+                    Quick Answers placements, so this tab is Contacts only. */}
+                <BenefitsStep3 source="edit_benefit" />
+              </CommentAnchor>
             </TabsContent>
 
             <TabsContent value="documents" className="mt-0">
-              <BenefitsStep4 />
+              <CommentAnchor sectionKey="documents" label="Documents">
+                <BenefitsStep4 />
+              </CommentAnchor>
             </TabsContent>
 
             <TabsContent value="disclaimers" className="mt-0">
-              <BenefitsStep5 />
+              <CommentAnchor sectionKey="disclaimers" label="Disclaimers">
+                <BenefitsStep5 />
+              </CommentAnchor>
             </TabsContent>
           </Tabs>
         )}
@@ -381,9 +770,16 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
       {/* `data-bottom-action-bar` lets the Preview tab measure this bar and end its
           fixed preview area above it, instead of the bar painting over the last
           section of the portal preview (see EditBenefitPreviewSection). */}
+      {/* `right` clears whichever rail is open. `max` rather than the Comments inset alone: the
+          Messages rail claims the same column (never both — the arbiter in lib/right-panel.ts), and
+          Cancel + Save Changes are right-aligned, so a bar that ignored Messages would put them
+          BEHIND it. The same expression `layout-client` gives the page content. */}
       <div
         data-bottom-action-bar
         className="fixed bottom-0 left-0 right-0 z-50 border-t bg-background shadow-lg"
+        style={{
+          right: "max(var(--comments-inset, 0px), var(--messages-inset, 0px))",
+        }}
       >
         <div
           className={cn(
@@ -402,6 +798,13 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
               : undefined
           }
         >
+          {/* The draft's state lives in the header's action cluster; only the
+              actions stay in this bar. `HeaderSaveStatus` owns when the pill is
+              visible (nothing on arrival, ten seconds after a save). */}
+          <HeaderSaveStatus
+            status={autosaveStatus.status}
+            label={autosaveStatus.label}
+          />
           <Button
             variant="outline"
             onClick={() => router.push("/benefits")}
@@ -409,18 +812,21 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
           >
             Cancel
           </Button>
-          <Button
-            onClick={handleSave}
-            disabled={saving || !isHydrated}
-            className="gap-2"
-          >
-            {saving ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Save className="h-4 w-4" />
-            )}
-            {saving ? "Saving..." : saved ? "Saved" : "Save changes"}
-          </Button>
+          {/* Only while the draft cannot be written on its own. */}
+          {autosavePauseReason ? (
+            <Button
+              onClick={() => void handleSave()}
+              disabled={saving || !isHydrated}
+              className="gap-2"
+            >
+              {saving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Save className="h-4 w-4" />
+              )}
+              {saving ? "Saving..." : saved ? "Saved" : "Save changes"}
+            </Button>
+          ) : null}
         </div>
       </div>
 
@@ -436,7 +842,11 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
           if (!open) setDeleteConfirmText("");
         }}
         onConfirm={handleDeleteBenefit}
-        title={`Delete the ${category || "benefit"} benefit?`}
+        // `displayCategory`, not `category`: the Custom hub's stored key is literally
+        // "Company / Plan Sponsor", which told the reader nothing about which benefit they were
+        // deleting. `displayCategory` is the advisor's own name (the header's subtitle reads the
+        // same value), and for every other category it is simply the category back.
+        title={`Delete the ${displayCategory || "benefit"} benefit?`}
         description="This removes this benefit page — its content, contacts, FAQs and documents — for this plan. The plan's other benefit categories are not affected. This cannot be undone."
         confirmText="Yes, delete"
         cancelText="No, keep it"

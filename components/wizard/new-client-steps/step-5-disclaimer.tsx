@@ -22,8 +22,15 @@ import { Disclaimer } from "@/types/new-client-wizard";
 import {
   resolveDefaultDisclosuresText,
   ensurePlanTelligenceTrademark,
+  stripDisclaimerCopyright,
+  stripDisclaimerCopyrightForEditing,
 } from "@/lib/disclaimer-constants";
+import { parseFooterBackgroundPreference } from "@/lib/portal-footer-color";
 import { PortalDisclaimers } from "@/components/pages/client-portal/sections/portal-disclaimers";
+import {
+  DisclosureFooterEditor,
+  type DisclosureEditorMode,
+} from "@/components/wizard/steps/sections/disclosure-footer-editor";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AlertCircle, Eye, FileText, Edit2, X } from "lucide-react";
 
@@ -105,8 +112,10 @@ function DisclaimerModal({
   onClose,
 }: DisclaimerModalProps) {
   const [text, setText] = useState(
-    disclaimer?.text ||
-      resolveDefaultDisclosuresText(organizationName, companyName, true),
+    stripDisclaimerCopyright(
+      disclaimer?.text ||
+        resolveDefaultDisclosuresText(organizationName, companyName, true),
+    ),
   );
   const [locations, setLocations] = useState<string[]>(
     disclaimer?.locations || ["Home Page"],
@@ -164,10 +173,10 @@ function DisclaimerModal({
           </div>
           <div>
             <h3 className="text-lg font-bold text-gray-900 dark:text-white">
-              {disclaimer ? "Edit Disclaimer" : "Create Disclaimer"}
+              {disclaimer ? "Edit Disclosure" : "Create Disclosure"}
             </h3>
             <p className="text-sm text-muted-foreground mt-1">
-              This disclaimer will appear in the{" "}
+              This disclosure will appear in the{" "}
               <strong className="text-gray-700 dark:text-gray-200">
                 Footer
               </strong>{" "}
@@ -182,10 +191,10 @@ function DisclaimerModal({
 
         {/* ── Scrollable content area ── */}
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4 min-h-0">
-          {/* Disclaimer Text */}
+          {/* Disclosure Text */}
           <div className="space-y-2">
             <Label className="text-sm font-semibold">
-              Disclaimer Text <span className="text-red-500">*</span>
+              Disclosure Text <span className="text-red-500">*</span>
             </Label>
             <Textarea
               value={text}
@@ -194,7 +203,7 @@ function DisclaimerModal({
               }
               rows={6}
               className="min-h-[120px] resize-y text-sm"
-              placeholder="Enter disclaimer text..."
+              placeholder="Enter disclosure text..."
             />
           </div>
 
@@ -235,7 +244,7 @@ function DisclaimerModal({
                 Apply to all benefit categories
               </Label>
               <p className="text-xs text-muted-foreground">
-                Show this disclaimer on every benefit category page
+                Show this disclosure on every benefit category page
               </p>
             </div>
             <Switch checked={applyAll} onCheckedChange={setApplyAll} />
@@ -256,7 +265,7 @@ function DisclaimerModal({
               ? "Saving..."
               : disclaimer
                 ? "Save Changes"
-                : "Create Disclaimer"}
+                : "Create Disclosure"}
           </Button>
         </div>
       </div>
@@ -304,14 +313,17 @@ export function NewClientStep5({
   const companyName =
     newClientStepData.companyBasics?.companyName || "[Company Name]";
 
-  // DEBUG: confirm what [Organization Name] resolves to.
-  console.log("[step5] org/company resolve:", JSON.stringify({
-    onboardingBrandingOrg: onboardingStepData.branding?.organizationName ?? null,
-    advisorProfileOrg: (advisorProfile as any)?.organizationName ?? null,
-    planCompany: newClientStepData.companyBasics?.companyName ?? null,
-    resolvedOrganizationName: organizationName,
-    resolvedCompanyName: companyName,
-  }));
+  // DEBUG: confirm what [Organization Name] resolves to. Development only —
+  // this ran on every render in tests and in production.
+  if (process.env.NODE_ENV === "development") {
+    console.log("[step5] org/company resolve:", JSON.stringify({
+      onboardingBrandingOrg: onboardingStepData.branding?.organizationName ?? null,
+      advisorProfileOrg: (advisorProfile as any)?.organizationName ?? null,
+      planCompany: newClientStepData.companyBasics?.companyName ?? null,
+      resolvedOrganizationName: organizationName,
+      resolvedCompanyName: companyName,
+    }));
+  }
 
   // Resolve both placeholders in the disclaimer text.
   const resolveDisclaimerText = useCallback(
@@ -375,10 +387,12 @@ export function NewClientStep5({
   const existingDisclaimers = newClientStepData.disclaimers?.disclaimers || [];
 
   // ── Footer background color mode ──
-  // Stored in disclaimers meta so it persists alongside the disclaimer data.
-  const storedFooterBg = (newClientStepData.disclaimers as any)?.footerBackground ?? {};
+  // Stored in disclaimers meta so it persists alongside the disclaimer data, and read
+  // with the same parser the portal uses.
+  const storedFooterBg =
+    parseFooterBackgroundPreference(newClientStepData.disclaimers) ?? {};
   const [footerBgMode, setFooterBgMode] = useState<"primary" | "secondary" | "custom">(
-    storedFooterBg.mode || "primary",
+    (storedFooterBg.mode as "primary" | "secondary" | "custom") || "primary",
   );
   const [footerBgCustomColor, setFooterBgCustomColor] = useState(
     storedFooterBg.customColor || "",
@@ -431,7 +445,7 @@ export function NewClientStep5({
 
   // ── Load disclaimer from draft/API on first mount ──
   useEffect(() => {
-    const initializeDisclaimers = async () => {
+    const initializeDisclosures = async () => {
       if (disclaimersInitStartedRef.current) return;
       disclaimersInitStartedRef.current = true;
       if (hasInitialized) return;
@@ -504,7 +518,10 @@ export function NewClientStep5({
           }
 
           const onboardingText = await getOnboardingDisclaimerText();
-          if (!onboardingText) return;
+          if (!onboardingText) {
+            seedDefaultDisclaimer();
+            return;
+          }
           if (
             useNewClientWizardStore.getState().stepData.disclaimers
               ?.disclaimers?.length
@@ -526,11 +543,12 @@ export function NewClientStep5({
           setShowInitialPrompt(false);
         } catch (error) {
           console.error("❌ Error prefilling disclaimer:", error);
+          seedDefaultDisclaimer();
         }
       })();
     };
 
-    initializeDisclaimers();
+    initializeDisclosures();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // Run only once on mount
 
@@ -607,6 +625,95 @@ export function NewClientStep5({
     [saveStepDataLocally, saveStepDataToServer, footerBgMode, footerBgCustomColor],
   );
 
+  // ── Inline editor state ──
+  // The editor is the source of truth now: a keystroke updates local state at once,
+  // then persists to the draft behind a short debounce.
+  const defaultDisclaimerText = stripDisclaimerCopyright(
+    resolveDefaultDisclosuresText(organizationName, companyName, true),
+  );
+  // Whitespace-preserving: this is the textarea's controlled value, re-derived on
+  // every keystroke, and the trimming strip ate the space as it was typed.
+  const editorText = disclaimer
+    ? stripDisclaimerCopyrightForEditing(resolveDisclaimerText(disclaimer.text))
+    : "";
+  const [customModeChosen, setCustomModeChosen] = useState<boolean | null>(null);
+  // Only a SAVED custom disclosure preselects a radio. Default/blank copy leaves
+  // both radios unselected — the advisor has not made a choice yet.
+  const hasCustomDisclosureText =
+    !!editorText.trim() &&
+    editorText.trim() !== defaultDisclaimerText.trim();
+  const derivedDisclaimerMode: DisclosureEditorMode | null =
+    hasCustomDisclosureText ? "custom" : null;
+  const disclaimerMode: DisclosureEditorMode | null =
+    customModeChosen === null
+      ? derivedDisclaimerMode
+      : customModeChosen
+        ? "custom"
+        : "default";
+  const handleDisclaimerModeChange = (mode: DisclosureEditorMode) =>
+    setCustomModeChosen(mode === "custom");
+
+  const inlineSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const schedulePersistDisclaimer = useCallback(
+    (d: Disclaimer) => {
+      if (inlineSaveTimerRef.current) clearTimeout(inlineSaveTimerRef.current);
+      inlineSaveTimerRef.current = setTimeout(() => {
+        inlineSaveTimerRef.current = null;
+        persistDisclaimer(d).catch(() => {});
+      }, 600);
+    },
+    [persistDisclaimer],
+  );
+  useEffect(
+    () => () => {
+      if (inlineSaveTimerRef.current) clearTimeout(inlineSaveTimerRef.current);
+    },
+    [],
+  );
+
+  const buildInlineDisclaimer = (patch: Partial<Disclaimer>): Disclaimer => ({
+    ...(disclaimer ?? {
+      id: Date.now().toString(),
+      text: "",
+      locations: ["Home Page"],
+      customLocation: "",
+      scope: "plan",
+      apply_all_benefits_categories: false,
+    }),
+    ...patch,
+  });
+
+  const handleInlineTextChange = (value: string) => {
+    const d = buildInlineDisclaimer({
+      text: ensurePlanTelligenceTrademark(value),
+    });
+    setDisclaimer(d);
+    saveStepDataLocally("disclaimers", {
+      disclaimers: [d],
+      footerBackground: { mode: footerBgMode, customColor: footerBgCustomColor },
+    });
+    schedulePersistDisclaimer(d);
+  };
+
+  /**
+   * Seed the required disclosure when neither the plan, the profile nor onboarding
+   * supplied one. The inline editor always shows the platform copy, so the step is
+   * complete from the first paint rather than waiting on a "Create" click.
+   */
+  function seedDefaultDisclaimer() {
+    const d: Disclaimer = {
+      id: Date.now().toString(),
+      text: defaultDisclaimerText,
+      locations: ["Home Page"],
+      customLocation: "",
+      scope: "plan",
+      apply_all_benefits_categories: false,
+    };
+    setDisclaimer(d);
+    setShowInitialPrompt(false);
+    saveStepDataLocally("disclaimers", { disclaimers: [d] });
+  }
+
   // ── Create / Update handler ──
   const handleSaveDisclaimer = async (data: Omit<Disclaimer, "id">) => {
     const d: Disclaimer = {
@@ -652,7 +759,7 @@ export function NewClientStep5({
             <div className="space-y-2 flex-1 min-w-0">
               <div className="flex items-center gap-3 flex-wrap">
                 <h2 className="text-lg font-bold text-gray-900 dark:text-white">
-                  Footer Disclaimer
+                  Footer Disclosure
                 </h2>
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-[#23919C]/10 text-[#23919C] text-xs font-medium">
                   <FileText className="w-3 h-3" />
@@ -660,7 +767,7 @@ export function NewClientStep5({
                 </span>
               </div>
               <p className="text-sm text-muted-foreground">
-                Create a disclaimer that will appear in the{" "}
+                Create a disclosure that will appear in the{" "}
                 <strong className="text-gray-700 dark:text-gray-200">Footer</strong>{" "}
                 of the{" "}
                 <strong className="text-gray-700 dark:text-gray-200">
@@ -672,87 +779,6 @@ export function NewClientStep5({
               </p>
             </div>
           </div>
-        </CardContent>
-      </Card>
-
-      {/* ── Footer Background Color ── */}
-      <Card className="border border-gray-200 dark:border-gray-700">
-        <CardContent className="p-4 space-y-3">
-          <div className="flex items-center gap-2">
-            <div
-              className="w-5 h-5 rounded border border-gray-300"
-              style={{ background: resolvedFooterBgColor }}
-            />
-            <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
-              Footer Background Color
-            </h3>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Choose which brand color the Footer section uses.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {(["primary", "secondary", "custom"] as const).map((mode) => {
-              const label =
-                mode === "primary"
-                  ? "Primary"
-                  : mode === "secondary"
-                    ? "Secondary"
-                    : "Custom";
-              const colorVal =
-                mode === "primary"
-                  ? primaryColor
-                  : mode === "secondary"
-                    ? secondaryColor
-                    : footerBgCustomColor || "#888888";
-              const isActive = footerBgMode === mode;
-              return (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => {
-                    setFooterBgMode(mode);
-                    persistFooterBg(mode, footerBgCustomColor).catch(() => {});
-                  }}
-                  className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium border transition-all ${
-                    isActive
-                      ? "border-accent-blue ring-1 ring-accent-blue bg-accent-blue/5"
-                      : "border-gray-200 dark:border-gray-600 hover:border-gray-300 dark:hover:border-gray-500"
-                  }`}
-                >
-                  <span
-                    className="w-4 h-4 rounded-full border border-gray-300 shrink-0"
-                    style={{ background: colorVal }}
-                  />
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-          {footerBgMode === "custom" && (
-            <div className="flex items-center gap-2">
-              <input
-                type="color"
-                value={footerBgCustomColor || primaryColor}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setFooterBgCustomColor(v);
-                  persistFooterBg("custom", v).catch(() => {});
-                }}
-                className="w-8 h-8 rounded cursor-pointer border border-gray-300 p-0.5"
-              />
-              <input
-                type="text"
-                value={footerBgCustomColor}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setFooterBgCustomColor(v);
-                  persistFooterBg("custom", v).catch(() => {});
-                }}
-                placeholder="#HEX or color name"
-                className="flex-1 text-xs border border-gray-200 dark:border-gray-600 rounded px-2 py-1.5 bg-transparent"
-              />
-            </div>
-          )}
         </CardContent>
       </Card>
 
@@ -781,103 +807,59 @@ export function NewClientStep5({
         </div>
       )}
 
-      {/* ── Disclaimer content ── */}
-      {hasInitialized && !disclaimer && showInitialPrompt && (
-        /* ── Initial prompt (no disclaimer yet) ── */
-        <div className="space-y-6 py-4">
-          <div className="text-center space-y-2">
-            <div className="flex justify-center">
-              <div className="p-3 rounded-full bg-red-50 dark:bg-red-900/20">
-                <AlertCircle className="w-6 h-6 text-red-500" />
-              </div>
-            </div>
-            <h2 className="text-xl font-bold text-gray-900 dark:text-white">
-              Disclaimer Required
-            </h2>
+      {hasInitialized && (
+        <div className="space-y-4">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+              Applies to:
+            </span>
+            <span className="inline-flex items-center rounded-full bg-[#23919C]/10 px-2 py-0.5 text-[10px] font-semibold text-[#23919C]">
+              Home Page
+            </span>
+          </div>
+
+          {/* The editor is the page's Disclosure section, so it says so — the same
+              title Edit Benefit and the portal's dialog use. */}
+          <div className="space-y-1">
+            <h3 className="text-base font-bold text-gray-900 dark:text-white">
+              Edit Disclosure
+            </h3>
             <p className="text-sm text-muted-foreground">
-              You must create a disclaimer before proceeding. This legal
-              notice will appear in the footer of your{" "}
-              <strong className="text-gray-700 dark:text-gray-200">
-                Home Page
-              </strong>
-              .
+              Use <strong className="text-gray-700 dark:text-gray-200">Default</strong>{" "}
+              for the platform copy, or{" "}
+              <strong className="text-gray-700 dark:text-gray-200">Add my own</strong>{" "}
+              to write your own. It renders exactly as employees will read it in the
+              footer below.
             </p>
           </div>
 
-          <Button
-            onClick={() => {
-              setShowInitialPrompt(false);
-              setIsModalOpen(true);
+          {/* The editor lives inside the real Home Page footer — the same surface
+              every other Disclosure editor uses. */}
+          <DisclosureFooterEditor
+            footer="home"
+            primaryColor={primaryColor}
+            secondaryColor={secondaryColor}
+            footerBgMode={footerBgMode}
+            footerBgCustomColor={footerBgCustomColor}
+            onFooterBgModeChange={(mode) => {
+              setFooterBgMode(mode);
+              persistFooterBg(mode, footerBgCustomColor).catch(() => {});
             }}
-            className="w-full h-12 text-base font-bold bg-[#23919C] hover:bg-[#1b727a] text-white rounded-xl shadow-lg shadow-[#23919C]/20"
-          >
-            <FileText className="w-5 h-5 mr-2" />
-            Create Disclaimer for Home Page
-          </Button>
-        </div>
-      )}
-
-      {hasInitialized && disclaimer && (
-        /* ── Single disclaimer summary ── */
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-lg font-semibold text-foreground">
-                Disclaimer
-              </h2>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button
-                onClick={() => setPreviewFooterOpen(true)}
-                size="sm"
-                variant="outline"
-                className="border-gray-300 dark:border-gray-600"
-              >
-                <Eye className="w-4 h-4 mr-1" />
-                Preview Footer
-              </Button>
-              <Button
-                onClick={() => setIsModalOpen(true)}
-                size="sm"
-                className="bg-[#23919C] hover:bg-[#1b727a] text-white"
-              >
-                <Edit2 className="w-4 h-4 mr-1" />
-                Edit
-              </Button>
-            </div>
-          </div>
-
-          {/* Single disclaimer card */}
-          <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-card dark:bg-gray-800/50">
-            <div className="flex items-center gap-2 flex-wrap mb-3">
-              <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                Applies to:
-              </span>
-              {disclaimer.apply_all_benefits_categories ? (
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 text-[10px] font-semibold">
-                  All Categories
-                </span>
-              ) : (
-                [
-                  ...disclaimer.locations,
-                  ...(disclaimer.customLocation
-                    ? [disclaimer.customLocation]
-                    : []),
-                ].map((loc) => (
-                  <span
-                    key={loc}
-                    className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#23919C]/10 text-[#23919C] text-[10px] font-semibold"
-                  >
-                    {loc}
-                  </span>
-                ))
-              )}
-            </div>
-            <div className="text-sm text-muted-foreground leading-relaxed whitespace-pre-wrap break-words border-t border-gray-100 dark:border-gray-700 pt-3">
-              {disclaimer.text}
-            </div>
-          </div>
-
+            onFooterBgCustomColorChange={(value) => {
+              setFooterBgCustomColor(value);
+              persistFooterBg("custom", value).catch(() => {});
+            }}
+            // No radio selected → the editor is blank, not pre-filled with the
+            // platform copy. "Use Default" is what writes that copy in.
+            text={disclaimerMode === null ? "" : editorText}
+            onTextChange={handleInlineTextChange}
+            mode={disclaimerMode}
+            onModeChange={handleDisclaimerModeChange}
+            defaultText={defaultDisclaimerText}
+            companyName={companyName}
+            organizationName={organizationName}
+            previewLabel="Home Page — Employee Portal"
+          />
         </div>
       )}
 
@@ -912,7 +894,7 @@ export function NewClientStep5({
                     Footer Preview
                   </h3>
                   <p className="text-sm text-muted-foreground">
-                    How the disclaimer will appear on the{" "}
+                    How the disclosure will appear on the{" "}
                     <strong className="text-gray-600 dark:text-gray-300">
                       Home Page
                     </strong>
@@ -1008,7 +990,7 @@ export function NewClientStep5({
                   </h2>
                   <p className="text-gray-400 text-sm max-w-xl mx-auto">
                     This is where the home page content would appear. Scroll
-                    down to see the Footer with your disclaimer.
+                    down to see the Footer with your disclosure.
                   </p>
                 </div>
 

@@ -3,6 +3,8 @@ import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth-options";
 import { resolvePersistedDocumentCategory } from "@/lib/document-category";
+import { getOrCreateOrganizationForUser } from "@/lib/organization";
+import { mirrorPlanContactsSafely } from "@/lib/teammates/contact-mirror.server";
 
 export async function POST(request: NextRequest) {
   try {
@@ -114,6 +116,11 @@ export async function POST(request: NextRequest) {
 
 
 
+        // Stamp the tenant at creation. This route builds the row itself rather than
+        // calling an API, so it has to stamp `organizationId` itself too — otherwise
+        // the finished plan is invisible to the teammate layer until the backfill runs.
+        const organizationId = await getOrCreateOrganizationForUser(session.user.id);
+
         // Create client directly here instead of calling API
         const client = await prisma.client.create({
           data: {
@@ -133,8 +140,19 @@ export async function POST(request: NextRequest) {
             disclaimers: clientData.disclaimers,
             keyContacts: clientData.keyContacts as any,
             userId: session.user.id,
+            organizationId,
             status: "active"
           }
+        });
+
+        // T7: the hub renders from profile + assignment, so the contacts saved with
+        // this plan are projected onto the teammate layer as it is created. A failure
+        // here is logged, not surfaced — the plan itself is already saved.
+        await mirrorPlanContactsSafely({
+          organizationId,
+          actorUserId: session.user.id,
+          clientId: client.id,
+          keyContacts: clientData.keyContacts,
         });
 
 

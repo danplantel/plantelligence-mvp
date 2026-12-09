@@ -2,6 +2,26 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth-options";
+import { listAccessiblePlanIds } from "@/lib/teammates/access.server";
+import { getOrCreateOrganizationForUser } from "@/lib/organization";
+import { mirrorPlanContactsSafely } from "@/lib/teammates/contact-mirror.server";
+
+/**
+ * How many people a plan's `keyContacts` JSON holds.
+ *
+ * The column stores either a bare array (the legacy shape) or
+ * `{ contacts: [...], contactCardLayoutStyle }`. The View Plans table only ever
+ * renders the number, and a contact's `headshot` is a base64 data URL, so the count
+ * is derived here and the JSON itself is stripped from the `view=table` payload.
+ */
+function countKeyContacts(value: unknown): number {
+  if (Array.isArray(value)) return value.length;
+  if (value && typeof value === "object") {
+    const contacts = (value as { contacts?: unknown }).contacts;
+    if (Array.isArray(contacts)) return contacts.length;
+  }
+  return 0;
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -20,9 +40,19 @@ export async function GET(request: NextRequest) {
     const sortDirection = searchParams.get("sortDirection") || "desc";
     const skip = (page - 1) * limit;
 
-    // Build where clause
+    // Build where clause.
+    //
+    // T2: scope to the plans this caller may see — the ones they own PLUS the ones
+    // they hold a teammate assignment for — instead of `userId` alone.
+    //
+    // This one route is the source for every plan picker in the app (Documents,
+    // Marketing, Meetings, Videos, Webinars, Benefits Step 1, the clients
+    // dashboard), so a collaborating teammate now sees exactly their assigned
+    // plans and is structurally incapable of selecting an unassigned one. An
+    // empty list correctly returns no plans.
+    const accessiblePlanIds = await listAccessiblePlanIds(session.user.id);
     const where: any = {
-      userId: session.user.id
+      id: { in: accessiblePlanIds },
     };
 
     // Only filter by status if not "all"
@@ -68,6 +98,51 @@ export async function GET(request: NextRequest) {
     // (Browse Benefits, Create Benefits step 1, Documents, Marketing) read only
     // id/name/slug/status — all four map the response down to exactly those fields.
     const summary = searchParams.get("summary") === "1";
+
+    // `view=table` is the projection the View Plans dashboard renders.
+    //
+    // The dashboard needs a row's identity, its branding swatch, status/type, the
+    // timestamps, the wizard step and the contact count — nothing else. It must not
+    // pull `employeePortalPreview` (7.4 MB for a single plan in the measurement
+    // above) or the four legacy brand-image columns, because drawing a table row is
+    // not worth several megabytes. A freshly saved draft used to show up in the list
+    // only once the whole payload had downloaded, which read as "saving a draft did
+    // not work" for ~10 s.
+    //
+    // `keyContacts` is selected because the count column needs its length, but it is
+    // replaced with a plain count before the response is written — the entries carry
+    // base64 headshots, so serialising them to render "3 contacts" would reintroduce
+    // the weight this projection exists to remove.
+    const tableView = searchParams.get("view") === "table";
+
+    const tableSelect = {
+      id: true,
+      slug: true,
+      companyName: true,
+      companyLogo: true,
+      brandColor: true,
+      status: true,
+      type: true,
+      createdAt: true,
+      updatedAt: true,
+      currentStep: true,
+      keyContacts: true,
+      // TF-6: a single boolean, so the Employee Resources index can say which plans
+      // have published the fifth hub without a per-plan request. It is the plan's own
+      // flag because the hub has no `Benefit` row to derive it from.
+      employeeResourcesEnabled: true,
+      // TF-6: whether that hub has ever been CREATED for this plan — i.e. whether the
+      // location has a placement at all. Seeding happens the first time the plan's
+      // Employee Resources surface mounts (or when it is published), so this is the
+      // row's "Create Page" vs. "Edit Page" decision. One row suffices: existence is
+      // all that is asked. It is replaced with a plain boolean before the response is
+      // written, so the table still ships no relation payload.
+      topicPlacements: {
+        where: { location: "employee_resources" },
+        select: { id: true },
+        take: 1,
+      },
+    };
 
     const fullSelect = {
       id: true,
@@ -123,16 +198,31 @@ export async function GET(request: NextRequest) {
         skip,
         take: limit,
         // `as any`: Prisma cannot infer one payload type from a conditional select.
-        select: (summary ? summarySelect : fullSelect) as any,
+        select: (tableView ? tableSelect : summary ? summarySelect : fullSelect) as any,
       }),
       prisma.client.count({ where }),
     ]);
 
-    // Summary rows carry no brandImages/documents, so there is nothing to normalise.
-    if (summary) {
+    // Summary and table rows carry no brandImages/documents, so there is nothing to
+    // normalise — and the mapper below is the only reason to have fetched them.
+    if (summary || tableView) {
+      const rows = tableView
+        ? (clients as any[]).map((row) => {
+            const { keyContacts, topicPlacements, ...rest } = row;
+            return {
+              ...rest,
+              keyContactsCount: countKeyContacts(keyContacts),
+              // Existence, not content: the index only needs to know whether the hub
+              // has been set up, so the relation read collapses to one boolean.
+              employeeResourcesCreated:
+                Array.isArray(topicPlacements) && topicPlacements.length > 0,
+            };
+          })
+        : clients;
+
       return NextResponse.json({
         success: true,
-        data: clients,
+        data: rows,
         pagination: {
           page,
           limit,
@@ -203,12 +293,33 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
 
+    // Stamp the tenant at creation.
+    //
+    // Every teammate read filters on `organizationId`, so a plan created without one
+    // is invisible to the org-scoped layer until the T1 backfill happens to run again.
+    // `getOrCreateOrganizationForUser` is idempotent and also catches up any plans
+    // still missing a stamp. It is applied AFTER the spread so a caller-supplied
+    // `organizationId` cannot place the plan in someone else's organization.
+    const organizationId = await getOrCreateOrganizationForUser(session.user.id);
+
     const client = await prisma.client.create({
       data: {
         ...body,
-        userId: session.user.id
+        userId: session.user.id,
+        organizationId,
       }
     });
+
+    // T7: if the caller supplied contacts, project them onto the teammate layer — the
+    // hub reads profile + assignment now, not this JSON.
+    if ((body as Record<string, unknown>)?.keyContacts != null) {
+      await mirrorPlanContactsSafely({
+        organizationId,
+        actorUserId: session.user.id,
+        clientId: client.id,
+        keyContacts: (body as Record<string, unknown>).keyContacts,
+      });
+    }
 
     return NextResponse.json({
       success: true,

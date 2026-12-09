@@ -7,20 +7,20 @@ import { Button } from "./button";
 import { Label } from "./label";
 import { ImageEditorControls } from "./image-editor-controls";
 import { ConfirmDialog } from "./confirm-dialog";
+import { ImageActionsRow } from "./image-actions-row";
 import {
   FlipHorizontal,
   FlipVertical,
   Upload,
-  X,
   AlertTriangle,
   Eraser,
   Info,
   Maximize2,
   Loader2,
-  Pencil,
   Plus,
   RotateCcw,
   Wand2,
+  Library,
 } from "lucide-react";
 import { CropMetadata } from "./simple-image-editor-modal";
 import {
@@ -30,12 +30,17 @@ import {
   drawCroppedImage,
   getBackingScale,
 } from "@/lib/image-editor-crop";
+import { editorOutputFileName } from "@/lib/image-editor-file-name";
 import {
   handleUniformScale,
   installShiftCenteredScaling,
 } from "@/hooks/use-fabric-image-editor";
 import { uploadFileToR2 } from "@/lib/upload-to-r2";
-import { isR2BrandingKey, toR2BrandingKey, toFabricImageLoadUrl } from "@/lib/branding-image-url";
+import {
+  isR2BrandingKey,
+  toR2BrandingKey,
+  toFabricImageLoadUrl,
+} from "@/lib/branding-image-url";
 import { useBrandingImageUrl } from "@/hooks/useBrandingImageUrl";
 import {
   HEADER_LOGO_BAND_PX,
@@ -46,12 +51,12 @@ import {
 import { Headshot } from "@/components/ui/headshot";
 import {
   isZipFile,
-  extractImagesFromZip,
+  extractZipContents,
   revokeZipImagePreviews,
   type ExtractedFile,
-  type ExtractedImage,
 } from "@/lib/zip-image-extract";
 import { ZipFilePickerModal } from "@/components/ui/zip-file-picker-modal";
+import { useProfileLibraryAvailability } from "@/hooks/useProfileLibraryAvailability";
 import {
   MEANINGFUL_REMOVAL_RATIO,
   detectImageBackground,
@@ -73,12 +78,56 @@ const TRANSPARENCY_CHECKERBOARD =
   "repeating-conic-gradient(#f0f0f0 0% 25%, #ffffff 0% 50%) 50% / 20px 20px";
 
 /**
- * Scale applied to the preview boxes in the info panel. A preview is a check on
- * framing, not a working surface, so it renders well below full size and leaves
- * the panel's vertical space to the guidance and the controls. The header mock's
- * caption reads this value, so changing it cannot leave the wording behind.
+ * Scale of the header mock in the info panel.
+ *
+ * The real portal header is a wide bar, so shrinking it to fit the panel left the
+ * thing the preview exists to show — the logo — almost unreadable: at the previous
+ * 0.3 the bar was 24px tall and the band the artwork sits in only 14px.
+ *
+ * At 1:1 both dimensions of the logo's box are the real ones (`HEADER_LOGO_BAND_PX`
+ * tall, capped at `HEADER_LOGO_MAX_WIDTH_PX` wide), so the logo renders in the panel
+ * at exactly the size the portal renders it: a true size check rather than a shrunken
+ * decoration. Only the bar's own width is the panel's, not the portal's.
  */
-const PREVIEW_DISPLAY_SCALE = 0.3;
+const PREVIEW_HEADER_SCALE = 1;
+
+/**
+ * Side of the square frame the logo preview is drawn in, in px.
+ *
+ * Deliberately the real header bar height: the frame is then exactly as tall as the bar
+ * the logo renders in, so the logo is contained in the band at its true height without
+ * the frame taking the info column's full length. Both a bar spanning the column and a
+ * large square spent that space on area the logo never uses.
+ *
+ * Capped by the panel's own width, so a narrow viewport shrinks the frame rather than
+ * pushing the column wider.
+ */
+const PREVIEW_FRAME_PX = HEADER_LOGO_BAR_HEIGHT_PX;
+
+/**
+ * How far past the guide line Auto-size pushes the image, as a fraction of that
+ * line.
+ *
+ * Auto-size used to aim ~4.5px *inside* the line it fitted (`marginPx + slackPx`),
+ * so the fitted edge came to rest in the band between the two guides — the frame
+ * was never quite filled, and the dotted line stopped reading as "reached".
+ * Fitting the line and then pushing out by this fraction puts the edge just past
+ * it instead, which is what filling the frame looks like.
+ *
+ * Two things depend on the size of this number, so it is one constant rather than
+ * a literal at each site:
+ *
+ *  - The bounds check measures against the line grown by the same margin, so the
+ *    button's own result is not reported as outside the recommended frame (which
+ *    would clear the green "Perfect!" state and untint the dotted guide).
+ *  - It must stay inside the gap between the dotted line and the solid safe zone,
+ *    or auto-sizing a logo would tip `handleSave` into the "image may be cropped"
+ *    confirmation. That gap is `0.1 × min(cw, ch)`, and the dotted line is
+ *    `cw - 0.3 × min(cw, ch)`, so the limit is `0.1m / (cw - 0.3m)` — 9.7% on the
+ *    600×450 canvas but only 4.9% in compact mode (700×300), where a wide upload
+ *    is edited. 4% clears both.
+ */
+const AUTO_SIZE_OVERSHOOT = 0.04;
 
 /**
  * Background-removal settings, fixed rather than offered.
@@ -125,9 +174,12 @@ const HUE_PURPLE_TO_PINK = 320;
 const HUE_PINK_TO_RED = 345;
 
 /** sRGB (0-255) → HSV, plus the HSL lightness used to pick a shade. */
-function toHsv(
-  rgb: [number, number, number],
-): { hue: number; saturation: number; value: number; lightness: number } {
+function toHsv(rgb: [number, number, number]): {
+  hue: number;
+  saturation: number;
+  value: number;
+  lightness: number;
+} {
   const [r, g, b] = [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255];
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
@@ -255,6 +307,13 @@ export interface ImageEditorConfig {
   outlinePadding?: number; // Padding around the image in the crop output (default: 0.1 = 10%)
   // Separate recommended display size (e.g. for background images: 1920×1080)
   recommendedDisplaySize?: { width: number; height: number };
+  /**
+   * Overrides the "Recommended: …" segment of the editor's empty-state helper
+   * line. Use it when a pixel size alone is not the right guidance — e.g. a
+   * company logo wants "landscape orientation, transparent PNG, at least 600px
+   * wide" rather than a canvas dimension.
+   */
+  recommendedText?: string;
   // Background removal (logo and normalizer only). Shows the Background card
   // with the button-driven Remove Background action.
   allowBackgroundRemoval?: boolean;
@@ -271,103 +330,107 @@ export interface ImageEditorConfig {
 
 // Default configurations for different use cases
 export const IMAGE_EDITOR_CONFIGS: Record<ImageEditorType, ImageEditorConfig> =
-{
-  headshot: {
-    canvasWidth: 500,
-    canvasHeight: 500,
-    previewFormats: ["circle"],
-    previewSizes: {
-      circle: { width: 200, height: 200 },
+  {
+    headshot: {
+      canvasWidth: 500,
+      canvasHeight: 500,
+      previewFormats: ["circle"],
+      previewSizes: {
+        circle: { width: 200, height: 200 },
+      },
+      allowFlipping: false,
+      allowScaling: true,
+      minResolution: 400,
+      maxFileSize: 5 * 1024 * 1024,
+      acceptedTypes: [".jpg", ".jpeg", ".png", ".webp"],
+      modalTitle: "Headshot",
+      modalDescription:
+        "Upload a clear, front-facing photo. Keep your face inside the circle guide for best results.",
+      buttonText: "Upload Headshot",
+      saveButtonText: "Save Headshot",
+      showFileDetails: false,
+      showWarnings: false,
+      showLayoutButtons: false,
+      saveToAPI: false,
     },
-    allowFlipping: false,
-    allowScaling: true,
-    minResolution: 400,
-    maxFileSize: 5 * 1024 * 1024,
-    acceptedTypes: [".jpg", ".jpeg", ".png", ".webp"],
-    modalTitle: "Edit Headshot",
-    modalDescription:
-      "Upload a clear, front-facing photo. Keep your face inside the circle guide for best results.",
-    buttonText: "Upload Headshot",
-    saveButtonText: "Save Headshot",
-    showFileDetails: false,
-    showWarnings: false,
-    showLayoutButtons: false,
-    saveToAPI: false,
-  },
 
-  logo: {
-    canvasWidth: 600,
-    canvasHeight: 450,
-    previewFormats: ["rectangular"],
-    previewSizes: {
-      rectangular: { width: 300, height: 250 },
+    logo: {
+      canvasWidth: 600,
+      canvasHeight: 450,
+      previewFormats: ["rectangular"],
+      previewSizes: {
+        rectangular: { width: 300, height: 250 },
+      },
+      allowFlipping: false,
+      allowScaling: true,
+      minResolution: 0,
+      maxFileSize: 5 * 1024 * 1024,
+      acceptedTypes: [".jpg", ".jpeg", ".png", ".webp", ".svg"],
+      recommendedText:
+        "landscape orientation, transparent PNG, at least 600px wide",
+      modalTitle: "Company Logo",
+      modalDescription:
+        "Upload your company logo. Keep it centered and clear for best results.",
+      buttonText: "Upload Logo",
+      saveButtonText: "Save Logo",
+      showFileDetails: false,
+      showWarnings: false,
+      showLayoutButtons: true,
+      saveToAPI: false,
+      allowBackgroundRemoval: true,
+      normalizeLogoForHeader: true,
     },
-    allowFlipping: false,
-    allowScaling: true,
-    minResolution: 0,
-    maxFileSize: 5 * 1024 * 1024,
-    acceptedTypes: [".jpg", ".jpeg", ".png", ".webp", ".svg"],
-    modalTitle: "Edit Logo",
-    modalDescription:
-      "Upload your company logo. Keep it centered and clear for best results.",
-    buttonText: "Upload Logo",
-    saveButtonText: "Save Logo",
-    showFileDetails: false,
-    showWarnings: false,
-    showLayoutButtons: true,
-    saveToAPI: false,
-    allowBackgroundRemoval: true,
-    normalizeLogoForHeader: true,
-  },
 
-  normalizer: {
-    canvasWidth: 600,
-    canvasHeight: 550,
-    previewFormats: ["custom"],
-    previewSizes: {
-      rectangular: { width: 300, height: 200 },
-      custom: { width: 152, height: 90 }, // Header bar preview - dynamically updated based on mode (120×90 normal, 150×60 compact)
+    normalizer: {
+      canvasWidth: 600,
+      canvasHeight: 550,
+      previewFormats: ["custom"],
+      previewSizes: {
+        rectangular: { width: 300, height: 200 },
+        custom: { width: 152, height: 90 }, // Header bar preview - dynamically updated based on mode (120×90 normal, 150×60 compact)
+      },
+      allowFlipping: false,
+      allowScaling: true,
+      minResolution: 200,
+      maxFileSize: 5 * 1024 * 1024,
+      acceptedTypes: [".jpg", ".jpeg", ".png", ".webp", ".svg"],
+      recommendedText:
+        "landscape orientation, transparent PNG, at least 600px wide",
+      modalTitle: "Company Logo",
+      modalDescription:
+        "Fit your logo inside the safe zone so it works across headers, cards, and PDFs. You can fine-tune later.",
+      buttonText: "Upload Logo",
+      saveButtonText: "Save Logo",
+      showFileDetails: true,
+      showWarnings: true,
+      showLayoutButtons: true,
+      saveToAPI: false,
+      allowBackgroundRemoval: true,
     },
-    allowFlipping: false,
-    allowScaling: true,
-    minResolution: 200,
-    maxFileSize: 5 * 1024 * 1024,
-    acceptedTypes: [".jpg", ".jpeg", ".png", ".webp", ".svg"],
-    modalTitle: "Logo Normalizer",
-    modalDescription:
-      "Fit your logo inside the safe zone so it works across headers, cards, and PDFs. You can fine-tune later.",
-    buttonText: "Upload Logo",
-    saveButtonText: "Save Logo",
-    showFileDetails: true,
-    showWarnings: true,
-    showLayoutButtons: true,
-    saveToAPI: false,
-    allowBackgroundRemoval: true,
-  },
 
-  custom: {
-    canvasWidth: 500,
-    canvasHeight: 500,
-    previewFormats: ["rectangular"],
-    previewSizes: {
-      rectangular: { width: 300, height: 200 },
+    custom: {
+      canvasWidth: 500,
+      canvasHeight: 500,
+      previewFormats: ["rectangular"],
+      previewSizes: {
+        rectangular: { width: 300, height: 200 },
+      },
+      recommendedDisplaySize: { width: 1920, height: 1080 },
+      allowFlipping: true,
+      allowScaling: true,
+      minResolution: 200,
+      maxFileSize: 5 * 1024 * 1024,
+      acceptedTypes: [".jpg", ".jpeg", ".png", ".webp"],
+      modalTitle: "Image",
+      modalDescription: "Upload and edit your image.",
+      buttonText: "Upload Image",
+      saveButtonText: "Save Image",
+      showFileDetails: false,
+      showWarnings: false,
+      showLayoutButtons: false,
+      saveToAPI: false,
     },
-    recommendedDisplaySize: { width: 1920, height: 1080 },
-    allowFlipping: true,
-    allowScaling: true,
-    minResolution: 200,
-    maxFileSize: 5 * 1024 * 1024,
-    acceptedTypes: [".jpg", ".jpeg", ".png", ".webp"],
-    modalTitle: "Edit Image",
-    modalDescription: "Upload and edit your image.",
-    buttonText: "Upload Image",
-    saveButtonText: "Save Image",
-    showFileDetails: false,
-    showWarnings: false,
-    showLayoutButtons: false,
-    saveToAPI: false,
-  },
-};
+  };
 
 interface UniversalImageEditorModalProps {
   // Core props
@@ -578,9 +641,17 @@ export function UniversalImageEditorModal({
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isZipPickerOpen, setIsZipPickerOpen] = useState(false);
+  // Opens the saved-library picker directly, with no .zip in hand.
+  const [isLibraryPickerOpen, setIsLibraryPickerOpen] = useState(false);
+  // "From Library" only makes sense once the advisor has kept something.
+  const hasLibrary = useProfileLibraryAvailability("image");
   const [pendingZipImages, setPendingZipImages] = useState<
-    ExtractedImage[] | null
+    ExtractedFile[] | null
   >(null);
+  // Documents found in the same archive — listed read-only by the picker.
+  const [pendingZipDocuments, setPendingZipDocuments] = useState<
+    ExtractedFile[]
+  >([]);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   // Confirmation dialog states
@@ -630,6 +701,27 @@ export function UniversalImageEditorModal({
   // True when the source file is an SVG. Vector logos already carry their own
   // transparency, so the control is replaced by an explanatory note.
   const [sourceIsSvg, setSourceIsSvg] = useState(false);
+
+  /**
+   * True when the currently loaded image already contains transparent pixels.
+   *
+   * Read from the source's alpha channel up front so the toolbar can hide Remove
+   * Background for a logo that is already transparent — there would be nothing to
+   * remove — rather than inviting a run that can only report a no-op. Ignored
+   * once a removal has been applied (`bgRemoval.isRemoved`), so the toolbar keeps
+   * offering Undo.
+   */
+  const [sourceIsTransparent, setSourceIsTransparent] = useState(false);
+
+  /**
+   * The name of the file the advisor picked in this session.
+   *
+   * Held in state rather than read back off the input element: `handleFileChange`
+   * clears the input (so the same file can be re-picked), which would have taken
+   * the name with it — the display name and the saved name both read from here
+   * now. Set in `processImageFile`, so the drag-and-drop path is covered too.
+   */
+  const [pickedFileName, setPickedFileName] = useState<string | null>(null);
 
   /**
    * Set when an uploaded logo arrives with a detectable backdrop, so the offer
@@ -696,7 +788,9 @@ export function UniversalImageEditorModal({
   // (e.g. returning to Step 3 before the preview cache is populated).
   const previewSrc =
     previewDataUrl ||
-    (isStoredR2Key ? (displayUrl ?? undefined) : (displayUrl ?? value ?? undefined));
+    (isStoredR2Key
+      ? displayUrl ?? undefined
+      : displayUrl ?? value ?? undefined);
 
   // Track whether the trigger-area preview image has decoded so a spinner can
   // show until it's ready. Reset synchronously when the source changes (an
@@ -734,7 +828,7 @@ export function UniversalImageEditorModal({
     // Calculate the distance from image center to canvas center
     const distanceFromCenter = Math.sqrt(
       Math.pow(imageCenterX - canvasCenterX, 2) +
-      Math.pow(imageCenterY - canvasCenterY, 2),
+        Math.pow(imageCenterY - canvasCenterY, 2),
     );
 
     // Get the actual scale from the fabric object
@@ -794,11 +888,82 @@ export function UniversalImageEditorModal({
   // Also allow internal modal open to override external closed state
   // (e.g., when a file is selected via the trigger in controlled mode).
   const modalOpen =
-    externalIsOpen !== undefined ? (externalIsOpen || internalModalOpen) : internalModalOpen;
+    externalIsOpen !== undefined
+      ? externalIsOpen || internalModalOpen
+      : internalModalOpen;
   const handleClose = () => {
     setInternalModalOpen(false);
     if (externalOnClose) externalOnClose();
   };
+
+  /**
+   * The geometry the editor opened with — the baseline for the "did the advisor
+   * actually change anything?" check.
+   *
+   * Captured once the canvas is framed (after an auto-size-on-open, when there
+   * is one) rather than on every edit, so an untouched editor cancels silently
+   * while a real drag or resize asks first.
+   */
+  const pristineGeometryRef = useRef<{
+    scale: number;
+    left: number;
+    top: number;
+  } | null>(null);
+
+  const capturePristineGeometry = useCallback(() => {
+    const object = fabricCanvasRef.current?.getActiveObject();
+    if (!object) return;
+    pristineGeometryRef.current = {
+      scale: object.scaleX || 1,
+      left: object.left || 0,
+      top: object.top || 0,
+    };
+  }, []);
+
+  /**
+   * Whether the crop or the scale has changed since the editor opened.
+   *
+   * Position counts as much as scale: the crop is where the guide meets the
+   * artwork, so dragging the image changes the saved result exactly as resizing
+   * does. Comparing against the opening geometry — rather than latching a
+   * "dirty" flag — also means a Reset back to that framing is correctly not a
+   * change.
+   */
+  const hasUnsavedEdits = useCallback(() => {
+    const pristine = pristineGeometryRef.current;
+    const object = fabricCanvasRef.current?.getActiveObject();
+    if (!pristine || !object) return false;
+    const MOVE_TOLERANCE_PX = 1;
+    return (
+      Math.abs((object.scaleX || 1) - pristine.scale) > 0.0001 ||
+      Math.abs((object.left || 0) - pristine.left) > MOVE_TOLERANCE_PX ||
+      Math.abs((object.top || 0) - pristine.top) > MOVE_TOLERANCE_PX
+    );
+  }, []);
+
+  /**
+   * The name the preview shows — the same name the save will use, so the advisor
+   * can see which file they are looking at, and recognise it in the card
+   * afterwards. See `editorOutputFileName`.
+   */
+  const previewFileName = editorOutputFileName(
+    pickedFileName || fileName || "",
+    type === "headshot"
+      ? "headshot.png"
+      : type === "logo"
+      ? "logo.png"
+      : "image.png",
+  );
+
+  /**
+   * The name shown on the trigger's preview — the stored name for this slot,
+   * which is already the advisor's own file (or "Default image" for a gallery
+   * pick) because the save path writes it through `editorOutputFileName`. The
+   * helper still runs over it so a legacy `default-image.<ext>` stored before
+   * that rule existed reads properly too. Empty when nothing is stored, so the
+   * line simply doesn't render.
+   */
+  const triggerFileName = editorOutputFileName(fileName || "", "");
 
   // Canvas dimensions are fixed to the type's configured size (set by the
   // canvas-mode detection effect below). We intentionally do NOT size the canvas
@@ -892,21 +1057,13 @@ export function UniversalImageEditorModal({
 
   const processImageFile = async (file: File) => {
     setError(null);
-    setIsLoading(true);
+    setPickedFileName(file.name);
 
-    const validation = await validateImage(
-      file,
-      config.maxFileSize,
-      config.minResolution,
-      config.acceptedTypes,
-    );
-
-    if (!validation.valid) {
-      setError(validation.message || "Invalid file");
-      setIsLoading(false);
-      return;
-    }
-
+    // Read the file to a data URL FIRST and open the editor with it. The read is
+    // local, so the preview is on screen in the same tick and no busy state is
+    // needed — validation used to run before this (`await validateImage(...)`),
+    // which decodes the image to measure it and therefore held the preview back
+    // behind a spinner.
     const reader = new FileReader();
     reader.onload = () => {
       const dataURL = reader.result as string;
@@ -922,8 +1079,21 @@ export function UniversalImageEditorModal({
       generateWarnings(dataURL);
       // Open the modal regardless of mode (standalone or controlled)
       setInternalModalOpen(true);
-      setIsLoading(false);
+
+      // Everything that is not the preview happens in the background, off the
+      // critical path: type, size and resolution. Validation only *reports* — a
+      // rejected file surfaces its message in the trigger area while the editor
+      // stays usable, and nothing has to wait for it either way.
+      void validateImage(
+        file,
+        config.maxFileSize,
+        config.minResolution,
+        config.acceptedTypes,
+      ).then((validation) => {
+        if (!validation.valid) setError(validation.message || "Invalid file");
+      });
     };
+    reader.onerror = () => setError("Could not read that file.");
     reader.readAsDataURL(file);
   };
 
@@ -932,18 +1102,27 @@ export function UniversalImageEditorModal({
   // resulting image through the existing validation → crop → save flow.
   const handleFile = async (file: File) => {
     setError(null);
-    setIsLoading(true);
 
     if (isZipFile(file)) {
+      // Unpacking a .zip is genuine work, so this is the one path that keeps a busy
+      // state; a plain image goes straight to the preview instead.
+      setIsLoading(true);
       try {
-        const extracted = await extractImagesFromZip(file);
-        if (extracted.length === 1) {
+        const contents = await extractZipContents(file);
+        const extracted = contents.images;
+        setIsLoading(false);
+        // A lone image is applied straight away — unless the archive also carries
+        // documents. Those cannot be uploaded into an image editor, but the
+        // advisor should still see them (read-only, in the picker's accordion)
+        // before the archive is forgotten.
+        if (extracted.length === 1 && contents.documents.length === 0) {
+          setPendingZipDocuments([]);
           await processImageFile(extracted[0].file);
           return;
         }
+        setPendingZipDocuments(contents.documents);
         setPendingZipImages(extracted);
         setIsZipPickerOpen(true);
-        setIsLoading(false);
         return;
       } catch (err) {
         setError((err as Error).message || "Could not read that .zip file.");
@@ -989,6 +1168,9 @@ export function UniversalImageEditorModal({
       if (prev) revokeZipImagePreviews(prev);
       return null;
     });
+    // The read-only list is gone with the archive now that an image was picked.
+    revokeZipImagePreviews(pendingZipDocuments);
+    setPendingZipDocuments([]);
     await processImageFile(image.file);
   };
 
@@ -1285,6 +1467,25 @@ export function UniversalImageEditorModal({
     const dottedRight = dottedLeft + dottedW;
     const dottedBottom = dottedTop + dottedH;
 
+    /**
+     * The dotted rect grown by `AUTO_SIZE_OVERSHOOT` — what the comparisons below
+     * measure against.
+     *
+     * Auto-size deliberately finishes a little *past* the dotted line, so an image
+     * the button just fitted would otherwise read as outside the recommended
+     * frame: `isPerfect` would go false, the green "Perfect!" confirmation would
+     * vanish and the dotted guide would lose its green tint even though the image
+     * covers it. Measuring against the grown rect keeps all of those states
+     * meaning "the image reaches the line". The line the user actually sees is
+     * unchanged — it is painted from its own geometry in `drawGuidelinesOverlay`.
+     */
+    const fitSlackX = dottedW * AUTO_SIZE_OVERSHOOT;
+    const fitSlackY = dottedH * AUTO_SIZE_OVERSHOOT;
+    const fitLeft = dottedLeft - fitSlackX;
+    const fitTop = dottedTop - fitSlackY;
+    const fitRight = dottedRight + fitSlackX;
+    const fitBottom = dottedBottom + fitSlackY;
+
     const solidLeft = Math.round(safePad);
     const solidTop = Math.round(safePad);
     const solidW = Math.round(cw - 2 * safePad);
@@ -1309,11 +1510,12 @@ export function UniversalImageEditorModal({
       objRight >= solidRight ||
       objBottom >= solidBottom;
 
+    // Measured to the grown rect — see `fitLeft` above.
     const isOutsideDottedLine =
-      objLeft < dottedLeft ||
-      objTop < dottedTop ||
-      objRight > dottedRight + tol ||
-      objBottom > dottedBottom + tol;
+      objLeft < fitLeft ||
+      objTop < fitTop ||
+      objRight > fitRight + tol ||
+      objBottom > fitBottom + tol;
 
     const baseDim = Math.min(cw, ch);
     const posTol = Math.max(3, 0.012 * baseDim);
@@ -1321,10 +1523,11 @@ export function UniversalImageEditorModal({
     const sizeTolY = Math.max(3, 0.012 * dottedH);
     const centerTol = Math.max(3, 0.012 * baseDim);
 
-    const dL = Math.abs(objLeft - dottedLeft);
-    const dR = Math.abs(objRight - dottedRight);
-    const dT = Math.abs(objTop - dottedTop);
-    const dB = Math.abs(objBottom - dottedBottom);
+    // Measured to the grown rect — see `fitLeft` above.
+    const dL = Math.abs(objLeft - fitLeft);
+    const dR = Math.abs(objRight - fitRight);
+    const dT = Math.abs(objTop - fitTop);
+    const dB = Math.abs(objBottom - fitBottom);
 
     const nearXEdges = dL <= posTol && dR <= posTol;
     const nearYEdges = dT <= posTol && dB <= posTol;
@@ -1458,11 +1661,11 @@ export function UniversalImageEditorModal({
       type === "headshot"
         ? false
         : !!(
-          notTouchingTwoEdges &&
-          !isPerfect &&
-          !isWideImageProperlySized &&
-          !isNormalImageProperlySized
-        ),
+            notTouchingTwoEdges &&
+            !isPerfect &&
+            !isWideImageProperlySized &&
+            !isNormalImageProperlySized
+          ),
     );
 
     if (type === "headshot") {
@@ -1669,6 +1872,9 @@ export function UniversalImageEditorModal({
 
           canvas.add(img);
           canvas.setActiveObject(img);
+          // The framing the editor opens with is the baseline the cancel check
+          // compares against — see `pristineGeometryRef`.
+          capturePristineGeometry();
 
           setBaseScale(finalBaseScale);
 
@@ -1711,12 +1917,15 @@ export function UniversalImageEditorModal({
     responsiveCanvasWidth,
     responsiveCanvasHeight,
     isDetectingMode,
+    capturePristineGeometry,
   ]);
 
   // Cleanup canvas when modal closes
   useEffect(() => {
     if (!modalOpen) {
       autoSizeInitializedRef.current = false;
+      pristineGeometryRef.current = null;
+      setPickedFileName(null);
       if (fabricCanvasRef.current) {
         fabricCanvasRef.current.dispose();
         fabricCanvasRef.current = null;
@@ -1821,10 +2030,10 @@ export function UniversalImageEditorModal({
       ctx.strokeStyle = isNearDottedLine
         ? "#22c55e"
         : isOutsideSafeZone
-          ? "#ef4444"
-          : isTooSmall || isOutsideDottedLine
-            ? "#f97316"
-            : "#9ca3af";
+        ? "#ef4444"
+        : isTooSmall || isOutsideDottedLine
+        ? "#f97316"
+        : "#9ca3af";
       if (type === "headshot" || forceCircularGuidelines) {
         // No dotted line for headshot — circle acts as the guideline.
       } else {
@@ -2070,15 +2279,8 @@ export function UniversalImageEditorModal({
     activeObject.hasBorders = true;
     canvas.renderAll();
 
-    const originalFileName =
-      inputRef.current?.files?.[0]?.name || fileName || "image.png";
-    const extension = exportFormat === "image/png" ? ".png" : ".jpg";
-    const newFileName =
-      (type === "headshot"
-        ? "headshot"
-        : type === "logo"
-          ? "company_logo"
-          : originalFileName.replace(/\.[^/.]+$/, "")) + "_cropped" + extension;
+    // The same name the preview showed — see `previewFileName`.
+    const newFileName = previewFileName;
 
     const originalImageWidth = activeObject.width || 1;
     const originalImageHeight = activeObject.height || 1;
@@ -2115,74 +2317,96 @@ export function UniversalImageEditorModal({
 
     const finalize = async () => {
       try {
-        let finalOriginalImage = originalImageSrc;
-        if (originalImageSrc.length > 300000) { // Compress if > 300KB
-          try {
-            const { compressImage } = await import("@/lib/image-compression");
-            finalOriginalImage = await compressImage(originalImageSrc, { maxWidth: 1600, maxHeight: 1600, quality: 0.8 });
-          } catch (err) {
-            console.warn("Failed to compress original image in modal", err);
-          }
+        const shouldStoreInR2 =
+          type === "headshot" || type === "logo" || type === "custom";
+
+        /**
+         * Hand the crop over NOW, as the data URL the editor just produced.
+         *
+         * Every preview the caller owns paints from this value, so the image appears
+         * the instant Save is pressed — no spinner, nothing to wait for. Compressing
+         * the original and uploading to R2 both happen in the background below; the
+         * R2 key replaces this data URL through a second `onChange` once it lands.
+         *
+         * `cropMeta.originalImage` is the uncompressed source here on purpose: it is
+         * the "reset to original" copy, and the compressed version arrives with the
+         * second call, which is the one persisted last.
+         */
+        onChange(
+          croppedPreview,
+          newFileName,
+          { previewDataUrl: croppedPreview },
+          { ...cropMeta, originalImage: originalImageSrc },
+        );
+        setIsSaving(false);
+        handleClose();
+        // Scroll to bottom after modal closes (only for custom type like background images)
+        if (type === "custom") {
+          window.scrollTo({
+            top: document.body.scrollHeight,
+            behavior: "smooth",
+          });
         }
 
-        const cropData: CropMetadata = {
-          ...cropMeta,
-          originalImage: finalOriginalImage, // Always use originalImageSrc for backend
-        };
+        if (!shouldStoreInR2) return;
 
-        // Upload to R2 for all image types (headshot, logo, custom/background), store only key in DB
-        if (type === "headshot" || type === "logo" || type === "custom") {
-          onUploadStateChange?.(true);
-          try {
-            const res = await fetch(croppedPreview);
-            const blob = await res.blob();
-            const mime = exportFormat === "image/png" ? "image/png" : "image/jpeg";
-            const file = new File([blob], newFileName, { type: mime });
-            let subPath: string;
-            if (type === "headshot") {
-              subPath = "advisor/headshot";
-            } else if (type === "logo") {
-              subPath = "advisor/logo";
-            } else {
-              subPath = "advisor/background";
+        // ── Background: nothing below can hold the preview back ──
+        onUploadStateChange?.(true);
+        try {
+          let finalOriginalImage = originalImageSrc;
+          if (originalImageSrc.length > 300000) {
+            // Compress if > 300KB
+            try {
+              const { compressImage } = await import("@/lib/image-compression");
+              finalOriginalImage = await compressImage(originalImageSrc, {
+                maxWidth: 1600,
+                maxHeight: 1600,
+                quality: 0.8,
+              });
+            } catch (err) {
+              console.warn("Failed to compress original image in modal", err);
             }
-            const r2Key = await uploadFileToR2({
-              file,
-              purpose: "upload",
-              subPath,
-              fileName: newFileName,
-            });
-            if (r2Key) {
-              // Pass croppedPreview DataURL as headshotData so callers can use it
-              // for logo preview and color extraction without fetching the R2 URL
-              onChange(r2Key, newFileName, { previewDataUrl: croppedPreview }, cropData);
-              // Reset saving state and close modal after a delay to show spinner
-              setTimeout(() => {
-                setIsSaving(false);
-                handleClose();
-              }, 500);
-              return;
-            }
-          } catch (err) {
-            console.warn(`[${type}] R2 upload failed, falling back to inline`, err);
-          } finally {
-            onUploadStateChange?.(false);
           }
-        }
 
-        const result = onChange(croppedPreview, newFileName, undefined, cropData);
-        if (result != null && typeof (result as Promise<unknown>).then === "function") {
-          await (result as Promise<unknown>);
-        }
-        // Reset saving state and close modal after a delay to show spinner
-        setTimeout(() => {
-          setIsSaving(false);
-          handleClose();
-          // Scroll to bottom after modal closes (only for custom type like background images)
-          if (type === "custom") {
-            window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+          const res = await fetch(croppedPreview);
+          const blob = await res.blob();
+          const mime =
+            exportFormat === "image/png" ? "image/png" : "image/jpeg";
+          const file = new File([blob], newFileName, { type: mime });
+          let subPath: string;
+          if (type === "headshot") {
+            subPath = "advisor/headshot";
+          } else if (type === "logo") {
+            subPath = "advisor/logo";
+          } else {
+            subPath = "advisor/background";
           }
-        }, 500);
+          const r2Key = await uploadFileToR2({
+            file,
+            purpose: "upload",
+            subPath,
+            fileName: newFileName,
+          });
+          if (r2Key) {
+            // Second call: swap the data URL for the stored key, which is what the
+            // plan keeps. Pass croppedPreview DataURL as headshotData so callers can
+            // use it for logo preview and color extraction without fetching R2.
+            onChange(
+              r2Key,
+              newFileName,
+              { previewDataUrl: croppedPreview },
+              {
+                ...cropMeta,
+                originalImage: finalOriginalImage,
+              },
+            );
+          }
+        } catch (err) {
+          // The data URL handed over above stands, so the image is never lost.
+          console.warn(`[${type}] R2 upload failed, keeping the data URL`, err);
+        } finally {
+          onUploadStateChange?.(false);
+        }
       } catch (error) {
         console.error("Error saving image:", error);
         setIsSaving(false);
@@ -2192,8 +2416,16 @@ export function UniversalImageEditorModal({
     finalize();
   };
 
+  /**
+   * Cancel asks before discarding only when there is something to discard.
+   *
+   * The prompt used to appear whenever an image was loaded, so it fired even
+   * when the advisor opened the editor and changed nothing. It is now tied to
+   * the crop or scale actually differing from the framing the editor opened
+   * with.
+   */
   const handleCancel = () => {
-    if (imageSrc && fabricCanvasRef.current) {
+    if (hasUnsavedEdits()) {
       setShowCancelConfirm(true);
     } else {
       handleClose();
@@ -2212,23 +2444,105 @@ export function UniversalImageEditorModal({
     boundarySaveRef.current = false;
   };
 
+  /**
+   * Centre the image on the crop frame, on BOTH axes.
+   *
+   * This used to set `left` alone — "Horizontally center the image only" — on the reasoning that
+   * the framing rules are horizontal. But the button says Align Center, and an image sitting
+   * against the top or bottom edge is precisely what somebody is trying to fix when they reach for
+   * it, so the second axis is part of what the label promises. Only the position changes; the
+   * scale is untouched, exactly as before.
+   *
+   * Centred on the CANVAS, which is the frame's centre: the safe-zone and dotted guides are
+   * symmetric insets from the canvas edges, so the two centres coincide on every editor type —
+   * including a headshot, whose circular guide is concentric for the same reason.
+   *
+   * Expressed as a delta against `getBoundingRect()` rather than an absolute `left`/`top`, so it is
+   * correct whatever the object's origin is — the same arithmetic the Align Top / Align Bottom
+   * buttons already use.
+   */
   const centerImage = () => {
-    if (fabricCanvasRef.current) {
-      const canvas = fabricCanvasRef.current;
-      const activeObject = canvas.getActiveObject();
-      if (activeObject) {
-        // Horizontally center the image only (originX is "center").
-        // Preserve the current vertical position and scale.
-        activeObject.set({
-          left: canvas.width! / 2,
-        });
-        activeObject.setCoords();
-        canvas.renderAll();
-        checkSafeZone();
-        generatePreviews();
-      }
-    }
+    const canvas = fabricCanvasRef.current;
+    if (!canvas) return;
+    const activeObject = canvas.getActiveObject();
+    if (!activeObject) return;
+
+    const bounds = activeObject.getBoundingRect();
+    activeObject.set({
+      left:
+        (activeObject.left || 0) +
+        (canvas.getWidth() / 2 - (bounds.left + bounds.width / 2)),
+      top:
+        (activeObject.top || 0) +
+        (canvas.getHeight() / 2 - (bounds.top + bounds.height / 2)),
+    });
+    activeObject.setCoords();
+    canvas.renderAll();
+    checkSafeZone();
+    generatePreviews();
   };
+
+  /**
+   * The rectangle `autoSizeImage` fits the image into: the dotted guide, or the
+   * solid one when `fitToSolidLine` is set. Alignment targets the same rectangle
+   * so an Align Top followed by an Auto-size cannot disagree about where the
+   * frame is.
+   *
+   * The padding is read exactly the way `autoSizeImage` reads it (10% then 5% of
+   * the shorter canvas edge) rather than through `config.safeZonePadding`: the
+   * auto-size path does not consult that override, so honouring it here would put
+   * the two in different places on the call sites that set it.
+   *
+   * Headshots have no drawn dotted line (the circle is the guide) and this is
+   * still the nearest sensible vertical frame — the same reading as Align Center,
+   * which already centres on the canvas rather than on the circle.
+   */
+  const getFitGuide = () => {
+    const canvas = fabricCanvasRef.current;
+    if (!canvas) return null;
+
+    const cw = canvas.getWidth();
+    const ch = canvas.getHeight();
+    const safePad = Math.min(cw, ch) * 0.1;
+    const innerPad = safePad * 0.5;
+    const inset = config.fitToSolidLine ? safePad : safePad + innerPad;
+
+    return { top: inset, bottom: ch - inset };
+  };
+
+  /**
+   * Bring one of the image's vertical edges onto the same edge of the guide.
+   *
+   * Expressed as a delta against `getBoundingRect()` rather than an absolute
+   * `top`, so it is correct whatever the object's `originY` is, and the scale is
+   * never touched — aligning repositions the artwork, it does not resize it.
+   */
+  const alignImageVertically = (edge: "top" | "bottom") => {
+    const canvas = fabricCanvasRef.current;
+    if (!canvas) return;
+
+    const activeObject = canvas.getActiveObject();
+    if (!activeObject) return;
+
+    const guide = getFitGuide();
+    if (!guide) return;
+
+    const bounds = activeObject.getBoundingRect();
+    const currentEdge =
+      edge === "top" ? bounds.top : bounds.top + bounds.height;
+    const targetEdge = edge === "top" ? guide.top : guide.bottom;
+
+    activeObject.set({
+      top: (activeObject.top || 0) + (targetEdge - currentEdge),
+    });
+    activeObject.setCoords();
+    canvas.renderAll();
+    checkSafeZone();
+    generatePreviews();
+  };
+
+  const alignImageTop = () => alignImageVertically("top");
+  const alignImageBottom = () => alignImageVertically("bottom");
 
   /**
    * Clear the background-removal state: the toolbar toggle label and whatever the
@@ -2675,6 +2989,56 @@ export function UniversalImageEditorModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [imageSrc, sourceIsSvg, config.allowBackgroundRemoval]);
 
+  /**
+   * Whether the loaded image is already transparent.
+   *
+   * Sampling the alpha channel on every source change (a fresh upload, a removal,
+   * or Undo) keeps the flag describing the pixels actually on screen. A tainted or
+   * undecodable source is treated as opaque, so the button stays available rather
+   * than the feature silently disappearing.
+   */
+  useEffect(() => {
+    if (!config.allowBackgroundRemoval || !imageSrc || sourceIsSvg) {
+      setSourceIsTransparent(false);
+      return;
+    }
+
+    let cancelled = false;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      if (cancelled) return;
+      try {
+        // Sample a downscaled copy: reading every pixel of a full-size logo is
+        // unnecessary, and the alpha channel survives the scale.
+        const maxDimension = 512;
+        const ratio = Math.min(
+          1,
+          maxDimension / Math.max(img.width, img.height),
+        );
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(img.width * ratio));
+        canvas.height = Math.max(1, Math.round(img.height * ratio));
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (!ctx) {
+          setSourceIsTransparent(false);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        setSourceIsTransparent(detectTransparency(canvas));
+      } catch {
+        setSourceIsTransparent(false);
+      }
+    };
+    img.onerror = () => {
+      if (!cancelled) setSourceIsTransparent(false);
+    };
+    img.src = imageSrc;
+
+    return () => {
+      cancelled = true;
+    };
+  }, [imageSrc, sourceIsSvg, config.allowBackgroundRemoval]);
 
   /**
    * Build the before/after pair while the offer is on screen: the untouched upload
@@ -2818,15 +3182,18 @@ export function UniversalImageEditorModal({
     const origW = activeObject.width || 1;
     const origH = activeObject.height || 1;
 
-    const marginPx = 2.5;
-    const slackPx = 2;
-    const totalInset = marginPx + slackPx;
-
     // If fitToSolidLine is true, use solid dimensions; otherwise use dotted
     const targetW = config.fitToSolidLine ? solidW : dottedW;
     const targetH = config.fitToSolidLine ? solidH : dottedH;
-    const constraintW = Math.max(1, targetW - totalInset * 2);
-    const constraintH = Math.max(1, targetH - totalInset * 2);
+
+    // Fit the line, then push out past it — see AUTO_SIZE_OVERSHOOT. The guide is
+    // advisory here (a logo's exported crop is windowed on the artwork, not on the
+    // guide), so covering the line costs nothing and stops the fitted edge being
+    // left a sliver *inside* the frame. The overshoot is deliberately small enough
+    // to stay within the solid safe zone, so fitting a logo does not tip the save
+    // into the "may be cropped" confirmation.
+    const constraintW = Math.max(1, targetW) * (1 + AUTO_SIZE_OVERSHOOT);
+    const constraintH = Math.max(1, targetH) * (1 + AUTO_SIZE_OVERSHOOT);
 
     // Calculate image aspect ratio for dynamic fitByHeight
     const imageAspectRatio = origW / origH;
@@ -2905,6 +3272,9 @@ export function UniversalImageEditorModal({
       if (!fabricCanvasRef.current) return;
       autoSizeImage();
       autoSizeInitializedRef.current = true;
+      // Auto-size-on-open is the editor's own framing, not an edit: re-baseline
+      // so cancelling straight after opening does not ask to discard it.
+      capturePristineGeometry();
     }, 100);
 
     return () => window.clearTimeout(timeoutId);
@@ -3002,11 +3372,19 @@ export function UniversalImageEditorModal({
 
   /**
    * Preview panel body. Rendered first in the info column — the preview is what
-   * the advisor came to check — and at `PREVIEW_DISPLAY_SCALE` of its configured
-   * size so it does not dominate the panel.
+   * the advisor came to check — and sized to use that column, so it is a usable
+   * check on the framing rather than a thumbnail sitting beside the guidance.
    */
   const previewsPanel = (
     <>
+      {/* The file being previewed, by the name it will be saved under, so the
+          advisor can tell which upload they are checking. */}
+      <p
+        className="mb-2 truncate text-[11px] text-muted-foreground"
+        title={previewFileName}
+      >
+        {previewFileName}
+      </p>
       {config.previewFormats.map((format) => {
         const size = config.previewSizes[format];
         if (!size) return null;
@@ -3014,27 +3392,34 @@ export function UniversalImageEditorModal({
         // Special styling for Header Bar preview in normalizer
         const isHeaderBarPreview = type === "normalizer" && format === "custom";
 
-        // Half-scale mock of the real header geometry.
-        const barHeight = HEADER_LOGO_BAR_HEIGHT_PX * PREVIEW_DISPLAY_SCALE;
-        const bandHeight = HEADER_LOGO_BAND_PX * PREVIEW_DISPLAY_SCALE;
-        const bandMaxWidth = HEADER_LOGO_MAX_WIDTH_PX * PREVIEW_DISPLAY_SCALE;
+        // 1:1 mock of the real header geometry — see PREVIEW_HEADER_SCALE.
+        const bandHeight = HEADER_LOGO_BAND_PX * PREVIEW_HEADER_SCALE;
+        const bandMaxWidth = HEADER_LOGO_MAX_WIDTH_PX * PREVIEW_HEADER_SCALE;
 
         return (
           <div key={format}>
             <Label className="text-sm font-medium text-gray-400">
               {type === "logo" && format === "rectangular"
                 ? "Logo Preview"
-                : previewText || previewTitle || modalTitle || config.modalTitle}
+                : previewText ||
+                  previewTitle ||
+                  modalTitle ||
+                  config.modalTitle}
             </Label>
             <div className="mt-2">
               {isHeaderBarPreview ? (
                 <div className="space-y-2">
-                  {/* Mirrors the real header at half scale: a fixed band the logo
-                      is contain-fitted into, showing the same tight crop the save
-                      path stores. */}
+                  {/* The header bar, cropped to a square the size of the bar itself.
+                      A bar the length of the panel, and a large square, each spent the
+                      column on area the logo never uses. The logo is centred in the
+                      square, where it is easiest to judge. */}
                   <div
-                    className="border-[1px] border-gray-200 rounded-lg bg-white relative mx-auto overflow-hidden flex items-center px-2"
-                    style={{ width: `100%`, height: `${barHeight}px` }}
+                    className="border-[1px] border-gray-200 rounded-lg bg-white relative overflow-hidden flex items-center justify-center px-2"
+                    style={{
+                      width: `100%`,
+                      maxWidth: `${PREVIEW_FRAME_PX}px`,
+                      aspectRatio: "1 / 1",
+                    }}
                   >
                     {previews[format] ? (
                       <div
@@ -3042,7 +3427,10 @@ export function UniversalImageEditorModal({
                         style={{
                           height: `${bandHeight}px`,
                           minHeight: `${bandHeight}px`,
-                          maxWidth: `${bandMaxWidth}px`,
+                          // Capped at the real logo width, but never wider than the
+                          // frame it sits in — a fixed cap would let a wide logo
+                          // overflow and be clipped by the frame's `overflow-hidden`.
+                          maxWidth: `min(${bandMaxWidth}px, 100%)`,
                         }}
                       >
                         <img
@@ -3052,24 +3440,29 @@ export function UniversalImageEditorModal({
                         />
                       </div>
                     ) : (
-                      <span className="text-gray-400 text-xs">Adjusting...</span>
+                      <span className="text-gray-400 text-xs">
+                        Adjusting...
+                      </span>
                     )}
                   </div>
-                  <p className="text-[10px] text-gray-400 text-center">
-                    {Math.round(PREVIEW_DISPLAY_SCALE * 100)}% scale mock of the
-                    portal header.
+                  <p className="text-[10px] text-gray-400">
+                    The logo as it sits in the portal header.
                   </p>
                 </div>
               ) : (
                 // Standard preview for other formats
                 <div
-                  className={`overflow-hidden flex items-center justify-center border-2 border-gray-300 dark:border-gray-600 ${format === "circle"
-                    ? "rounded-full"
-                    : "rounded-lg"
-                    }`}
+                  className={`w-full overflow-hidden flex items-center justify-center border-2 border-gray-300 dark:border-gray-600 ${
+                    format === "circle" ? "rounded-full" : "rounded-lg"
+                  }`}
                   style={{
-                    width: `${size.width * PREVIEW_DISPLAY_SCALE}px`,
-                    height: `${size.height * PREVIEW_DISPLAY_SCALE}px`,
+                    // Fill the info column — a preview scaled down to a fraction of
+                    // its own size was too small to check anything in. The box is
+                    // capped at the preview's designed size (the bitmap is generated
+                    // at exactly those dimensions) and takes its height from the same
+                    // ratio, so the artwork's proportions survive at any column width.
+                    maxWidth: `${size.width}px`,
+                    aspectRatio: `${size.width} / ${size.height}`,
                     background: TRANSPARENCY_CHECKERBOARD,
                   }}
                 >
@@ -3089,8 +3482,8 @@ export function UniversalImageEditorModal({
               <div className="flex items-start space-x-1.5 sm:space-x-2 p-2 sm:p-2.5 md:p-3 bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-800 rounded-md mt-3">
                 <AlertTriangle className="h-3 w-3 sm:h-3.5 sm:w-3.5 md:h-4 md:w-4 text-orange-600 dark:text-orange-400 mt-0.5 flex-shrink-0" />
                 <p className="text-[9px] sm:text-[10px] md:text-xs text-orange-600 dark:text-orange-400">
-                  The preview is square (900×900). Make sure your image fits well
-                  within these dimensions for best results.
+                  The preview is square (900×900). Make sure your image fits
+                  well within these dimensions for best results.
                 </p>
               </div>
             )}
@@ -3116,24 +3509,37 @@ export function UniversalImageEditorModal({
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className={`border-2 border-dashed rounded-lg p-4 text-center transition-all duration-300 cursor-pointer ${isDragOver
-          ? "border-accent-blue bg-accent-blue/10"
-          : destructive
+        className={`border-2 border-dashed rounded-lg p-4 text-center transition-all duration-300 cursor-pointer ${
+          isDragOver
+            ? "border-accent-blue bg-accent-blue/10"
+            : destructive
             ? "border-red-500"
             : value
-              ? "border-accent-blue bg-[#23919C]/5"
-              : "border-gray-300 hover:border-gray-400"
-          }`}
+            ? "border-accent-blue bg-[#23919C]/5"
+            : "border-gray-300 hover:border-gray-400"
+        }`}
       >
         {value ? (
           <div className="w-full">
             <div
               className={
-                "relative flex flex-col md:flex-row items-center gap-4 p-4 rounded-xl bg-muted/20 border border-gray-200 " +
+                // A column at EVERY width, deliberately: the preview takes its own row and
+                // the three actions (Edit · New Image · Delete) sit on the row beneath it.
+                // `items-center` keeps the preview, the file name and the buttons on one
+                // centre line.
+                //
+                // There is also no responsive `md:` switch here on purpose. To share a row on
+                // desktop the class would have to be `md:!flex-row`, because
+                // @uploadthing/react/dist/index.css is a prebuilt Tailwind sheet that ships an
+                // unprefixed `.flex-col` with no responsive variants — in the dev server it
+                // lands after Tailwind's output, so its `.flex-col` beat `.md:flex-row` and
+                // the two environments disagreed. A layout that only holds with `!important`
+                // is not worth the trap; the column needs no such defence, since that sheet's
+                // `.flex-col` declares exactly what we want here.
+                "relative flex flex-col items-center gap-4 p-4 rounded-xl bg-muted/20 border border-gray-200 " +
                 (type === "headshot" ? "" : "min-h-[180px]")
               }
             >
-
               {/* Preview Column */}
               <div className="flex items-center justify-center flex-shrink-0">
                 <div
@@ -3175,79 +3581,44 @@ export function UniversalImageEditorModal({
                 </div>
               </div>
 
-              {/* Controls Column */}
-              <div className="flex flex-col items-center md:items-start gap-3 flex-1 min-w-0">
-                <p className="text-xs font-bold text-foreground break-words truncate text-center md:text-left w-full">
-                  {type === "headshot"
-                    ? fileName
-                      ? fileName.replace(/-cropped\.\w+$/, (m) => m.replace("-cropped", ""))
-                      : "Headshot"
-                    : (fileName || `${placeholder} uploaded`).replace(
-                        /(\.\w+)$/,
-                        (match, ext) =>
-                          (fileName || "").endsWith(`_cropped${ext}`)
-                            ? match
-                            : `-cropped${ext}`,
-                      )}
-                </p>
+              {/* Controls Column — the file's own name, then the three actions, beneath
+                  the preview and centred under it. The name leads the column again: a
+                  preview shows *an* image but not which file it came from, and the name
+                  stored against this slot is the advisor's own upload (or "Default
+                  image" for a gallery pick) — see lib/image-editor-file-name.ts. */}
+              <div className="flex w-full flex-col items-center gap-3 flex-1 min-w-0">
+                {triggerFileName && (
+                  <p
+                    className="max-w-full truncate text-xs text-gray-500 dark:text-gray-400"
+                    title={triggerFileName}
+                  >
+                    {triggerFileName}
+                  </p>
+                )}
 
-                {/* Edit · New Image · Delete, in one row for every logo /
-                    headshot / background preview. Edit reopens the editor that
+                {/* Edit · New Image · Delete — one row that shrinks rather than
+                    wraps; see `ImageActionsRow`. Edit reopens the editor that
                     already owns the crop, scale and background-removal controls;
                     New Image picks a replacement file; Delete clears it. */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      // The surrounding trigger opens the file picker on click.
-                      e.stopPropagation();
-                      setInternalModalOpen(true);
-                    }}
-                    disabled={isLoading || isSaving}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-gray-50 dark:bg-gray-700/40 border border-gray-200 dark:border-gray-600 rounded-full hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                    Edit
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      inputRef.current?.click();
-                    }}
-                    disabled={isLoading || isSaving || isDeleting}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent-blue dark:text-accent-blue bg-accent-blue-light dark:bg-accent-blue/15 border border-accent-blue/30 dark:border-accent-blue/50 rounded-full hover:bg-accent-blue/10 dark:hover:bg-accent-blue/25 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    New Image
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={isDeleting}
-                    onClick={async (e) => {
-                      e.stopPropagation();
-                      setIsDeleting(true);
-                      try {
-                        await onRemove();
-                      } finally {
-                        setIsDeleting(false);
-                      }
-                      if (inputRef.current) {
-                        inputRef.current.value = "";
-                      }
-                    }}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-full hover:bg-red-100 dark:hover:bg-red-900/50 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
-                  >
-                    {isDeleting ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <X className="w-3.5 h-3.5" />
-                    )}
-                    {isDeleting ? "Deleting..." : "Delete"}
-                  </button>
-                </div>
+                <ImageActionsRow
+                  onEdit={() => setInternalModalOpen(true)}
+                  onNewImage={() => inputRef.current?.click()}
+                  onDelete={async () => {
+                    setIsDeleting(true);
+                    try {
+                      await onRemove();
+                    } finally {
+                      setIsDeleting(false);
+                    }
+                    if (inputRef.current) {
+                      inputRef.current.value = "";
+                    }
+                  }}
+                  editDisabled={isLoading || isSaving}
+                  newImageDisabled={isLoading || isSaving || isDeleting}
+                  deleteDisabled={isDeleting}
+                  isDeleting={isDeleting}
+                />
               </div>
             </div>
           </div>
@@ -3257,23 +3628,51 @@ export function UniversalImageEditorModal({
             <div>
               <p className="text-sm text-gray-600">No file selected</p>
               <p className="text-xs text-gray-500">
-                Recommended: {(config as any).recommendedDisplaySize?.width ?? config.previewSizes.rectangular?.width ?? 300}×{(config as any).recommendedDisplaySize?.height ?? config.previewSizes.rectangular?.height ?? 250} • Accepted: {config.acceptedTypes.join(", ").toUpperCase().replace("JPG", "JPG")} • Max 15 MB
+                Recommended:{" "}
+                {config.recommendedText ??
+                  `${
+                    (config as any).recommendedDisplaySize?.width ??
+                    config.previewSizes.rectangular?.width ??
+                    300
+                  }×${
+                    (config as any).recommendedDisplaySize?.height ??
+                    config.previewSizes.rectangular?.height ??
+                    250
+                  }`}{" "}
+                • Accepted: {config.acceptedTypes.join(", ").toUpperCase()} •
+                Max 15 MB
               </p>
               <p className="text-xs text-accent-blue mt-1">
                 Drag & drop an image (or a .zip) here, or choose a file below
               </p>
             </div>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                inputRef.current?.click();
-              }}
-              className="inline-flex items-center justify-center rounded-md text-sm font-medium ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 border border-input bg-background hover:bg-accent hover:text-accent-foreground h-9 px-4 py-2 mt-2"
-            >
-              <Plus className="w-4 h-4 mr-1" />
-              Choose File
-            </button>
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  inputRef.current?.click();
+                }}
+                className="inline-flex items-center justify-center rounded-md text-sm font-medium ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 border border-input bg-background hover:bg-accent hover:text-accent-foreground h-9 px-4 py-2"
+              >
+                <Plus className="w-4 h-4 mr-1" />
+                Choose File
+              </button>
+              {hasLibrary && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsLibraryPickerOpen(true);
+                  }}
+                  disabled={isLoading || isSaving}
+                  className="inline-flex items-center justify-center rounded-md text-sm font-medium ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 border border-input bg-background shadow-sm hover:border-accent-blue hover:bg-accent-blue/5 hover:text-accent-blue dark:hover:border-accent-blue dark:hover:bg-accent-blue/10 h-9 px-4 py-2"
+                >
+                  <Library className="w-4 h-4 mr-1.5" />
+                  Choose from My Library
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -3346,13 +3745,20 @@ export function UniversalImageEditorModal({
                             transparency and scales cleanly. Background removal
                             does not apply.
                           </p>
+                        ) : sourceIsTransparent && !bgRemoval.isRemoved ? (
+                          <p className="text-[9px] sm:text-[10px] md:text-xs text-gray-600 dark:text-gray-400">
+                            This logo already has a transparent background, so
+                            there is no background to remove. Use the toolbar to
+                            resize or reposition it.
+                          </p>
                         ) : (
                           <>
                             <p className="text-[9px] sm:text-[10px] md:text-xs text-gray-600 dark:text-gray-400">
-                              Removes the background — a solid colour, a gradient
-                              or a photo behind the logo — trims the empty space
-                              around the artwork and fits the result to the guide,
-                              so the logo is sized by the artwork itself.
+                              Removes the background — a solid colour, a
+                              gradient or a photo behind the logo — trims the
+                              empty space around the artwork and fits the result
+                              to the guide, so the logo is sized by the artwork
+                              itself.
                             </p>
 
                             {/* The model runs on the server, so a removal is a request
@@ -3363,8 +3769,8 @@ export function UniversalImageEditorModal({
                                 moving it. */}
                             {bgRemoval.isProcessing && (
                               <p className="text-[9px] sm:text-[10px] md:text-xs text-muted-foreground">
-                                Removing the background on the server — this can take
-                                a few seconds the first time.
+                                Removing the background on the server — this can
+                                take a few seconds the first time.
                               </p>
                             )}
 
@@ -3373,8 +3779,8 @@ export function UniversalImageEditorModal({
                                 <AlertTriangle className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-orange-600 dark:text-orange-400 mt-0.5 flex-shrink-0" />
                                 <p className="text-[9px] sm:text-[10px] md:text-xs text-orange-600 dark:text-orange-400">
                                   This logo&rsquo;s artwork may use the same
-                                  colour as the background. Check the preview, and
-                                  press Undo Background Removal if anything
+                                  colour as the background. Check the preview,
+                                  and press Undo Background Removal if anything
                                   disappeared.
                                 </p>
                               </div>
@@ -3397,6 +3803,21 @@ export function UniversalImageEditorModal({
                                 </p>
                               </div>
                             )}
+
+                            {/* A removal rewrites fine pixels, so it is never
+                                silently correct. Undo stays in the toolbar
+                                alongside this note so checking and reverting are
+                                one press apart. */}
+                            {bgRemoval.isRemoved && !bgRemoval.error && (
+                              <div className="flex items-start space-x-1.5 sm:space-x-2 p-1.5 sm:p-2 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-md">
+                                <AlertTriangle className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-amber-600 dark:text-amber-400 mt-0.5 flex-shrink-0" />
+                                <p className="text-[9px] sm:text-[10px] md:text-xs text-amber-700 dark:text-amber-300">
+                                  Background removal can alter fine details like
+                                  script lettering or thin lines. Check your
+                                  logo before saving.
+                                </p>
+                              </div>
+                            )}
                           </>
                         )}
                       </div>
@@ -3411,7 +3832,9 @@ export function UniversalImageEditorModal({
                           </h4>
                           <ul className="space-y-1 sm:space-y-1.5 text-[9px] sm:text-[10px] md:text-xs text-blue-800 dark:text-blue-200">
                             <li className="flex items-start gap-2">
-                              <span className="text-blue-600 dark:text-blue-400 mt-0.5">•</span>
+                              <span className="text-blue-600 dark:text-blue-400 mt-0.5">
+                                •
+                              </span>
                               <span>
                                 Resize your{" "}
                                 {previewTitle ? previewTitle : "logo"} so it
@@ -3419,7 +3842,9 @@ export function UniversalImageEditorModal({
                               </span>
                             </li>
                             <li className="flex items-start gap-2">
-                              <span className="text-blue-600 dark:text-blue-400 mt-0.5">•</span>
+                              <span className="text-blue-600 dark:text-blue-400 mt-0.5">
+                                •
+                              </span>
                               <span>
                                 The dashed line marks the recommended{" "}
                                 {previewTitle ? previewTitle : "logo"} area (for
@@ -3427,7 +3852,9 @@ export function UniversalImageEditorModal({
                               </span>
                             </li>
                             <li className="flex items-start gap-2">
-                              <span className="text-blue-600 dark:text-blue-400 mt-0.5">•</span>
+                              <span className="text-blue-600 dark:text-blue-400 mt-0.5">
+                                •
+                              </span>
                               <span>
                                 The solid border line marks the safe zone –
                                 anything beyond it may be cropped or hidden.
@@ -3445,31 +3872,43 @@ export function UniversalImageEditorModal({
                         </h4>
                         <ul className="space-y-1 sm:space-y-1.5 text-[9px] sm:text-[10px] md:text-xs text-blue-800 dark:text-blue-200">
                           <li className="flex items-start gap-2">
-                            <span className="text-blue-600 dark:text-blue-400 mt-0.5">•</span>
+                            <span className="text-blue-600 dark:text-blue-400 mt-0.5">
+                              •
+                            </span>
                             <span>
                               Recommended size:{" "}
                               <strong>
-                                {(config as any).recommendedDisplaySize?.width ?? 1920}×{(config as any).recommendedDisplaySize?.height ?? 1080}
+                                {(config as any).recommendedDisplaySize
+                                  ?.width ?? 1920}
+                                ×
+                                {(config as any).recommendedDisplaySize
+                                  ?.height ?? 1080}
                               </strong>{" "}
                               for best results.
                             </span>
                           </li>
                           <li className="flex items-start gap-2">
-                            <span className="text-blue-600 dark:text-blue-400 mt-0.5">•</span>
+                            <span className="text-blue-600 dark:text-blue-400 mt-0.5">
+                              •
+                            </span>
                             <span>
-                              Resize the image so it fills the preview and covers
-                              the entire background.
+                              Resize the image so it fills the preview and
+                              covers the entire background.
                             </span>
                           </li>
                           <li className="flex items-start gap-2">
-                            <span className="text-blue-600 dark:text-blue-400 mt-0.5">•</span>
+                            <span className="text-blue-600 dark:text-blue-400 mt-0.5">
+                              •
+                            </span>
                             <span>
-                              The solid border line marks the safe zone – anything
-                              beyond it may be cropped or hidden.
+                              The solid border line marks the safe zone –
+                              anything beyond it may be cropped or hidden.
                             </span>
                           </li>
                           <li className="flex items-start gap-2">
-                            <span className="text-blue-600 dark:text-blue-400 mt-0.5">•</span>
+                            <span className="text-blue-600 dark:text-blue-400 mt-0.5">
+                              •
+                            </span>
                             <span>
                               Accepted formats:{" "}
                               {config.acceptedTypes.join(", ").toUpperCase()}.
@@ -3513,31 +3952,39 @@ export function UniversalImageEditorModal({
                         </h4>
                         <ul className="space-y-1 sm:space-y-1.5 text-[9px] sm:text-[10px] md:text-xs text-blue-800 dark:text-blue-200">
                           <li className="flex items-start gap-2">
-                            <span className="text-blue-600 dark:text-blue-400 mt-0.5">•</span>
+                            <span className="text-blue-600 dark:text-blue-400 mt-0.5">
+                              •
+                            </span>
                             <span>
                               Grab the blue circles at the edges of your photo
                               to resize.
                             </span>
                           </li>
                           <li className="flex items-start gap-2">
-                            <span className="text-blue-600 dark:text-blue-400 mt-0.5">•</span>
+                            <span className="text-blue-600 dark:text-blue-400 mt-0.5">
+                              •
+                            </span>
                             <span>
                               Use the Scale slider below for fine-tuning.
                             </span>
                           </li>
                           <li className="flex items-start gap-2">
-                            <span className="text-blue-600 dark:text-blue-400 mt-0.5">•</span>
+                            <span className="text-blue-600 dark:text-blue-400 mt-0.5">
+                              •
+                            </span>
                             <span>
                               Center your face inside the dotted circle for best
                               results.
                             </span>
                           </li>
                           <li className="flex items-start gap-2">
-                            <span className="text-blue-600 dark:text-blue-400 mt-0.5">•</span>
+                            <span className="text-blue-600 dark:text-blue-400 mt-0.5">
+                              •
+                            </span>
                             <span>
                               photo sizes and formats vary, please review
-                              carefully to make sure there&rsquo;s no blank space or
-                              cutoff areas in the preview.
+                              carefully to make sure there&rsquo;s no blank
+                              space or cutoff areas in the preview.
                             </span>
                           </li>
                         </ul>
@@ -3652,13 +4099,19 @@ export function UniversalImageEditorModal({
                     {/* File Details */}
                     {config.showFileDetails && imageSrc && (
                       <div className="space-y-2 text-sm dark:text-gray-200">
-                        <h4 className="font-medium dark:text-gray-100">File Details</h4>
+                        <h4 className="font-medium dark:text-gray-100">
+                          File Details
+                        </h4>
                         <div className="flex justify-between">
-                          <span className="text-gray-600 dark:text-gray-400">Type:</span>
+                          <span className="text-gray-600 dark:text-gray-400">
+                            Type:
+                          </span>
                           <span className="font-medium">PNG</span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-gray-600 dark:text-gray-400">Size:</span>
+                          <span className="text-gray-600 dark:text-gray-400">
+                            Size:
+                          </span>
                           <span className="font-medium">
                             {type === "normalizer" || type === "logo"
                               ? canvasMode === "compact"
@@ -3668,11 +4121,15 @@ export function UniversalImageEditorModal({
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-gray-600 dark:text-gray-400">File Size:</span>
+                          <span className="text-gray-600 dark:text-gray-400">
+                            File Size:
+                          </span>
                           <span className="font-medium">~18 KB</span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-gray-600 dark:text-gray-400">Transparency:</span>
+                          <span className="text-gray-600 dark:text-gray-400">
+                            Transparency:
+                          </span>
                           <span className="font-medium">Yes</span>
                         </div>
                       </div>
@@ -3681,7 +4138,9 @@ export function UniversalImageEditorModal({
                     {/* Warnings */}
                     {config.showWarnings && warnings.length > 0 && (
                       <div className="space-y-2">
-                        <h4 className="font-medium dark:text-gray-100">Warnings</h4>
+                        <h4 className="font-medium dark:text-gray-100">
+                          Warnings
+                        </h4>
                         <div className="space-y-1">
                           {warnings.map((warning, index) => (
                             <div
@@ -3701,11 +4160,12 @@ export function UniversalImageEditorModal({
 
               {/* Controls */}
               <div className="p-4 border-t space-y-3">
-                {/* flex-wrap: the action row now carries 4 buttons plus the scale
-                    slider and the guidelines checkbox. Without wrapping, the
-                    left group overflows the row and its last child is clipped by
-                    the modal's `overflow-hidden` wrapper — which silently hid the
-                    Remove Background button. */}
+                {/* flex-wrap: this row carries the alignment, Reset and Auto-size
+                    buttons plus the scale slider, the guidelines checkbox and (for
+                    logos) Remove Background. Without wrapping, the left group
+                    overflows the row and its last child is clipped by the modal's
+                    `overflow-hidden` wrapper — which silently hid the Remove
+                    Background button. */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <ImageEditorControls
                     scale={scale}
@@ -3714,12 +4174,16 @@ export function UniversalImageEditorModal({
                     maxScale={maxScale}
                     onScaleChange={handleScaleChange}
                     onCenter={centerImage}
+                    onAlignTop={alignImageTop}
+                    onAlignBottom={alignImageBottom}
                     onReset={resetImage}
                     onAutoSize={autoSizeImage}
                     disabled={isLoading}
                     showScale={config.allowScaling}
                     actions={
-                      config.allowBackgroundRemoval && !sourceIsSvg ? (
+                      config.allowBackgroundRemoval &&
+                      !sourceIsSvg &&
+                      (!sourceIsTransparent || bgRemoval.isRemoved) ? (
                         // One button, two modes: remove, then undo. Undoing
                         // restores the original upload, so a second press with a
                         // different tolerance re-runs from a clean source.
@@ -3782,7 +4246,16 @@ export function UniversalImageEditorModal({
                     </div>
                   </ImageEditorControls>
 
-                  <div className="flex items-center gap-1.5 sm:gap-2">
+                  {/* `ml-auto` because this row wraps: once the alignment,
+                      Reset, Auto-size and Remove Background buttons plus the
+                      slider and the guidelines checkbox have taken the first
+                      line, Cancel/Save become the *only* child of the second
+                      line — and `justify-between` has nothing to distribute
+                      across a single item, so it would sit hard left. An auto
+                      left margin absorbs that line's free space and pins the
+                      pair right. On one line it is equivalent to the
+                      `justify-between` already on the parent. */}
+                  <div className="ml-auto mt-6 flex items-center gap-1.5 sm:gap-2">
                     <Button
                       variant="outline"
                       onClick={handleCancel}
@@ -3802,7 +4275,9 @@ export function UniversalImageEditorModal({
                           <span className="truncate">Saving...</span>
                         </div>
                       ) : (
-                        <span className="truncate">{saveButtonText || config.saveButtonText}</span>
+                        <span className="truncate">
+                          {saveButtonText || config.saveButtonText}
+                        </span>
                       )}
                     </Button>
                   </div>
@@ -3813,23 +4288,42 @@ export function UniversalImageEditorModal({
           document.body,
         )}
 
-        {/* ZIP file picker — shown when a dropped .zip contains multiple images */}
-        <ZipFilePickerModal
-          open={isZipPickerOpen}
-          files={pendingZipImages ?? []}
-          multiple={false}
-          onSelect={(files) => {
-            const f = files[0];
-            if (f) void handleZipImageSelect(f);
-          }}
-          onClose={() => {
-            setIsZipPickerOpen(false);
-            setPendingZipImages((prev) => {
-              if (prev) revokeZipImagePreviews(prev);
-              return null;
-            });
-          }}
-        />
+      {/* ZIP file picker — shown when a dropped .zip contains multiple images */}
+      <ZipFilePickerModal
+        open={isZipPickerOpen}
+        files={pendingZipImages ?? []}
+        libraryKind="image"
+        otherKindFiles={pendingZipDocuments}
+        multiple={false}
+        onSelect={(files) => {
+          const f = files[0];
+          if (f) void handleZipImageSelect(f);
+        }}
+        onClose={() => {
+          setIsZipPickerOpen(false);
+          setPendingZipImages((prev) => {
+            if (prev) revokeZipImagePreviews(prev);
+            return null;
+          });
+          setPendingZipDocuments([]);
+        }}
+      />
+
+      {/* Saved-library picker — opened directly, with no .zip in hand. */}
+      <ZipFilePickerModal
+        open={isLibraryPickerOpen}
+        files={[]}
+        libraryKind="image"
+        title="Choose from your library"
+        description="Images you kept from a previous .zip folder. Pick one to use here."
+        multiple={false}
+        onSelect={(files) => {
+          const f = files[0];
+          setIsLibraryPickerOpen(false);
+          if (f) void processImageFile(f.file);
+        }}
+        onClose={() => setIsLibraryPickerOpen(false)}
+      />
 
       {/* Discard changes confirmation */}
       <ConfirmDialog

@@ -23,6 +23,11 @@ import MarketingAssetModal, {
   type PortalNoticeElement,
 } from "@/components/pages/marketing/marketing-asset-modal";
 import {
+  MARKETING_ASSET_STATUSES,
+  MARKETING_ASSET_STATUS_CLASSES,
+  type MarketingAssetStatus,
+} from "@/lib/marketing/asset-status";
+import {
   renderFlyerPreviewToSvg,
   svgElementToDataUrl,
   generateFlyerPdfBlob,
@@ -43,31 +48,11 @@ interface Client {
   status?: string;
 }
 
-export type MarketingAssetStatus =
-  | "Draft"
-  | "Ready for Review"
-  | "Published"
-  | "Scheduled"
-  | "Hidden"
-  | "Archived";
-
-const ASSET_STATUSES: MarketingAssetStatus[] = [
-  "Draft",
-  "Ready for Review",
-  "Published",
-  "Scheduled",
-  "Hidden",
-  "Archived",
-];
-
-const STATUS_COLORS: Record<MarketingAssetStatus, string> = {
-  Draft: "bg-gray-100 text-gray-700 border-gray-300",
-  "Ready for Review": "bg-amber-50 text-amber-700 border-amber-300",
-  Published: "bg-green-50 text-green-700 border-green-300",
-  Scheduled: "bg-blue-50 text-blue-700 border-blue-300",
-  Hidden: "bg-yellow-50 text-yellow-700 border-yellow-300",
-  Archived: "bg-red-50 text-red-700 border-red-300",
-};
+// One status list and one colour map, shared with the portal's News & Events
+// panel (lib/marketing/asset-status) so the two can never disagree.
+export type { MarketingAssetStatus };
+const ASSET_STATUSES = MARKETING_ASSET_STATUSES;
+const STATUS_COLORS = MARKETING_ASSET_STATUS_CLASSES;
 
 interface MarketingOption {
   id: string;
@@ -104,9 +89,10 @@ const jsonFetcher = (url: string) => fetch(url).then((r) => r.json());
 
 /** Human-friendly topic labels for the built-in topical flyer templates. */
 const TOPICAL_TEMPLATE_TOPICS: Record<string, string> = {
-  TopicalTemplate1: "Retirement Savings From Former Employer",
-  TopicalTemplate2: "Beneficiary Designation",
-  TopicalTemplate3: "Start Your Retirement Journey",
+  TopicalTemplate1: "All Your Benefits, One Place",
+  TopicalTemplate2: "Retirement Savings From Former Employer",
+  TopicalTemplate3: "Beneficiary Designation",
+  TopicalTemplate4: "Start Your Retirement Journey",
 };
 
 /**
@@ -539,12 +525,15 @@ function MarketingAssetListAccordionItem({
                               planName: companyName ?? "",
                               planLogo: planLogo,
                               organizationLogo: advisorLogoUrl,
+                              additionalLogos: (d.additionalLogos as string[]) || [],
                               disclaimerText,
                               flyerImage,
                               flyerQrUrl,
                               flyerQrDataUrl: resolvedQrDataUrl,
                               meetingTime,
                               meetingLocation,
+                              meetingType: (d.meetingType as string) || "",
+                              meetingSessions: (d.meetingSessions as FlyerPreviewProps["meetingSessions"]) || [],
                               flyerSubtitle,
                               flyerTemplate: flyerTemplate as FlyerPreviewProps["flyerTemplate"],
                               flyerLanguage,
@@ -672,6 +661,10 @@ export default function MarketingPage() {
   const [previewAsset, setPreviewAsset] = useState<SavedAsset | null>(null);
   const handlePreviewAsset = useCallback((asset: SavedAsset) => {
     setActiveAssetType(asset.type);
+    // A preview is read-only — make sure no earlier edit state leaks in.
+    setEditingAsset(null);
+    setEditingFlyerStep(undefined);
+    setEditingPortalElement(undefined);
     setPreviewAsset(asset);
     setModalOpen(true);
   }, []);
@@ -699,6 +692,37 @@ export default function MarketingPage() {
     { dedupingInterval: 10_000, revalidateOnFocus: true },
   );
   const savedAssets: SavedAsset[] = useMemo(() => assetsData?.data ?? [], [assetsData]);
+
+  /**
+   * Paint a saved asset immediately, then reconcile with the server.
+   *
+   * The modal hands back the record it just saved, so the row can be written into
+   * the SWR cache with no round trip. That matters because the refresh endpoint has
+   * to ship every flyer's QR code and image blobs inside its `data` blob — several
+   * seconds for a plan with a few flyers — which is why a newly created asset used
+   * to stay missing from the accordions for ~6s. The background revalidation below
+   * still runs, so the list always settles on the server's own copy.
+   */
+  const handleAssetSaved = useCallback(
+    (asset?: (Partial<SavedAsset> & { id?: string }) | null) => {
+      if (asset?.id) {
+        void mutateAssets(
+          (current: { data?: SavedAsset[] } | undefined) => {
+            const list = current?.data ?? [];
+            const index = list.findIndex((row) => row.id === asset.id);
+            const data =
+              index === -1
+                ? [{ ...(asset as SavedAsset) }, ...list]
+                : list.map((row, i) => (i === index ? { ...row, ...asset } : row));
+            return { ...(current ?? {}), success: true, data };
+          },
+          { revalidate: false },
+        );
+      }
+      void mutateAssets();
+    },
+    [mutateAssets],
+  );
   // `summary=1`: this picker reads only id/companyName/slug/status (the plan logo comes
   // from `planData`, a separate request). The default select ships every plan's
   // `keyContacts` + legacy `employeePortalPreview` mirror — base64 images, measured at
@@ -823,6 +847,14 @@ export default function MarketingPage() {
                       type="button"
                       className="group relative flex flex-col items-center text-center rounded-2xl border-2 border-transparent bg-white dark:bg-gray-800 shadow-sm hover:shadow-xl hover:border-[var(--accent-blue)]/40 transition-all duration-300 ease-out hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[var(--accent-blue)] overflow-hidden"
                       onClick={() => {
+                        // Start a fresh create flow. Without clearing these, a
+                        // previously edited flyer left `initialFlyerStep` at 3,
+                        // so the modal opened on the final slide with its
+                        // Download PDF button already showing.
+                        setEditingAsset(null);
+                        setPreviewAsset(null);
+                        setEditingFlyerStep(undefined);
+                        setEditingPortalElement(undefined);
                         setActiveAssetType(option.id as AssetType);
                         setModalOpen(true);
                       }}
@@ -930,9 +962,7 @@ export default function MarketingPage() {
               setEditingAsset(previewAsset);
               setPreviewAsset(null);
             }}
-            onSave={() => {
-              mutateAssets();
-            }}
+            onSave={handleAssetSaved}
           />
         )}
 

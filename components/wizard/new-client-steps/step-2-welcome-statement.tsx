@@ -27,14 +27,22 @@ import { useModalStates } from "./sections/hooks/use-modal-states";
 import { useUserAvatar } from "./sections/hooks/use-user-avatar";
 import { useScrollSync } from "./sections/hooks/use-scroll-sync";
 import { useFieldFocus } from "./sections/hooks/use-field-focus";
-import { autoCropThumbnailImage } from "./sections/utils/thumbnail-utils";
+import { exportFullResolutionImage } from "./sections/utils/image-utils";
+import { clearResolvedErrors } from "@/lib/live-validation";
+import {
+  THUMBNAIL_GUIDE_WIDTH,
+  THUMBNAIL_GUIDE_HEIGHT,
+  THUMBNAIL_EXPORT_SCALE,
+} from "./constants/brand-image-guides";
 import { deleteFromR2 } from "@/lib/upload-to-r2";
 import { Smartphone, Monitor } from "lucide-react";
 import { PortalHeader } from "@/components/pages/client-portal/sections/portal-header";
 import { ClientPortal } from "@/components/pages/client-portal/client-portal";
 import { TypographySection } from "./sections/typography-section";
+import { usePreviewEditorLayout } from "@/lib/preview-editor-layout";
 import {
   applyTypographyToElement,
+  getPortalShapeCssVars,
   type TypographyThemeId,
 } from "@/lib/typography-themes";
 
@@ -109,6 +117,8 @@ function MobilePreviewFrame({
 
   // Re-sync the root CSS variables (typography theme) into the iframe whenever
   // the theme changes, so the mobile preview updates live without a remount.
+  // The corner radius travels with the theme but NOT with the document root
+  // (that would reshape the dashboard), so it is set here explicitly.
   useEffect(() => {
     const doc = iframeRef.current?.contentDocument;
     if (!doc) return;
@@ -121,6 +131,10 @@ function MobilePreviewFrame({
           rootStyles.getPropertyValue(k),
         ),
       );
+    const shape = getPortalShapeCssVars(themeKey);
+    (Object.entries(shape) as [string, string][]).forEach(([key, value]) => {
+      doc.documentElement.style.setProperty(key, value);
+    });
   }, [themeKey]);
 
   const height = Math.round(width * MOBILE_ASPECT_RATIO);
@@ -226,6 +240,38 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
   const modalStates = useModalStates();
   const thumbnailImage = useThumbnailImage();
 
+  /**
+   * The wizard's error snapshot, minus the fields the user has already made valid.
+   *
+   * `errorFields` is computed on the Next press, so a field the user has since corrected
+   * kept its red border and message until they pressed Next again. Each validator answers
+   * "is this field valid right now?" from the live state, so the styling clears as the
+   * value becomes good — see `lib/live-validation.ts`.
+   */
+  const liveErrorFields = clearResolvedErrors(errorFields, {
+    "brandImages.header": () =>
+      !!stepData.companyBasics?.brandImages?.header?.url,
+    // The welcome copy is whichever source the step shows: its own stored hero copy, or
+    // the welcome statement's headline (the banner title is derived when neither exists).
+    headline: () =>
+      !!(
+        stepData.companyBasics?.heroTitle?.trim() || welcomeData.headline?.trim()
+      ),
+    bodyText: () => {
+      // `??` (not `||`) so an explicitly-cleared body is judged empty rather than
+      // silently replaced by the stored one.
+      const body = (
+        stepData.companyBasics?.heroDescription ?? welcomeData.bodyText ?? ""
+      ).trim();
+      return body.length >= 250 && body.length <= 2000;
+    },
+    missionHeadline: () => (missionData.missionHeadline || "").trim().length > 0,
+    missionBody: () => {
+      const body = (missionData.missionBody || "").trim();
+      return body.length >= 250 && body.length <= 2000;
+    },
+  });
+
   // State for fixed bar
   const barRef = useRef<HTMLDivElement>(null);
   const [barHeight, setBarHeight] = useState(52);
@@ -244,7 +290,6 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
   const previewScrollContainerRef = useRef<HTMLDivElement>(null);
   const headlineRef = useRef<HTMLInputElement>(null);
   const bodyTextRef = useRef<HTMLTextAreaElement>(null);
-  const originalSidebarWidthRef = useRef<string | null>(null);
   const scrollToPreviewTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const bannerTitleHighlightTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -273,8 +318,51 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
     };
   }, []);
 
+  /**
+   * The Editing Panel's effective open state — the single source for everything that follows
+   * from it (`--editor-inset`, the header/stepper layout, the toolbar's label).
+   *
+   * The Editing Panel and the Comments rail MAY BOTH be open on this step. They are the two
+   * tool columns either side of the preview, and the preview absorbs both: its container
+   * subtracts `--editor-inset` *and* `--comments-inset`, and because it is a scaled render
+   * rather than reflowing content, paying that cost means getting smaller instead of being
+   * covered or hidden. Nothing overlaps and nothing is suppressed.
+   *
+   * The price is worth stating plainly: with both columns open the preview is a working
+   * overview, not a legible one — ≈0.66 at 1920px and ≈0.32 at 1440px. Close whichever column
+   * you are not using when you want to actually read the copy. See
+   * docs/teammates-module.md §9i.
+   */
   const editorIsOpen =
     editorState.isEditorOpen || editorState.isEditorAnimating;
+
+  /**
+   * Reserve a column for the Editing Panel *beside* the sidebar, and ask the
+   * sidebar to rail-collapse while it is open.
+   *
+   * Step 2 used to widen `--sidebar-width` to 36rem instead. That moved the
+   * header and the preview out of the panel's way, but the panel itself was
+   * pinned to `left: 0` — so it was painted straight over the nav and the
+   * sidebar disappeared for the whole step, even though the dashboard layout
+   * still renders it. This is the shared contract the Preview pages already use
+   * (see `lib/preview-editor-layout.ts`): `--editor-inset` carries the panel's
+   * width, the Sidebar listens for the event and collapses to its icon rail so
+   * the nav stays visible, and anything that must clear both is written as
+   * `calc(var(--sidebar-width) + var(--editor-inset))`.
+   */
+  usePreviewEditorLayout(editorIsOpen);
+
+  /**
+   * Open the Editing Panel. Every opener routes through here — the toolbar, the
+   * scroll-and-highlight entry points, the preview's click targets, the validation scroll and
+   * the stepper — because opening is a *pair*: `isEditorOpen` plus the 10ms
+   * `isEditorAnimating` that actually slides it in. Pairing those by hand at eight call sites
+   * is how one of them ends up flagging a panel open that never slides into view.
+   */
+  const openEditor = useCallback(() => {
+    editorState.setIsEditorOpen(true);
+    setTimeout(() => editorState.setIsEditorAnimating(true), 10);
+  }, [editorState]);
 
   // ── Preview mode ──
   const [previewMode, setPreviewMode] = useState<PreviewMode>("desktop");
@@ -285,7 +373,7 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
 
   // Lenis scroll setup — disable main Lenis so wheel events reach the preview
   const { editorScrollContainerRef, scrollSyncSourceRef } = useLenisScroll(
-    editorState.isEditorOpen, true,
+    editorIsOpen, true,
   );
 
   // Field focus
@@ -352,7 +440,7 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
   //    attribute) so the user lands directly on the invalid control inside the
   //    editing panel, rather than just its surrounding section. ──
   useEffect(() => {
-    if (!errorFields || errorFields.length === 0) return;
+    if (!liveErrorFields || liveErrorFields.length === 0) return;
 
     // Only handle Step 2 relevant fields (in document order within the panel)
     const step2Fields = [
@@ -362,13 +450,14 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
       "missionHeadline",
       "missionBody",
     ];
-    const erroredField = step2Fields.find((f) => errorFields.includes(f));
+    // Read through `liveErrorFields` so a snapshot whose only remaining errors are
+    // fields the user has already fixed does not scroll them anywhere.
+    const erroredField = step2Fields.find((f) => liveErrorFields.includes(f));
     if (!erroredField) return;
 
-    // Ensure the editor is open so the scroll is visible
-    if (!editorState.isEditorOpen) {
-      editorState.setIsEditorOpen(true);
-      setTimeout(() => editorState.setIsEditorAnimating(true), 10);
+    // Ensure the editor is open so the scroll is visible.
+    if (!editorIsOpen) {
+      openEditor();
     }
 
     // Wait for the editor to render/animate before scrolling
@@ -495,41 +584,10 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
     }
   }, [editorState.isEditorOpen]);
 
-  // Sidebar widening — matches benefits/step-2 behavior.
-  // When the editor opens, widen --sidebar-width to 36rem so the header
-  // and toolbar shift right, creating space for the fixed overlay editor.
-  useEffect(() => {
-    const sidebarWidth = "36rem";
-    const shouldShift = editorState.isEditorOpen || editorState.isEditorAnimating;
-    if (shouldShift) {
-      if (originalSidebarWidthRef.current === null) {
-        originalSidebarWidthRef.current = document.documentElement.style.getPropertyValue("--sidebar-width");
-      }
-      document.documentElement.style.setProperty("--sidebar-width", sidebarWidth);
-    } else {
-      if (originalSidebarWidthRef.current !== null) {
-        if (originalSidebarWidthRef.current) {
-          document.documentElement.style.setProperty("--sidebar-width", originalSidebarWidthRef.current);
-        } else {
-          document.documentElement.style.removeProperty("--sidebar-width");
-        }
-        originalSidebarWidthRef.current = null;
-      }
-    }
-
-    // Restore the original sidebar width when the component unmounts
-    // (e.g. navigating to another step while the Edit Panel is open).
-    return () => {
-      if (originalSidebarWidthRef.current !== null) {
-        if (originalSidebarWidthRef.current) {
-          document.documentElement.style.setProperty("--sidebar-width", originalSidebarWidthRef.current);
-        } else {
-          document.documentElement.style.removeProperty("--sidebar-width");
-        }
-        originalSidebarWidthRef.current = null;
-      }
-    };
-  }, [editorState.isEditorOpen, editorState.isEditorAnimating]);
+  // The `--sidebar-width = 36rem` widening that used to live here is gone: it
+  // reserved the panel's space by pushing everything else aside, but the panel
+  // stayed pinned to `left: 0`, so it covered the sidebar. `usePreviewEditorLayout`
+  // (above) reserves the column with `--editor-inset` instead and keeps the nav.
 
   // Tell the shared Header (and WizardStepper) that this step's editing panel is
   // open. Both already listen for `step2EditorStateChange`, but nothing on the
@@ -743,9 +801,8 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
 
   const handleOpenHeroTextEditor = (field: "title" | "description") => {
     editorState.setHeroTextField(field);
-    editorState.setIsEditorOpen(true);
+    openEditor();
     setTimeout(() => {
-      editorState.setIsEditorAnimating(true);
       if (field === "title") {
         setTimeout(() => {
           if (bannerTitleCardRef.current && editorScrollContainerRef.current) {
@@ -772,9 +829,8 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
   };
 
   const handleOpenHeroSettingsEditor = () => {
-    editorState.setIsEditorOpen(true);
+    openEditor();
     setTimeout(() => {
-      editorState.setIsEditorAnimating(true);
       setTimeout(() => {
         if (overlaySettingsCardRef.current && editorScrollContainerRef.current) {
           const element = overlaySettingsCardRef.current;
@@ -798,9 +854,8 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
   };
 
   const handleOpenLogoEditor = () => {
-    editorState.setIsEditorOpen(true);
+    openEditor();
     setTimeout(() => {
-      editorState.setIsEditorAnimating(true);
       setTimeout(() => {
         if (logoCardRef.current && editorScrollContainerRef.current) {
           const element = logoCardRef.current;
@@ -824,9 +879,8 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
   };
 
   const handleBackgroundClick = () => {
-    editorState.setIsEditorOpen(true);
+    openEditor();
     setTimeout(() => {
-      editorState.setIsEditorAnimating(true);
       setTimeout(() => {
         if (editorScrollContainerRef.current) {
           editorScrollContainerRef.current.scrollTo({ top: 0, behavior: "smooth" });
@@ -836,9 +890,8 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
   };
 
   const openEditorAndScrollToThumbnail = useCallback(() => {
-    editorState.setIsEditorOpen(true);
+    openEditor();
     setTimeout(() => {
-      editorState.setIsEditorAnimating(true);
       setTimeout(() => {
         if (thumbnailCardRef.current && editorScrollContainerRef.current) {
           const element = thumbnailCardRef.current;
@@ -860,7 +913,7 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
         }
       }, 150);
     }, 10);
-  }, [editorState, thumbnailImage]);
+  }, [openEditor, thumbnailImage]);
 
   const handleLogoImageChange = (logoData: CompanyLogoData | null) => {
     const store = useNewClientWizardStore.getState();
@@ -923,9 +976,10 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
     const img = new Image();
     img.onload = () => {
       const warnings: string[] = [];
+      // 9:10 portrait — the Featured Image slot's recommended size.
       const recWidth = 900;
-      const recHeight = 900;
-      if (img.width < recWidth || img.height < recHeight) warnings.push("Below recommended size (900×900 px). May appear blurry.");
+      const recHeight = 1000;
+      if (img.width < recWidth || img.height < recHeight) warnings.push("Below recommended size (900×1000 px). May appear blurry.");
       const displayImage: BrandImageData = {
         ...pendingData,
         url: value,
@@ -1078,8 +1132,7 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
             onEditBackground={() => goToStep(1)}
             onOpenTextEditor={(field: "headline" | "body") => {
               editorState.setFocusedTextField(field);
-              editorState.setIsEditorOpen(true);
-              setTimeout(() => editorState.setIsEditorAnimating(true), 10);
+              openEditor();
             }}
           />
         </div>
@@ -1096,8 +1149,16 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
       <div
         className="fixed top-0 z-[45]"
         style={{
-          left: "var(--sidebar-width, 18rem)",
-          width: "calc(100% - var(--sidebar-width, 18rem))",
+          // Same offsets as the preview below — sidebar + the panel's column — LESS the rail's
+          // reserved column. Without that last term this bar runs on under the rail and its
+          // right-hand Mobile/Desktop toggle lands on top of the rail's own header, hiding the
+          // close button. It used to lean on `z-[45]` beating the rail's `z-40`, which no longer
+          // holds now that EITHER rail claims `z-50`; clearing the column is what keeps the
+          // controls off it. The `max` covers the Messages rail, which takes the same column, and
+          // it also aligns this bar with the wizard footer, which already reserves the rail.
+          left: "calc(var(--sidebar-width, 16rem) + var(--editor-inset, 0px))",
+          width:
+            "calc(100% - var(--sidebar-width, 16rem) - var(--editor-inset, 0px) - max(var(--comments-inset, 0px), var(--messages-inset, 0px)))",
         }}
       >
         <div style={{ height: `${HEADER_HEIGHT}px` }} />
@@ -1112,8 +1173,7 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
               if (editorIsOpen) {
                 editorState.handleCloseEditor();
               } else {
-                editorState.setIsEditorOpen(true);
-                setTimeout(() => editorState.setIsEditorAnimating(true), 10);
+                openEditor();
               }
             }}
             className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 transition-colors dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
@@ -1158,6 +1218,9 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
         isAnimating={editorState.isEditorAnimating}
         editorScrollContainerRef={editorScrollContainerRef}
         onClose={editorState.handleCloseEditor}
+        // Sit beside the (rail-collapsed) sidebar rather than over it. The
+        // wrapper's plain class-level `left-0` is what hid the sidebar.
+        leftOffset="var(--sidebar-width, 16rem)"
         headerBadge={
           stepData.companyBasics?.companyName?.trim() ? (
             <span className="inline-flex items-center rounded-md bg-accent-blue/10 px-2 py-0.5 text-xs font-semibold text-accent-blue">
@@ -1209,7 +1272,7 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
                     if (checked) { handleCompanyDataChange("heroDescription", defaultWelcomeBodyText); updateField("bodyText", defaultWelcomeBodyText); }
                     else { handleCompanyDataChange("heroDescription", ""); updateField("bodyText", ""); }
                   }}
-                  defaultBodyText={defaultWelcomeBodyText} errorFields={errorFields}
+                  defaultBodyText={defaultWelcomeBodyText} errorFields={liveErrorFields}
                   onHeroSegmentModeChange={(mode) => {
                     if (mode === "desktop" && previewMode !== "desktop") {
                       setPreviewMode("desktop");
@@ -1232,7 +1295,7 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
                           isAIGenerated: false,
                         }}
                         companyName={stepData.companyBasics?.companyName || "Company Name"}
-                        errorFields={errorFields}
+                        errorFields={liveErrorFields}
                         useDefaultBody={useDefaultWelcomeMessage}
                         onToggleDefaultBody={(checked) => {
                           setUseDefaultWelcomeMessage(checked);
@@ -1282,7 +1345,7 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
                   useDefaultBody={missionData.useDefaultBody}
                   headlineCharCount={missionData.headlineCharCount} bodyCharCount={missionData.bodyCharCount}
                   isHeadlineValid={missionData.isHeadlineValid} isBodyValid={missionData.isBodyValid}
-                  errorFields={errorFields} headlineRef={headlineRef} bodyTextRef={bodyTextRef}
+                  errorFields={liveErrorFields} headlineRef={headlineRef} bodyTextRef={bodyTextRef}
                   onHeadlineChange={missionData.handleHeadlineChange} onBodyChange={missionData.handleBodyChange}
                   onUseDefaultBodyChange={missionData.handleUseDefaultBody}
                   onGenerateMissionHeadline={missionData.handleGenerateMissionHeadline} onGenerateMissionBody={missionData.handleGenerateMissionBody}
@@ -1302,9 +1365,17 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
       <div
         className="fixed z-40 flex flex-col"
         style={{
+          // Clears the sidebar, the Editing Panel's column *and* the rail's — whichever of the two
+          // rails is open, they share it — so the preview sits beside BOTH tool columns rather than
+          // being covered by either. It is a scaled render rather than reflowing content, so
+          // absorbing them degrades it gracefully — it gets smaller — which is what makes that the
+          // right trade on this step: both panels stay usable, and nothing is hidden or suppressed.
+          // Same right edge as the wizard footer, which already reserves the rail and would
+          // otherwise disagree with this element.
           top: `${HEADER_HEIGHT + barHeight}px`,
-          left: "var(--sidebar-width, 18rem)",
-          width: "calc(100% - var(--sidebar-width, 18rem))",
+          left: "calc(var(--sidebar-width, 16rem) + var(--editor-inset, 0px))",
+          width:
+            "calc(100% - var(--sidebar-width, 16rem) - var(--editor-inset, 0px) - max(var(--comments-inset, 0px), var(--messages-inset, 0px)))",
           height: `calc(100vh - ${totalFixedHeight}px)`,
         }}
       >
@@ -1319,6 +1390,8 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
               clientId={draftClientId}
               categoryPortalVisibility={null}
               benefits={null}
+              // The header sits beside the themed preview root, not inside it.
+              typographyTheme={typographyTheme}
               enableNavigation={false}
               scale={scale}
               referenceWidth={DESKTOP_WIDTH}
@@ -1326,9 +1399,16 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
           </div>
         )}
 
+        {/* Preview surface. The theme's corner treatment is scoped here (and in
+            the phone iframe) so buttons/cards match the live portal. */}
         <div
           ref={scrollableRef}
           data-preview-scroll-container
+          style={
+            getPortalShapeCssVars(
+              typographyTheme,
+            ) as unknown as React.CSSProperties
+          }
           className={`flex-1 overflow-x-hidden bg-gray-300 dark:bg-gray-950 flex flex-col items-center ${
             previewMode === "mobile" ? "overflow-y-hidden justify-center" : "overflow-y-auto"
           }`}
@@ -1359,6 +1439,7 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
                         clientId={draftClientId}
                         categoryPortalVisibility={null}
                         benefits={null}
+                        typographyTheme={typographyTheme}
                         enableNavigation={false}
                       />
                     </div>
@@ -1374,13 +1455,11 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
                         onHeroDescriptionClick={() => handleOpenHeroTextEditor("description")}
                         onMissionHeadlineClick={() => {
                           editorState.setFocusedTextField("headline");
-                          editorState.setIsEditorOpen(true);
-                          setTimeout(() => editorState.setIsEditorAnimating(true), 10);
+                          openEditor();
                         }}
                         onMissionBodyClick={() => {
                           editorState.setFocusedTextField("body");
-                          editorState.setIsEditorOpen(true);
-                          setTimeout(() => editorState.setIsEditorAnimating(true), 10);
+                          openEditor();
                         }}
                       />
                     </div>
@@ -1411,13 +1490,11 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
                   onHeroDescriptionClick={() => handleOpenHeroTextEditor("description")}
                   onMissionHeadlineClick={() => {
                     editorState.setFocusedTextField("headline");
-                    editorState.setIsEditorOpen(true);
-                    setTimeout(() => editorState.setIsEditorAnimating(true), 10);
+                    openEditor();
                   }}
                   onMissionBodyClick={() => {
                     editorState.setFocusedTextField("body");
-                    editorState.setIsEditorOpen(true);
-                    setTimeout(() => editorState.setIsEditorAnimating(true), 10);
+                    openEditor();
                   }}
                 />
               </div>
@@ -1431,6 +1508,10 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
         open={thumbnailImage.galleryOpen}
         onOpenChange={thumbnailImage.setGalleryOpen}
         onSelect={async (url) => {
+          // A default photo hands off to the crop editor with the ORIGINAL image —
+          // the same hand-off the Featured Image card makes in Edit Plan. Nothing is
+          // applied on selection: the 9:10 crop is the advisor's decision, and an
+          // uncropped default image is not what the placement expects.
           let fileName = "default-image.png";
           let fileExtension = "png";
           if (url.startsWith("data:image/")) {
@@ -1440,39 +1521,48 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
             const urlMatch = url.match(/\.(png|jpg|jpeg|gif|webp)(\?|$)/i);
             if (urlMatch && urlMatch[1]) { fileExtension = urlMatch[1].toLowerCase(); fileName = `default-image.${fileExtension}`; }
           }
+
+          // Full resolution, never pre-cropped or pre-scaled, so the editor frames
+          // the actual photo. Falls back to the raw URL if it cannot be read.
+          let displayUrl = url;
+          let displayWidth = 0;
+          let displayHeight = 0;
           try {
-            const { croppedUrl, width, height } = await autoCropThumbnailImage(url);
-            const warnings: string[] = [];
-            const recWidth = 900; const recHeight = 900;
-            if (width < recWidth || height < recHeight) warnings.push("Below recommended size (900×900 px). May appear blurry.");
-            const brandImageData: BrandImageData = { url: croppedUrl, fileName, fileSize: 0, width, height, recommendedSize: "900×900 px", status: (warnings.length > 0 ? "warning" : "ok") as "ok" | "warning" | "error", warnings };
-            thumbnailImage.handleThumbnailImageChange(brandImageData);
-            thumbnailImage.setGalleryOpen(false);
+            const exported = await exportFullResolutionImage(url);
+            displayUrl = exported.dataUrl;
+            displayWidth = exported.width;
+            displayHeight = exported.height;
           } catch (error) {
-            console.error("Failed to auto-crop image:", error);
-            const img = new Image();
-            img.onload = () => {
-              const warnings: string[] = [];
-              const recWidth = 900; const recHeight = 900;
-              if (img.width < recWidth || img.height < recHeight) warnings.push("Below recommended size (900×900 px). May appear blurry.");
-              const brandImageData: BrandImageData = { url, fileName, fileSize: 0, width: img.width, height: img.height, recommendedSize: "900×900 px", status: (warnings.length > 0 ? "warning" : "ok") as "ok" | "warning" | "error", warnings };
-              thumbnailImage.handleThumbnailImageChange(brandImageData);
-              thumbnailImage.setGalleryOpen(false);
-            };
-            img.onerror = () => {
-              const brandImageData: BrandImageData = { url, fileName, fileSize: 0, width: 0, height: 0, recommendedSize: "900×900 px", status: "ok", warnings: [] };
-              thumbnailImage.handleThumbnailImageChange(brandImageData);
-              thumbnailImage.setGalleryOpen(false);
-            };
-            img.src = url;
+            console.error("Failed to load default photo for editing:", error);
           }
+
+          const warnings: string[] = [];
+          // 9:10 portrait — the shared recommended size for this slot.
+          const recWidth = 900; const recHeight = 1000;
+          if (displayWidth > 0 && (displayWidth < recWidth || displayHeight < recHeight)) {
+            warnings.push("Below recommended size (900×1000 px). May appear blurry.");
+          }
+          thumbnailImage.setPendingThumbnailData({
+            url: displayUrl,
+            originalUrl: displayUrl,
+            fileName,
+            fileSize: 0,
+            width: displayWidth,
+            height: displayHeight,
+            recommendedSize: "900×1000 px",
+            status: warnings.length > 0 ? "warning" : "ok",
+            warnings,
+          });
+          // Close the gallery and hand off to the crop editor.
+          thumbnailImage.setGalleryOpen(false);
+          thumbnailImage.setIsThumbnailModalOpen(true);
         }}
       />
 
       {thumbnailImage.pendingThumbnailData && (
         <SimpleImageEditorModal
-          modalTitle="Thumbnail image"
-          modalDescription="This image is used in square thumbnail placements across your Employee Hub. Upload a centered image with space around the edges."
+          modalTitle="Featured Image"
+          modalDescription="This image appears beside the company introduction on your Benefits Hub homepage and in card and preview placements. Upload a centered image with space around the edges."
           value={thumbnailImage.pendingThumbnailData.url || ""}
           originalValue={thumbnailImage.pendingThumbnailData.originalUrl}
           fileName={thumbnailImage.pendingThumbnailData.fileName || ""}
@@ -1481,15 +1571,24 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
           onRemove={() => { thumbnailImage.setIsThumbnailModalOpen(false); thumbnailImage.setPendingThumbnailData(null); }}
           isOpen={thumbnailImage.isThumbnailModalOpen}
           onClose={() => { thumbnailImage.setIsThumbnailModalOpen(false); thumbnailImage.setPendingThumbnailData(null); }}
-          saveButtonText="Save Thumbnail"
+          saveButtonText="Save Featured Image"
           canvasWidth={600} canvasHeight={600}
-          guidelineWidth={400} guidelineHeight={450} guidelinePadding={20}
+          // 9:10, both axes from the shared pair in `constants/brand-image-guides`:
+          // this writes the same brandImages.thumbnail slot the step-1 cropper does,
+          // so the two must agree on the crop's shape.
+          guidelineWidth={THUMBNAIL_GUIDE_WIDTH}
+          guidelineHeight={THUMBNAIL_GUIDE_HEIGHT}
+          guidelinePadding={20}
+          // Export the crop at the slot's recommended 900×1000 rather than at the
+          // 396×440 on-screen frame, so a cropped Featured Image is never smaller
+          // than the default image it replaced.
+          exportScale={THUMBNAIL_EXPORT_SCALE}
         />
       )}
 
       {modalStates.isHeroModalOpen && modalStates.pendingHeroImageData && modalStates.heroModalHandlers && (
         <SimpleImageEditorModal
-          modalTitle="Background image"
+          modalTitle="Hero Banner Image"
           modalDescription="Upload and edit your image."
           value={modalStates.pendingHeroImageData.url || ""}
           originalValue={modalStates.pendingHeroImageData.originalUrl}
@@ -1499,7 +1598,7 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
           onRemove={modalStates.heroModalHandlers.onClose}
           isOpen={modalStates.isHeroModalOpen}
           onClose={modalStates.heroModalHandlers.onClose}
-          saveButtonText="Save Background"
+          saveButtonText="Save Hero Banner Image"
           canvasWidth={640} canvasHeight={600}
           guidelineWidth={580} guidelineHeight={240} guidelinePadding={20}
           // Export the crop at 3x resolution so the full-screen hero stays crisp,

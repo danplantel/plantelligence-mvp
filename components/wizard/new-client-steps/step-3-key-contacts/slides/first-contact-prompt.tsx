@@ -23,7 +23,10 @@ export interface FirstContactPromptProps {
   onSomeoneElseSelect?: (option: SomeoneElseOption) => void;
 }
 
-export function FirstContactPrompt({ onContinue, onSomeoneElseSelect }: FirstContactPromptProps) {
+export function FirstContactPrompt({
+  onContinue,
+  onSomeoneElseSelect,
+}: FirstContactPromptProps) {
   const stepData = useNewClientWizardStore((s) => s.stepData);
   const [isSomeoneElseExpanded, setIsSomeoneElseExpanded] = useState(false);
   const someoneElseRef = useRef<HTMLDivElement>(null);
@@ -130,6 +133,12 @@ export function FirstContactPrompt({ onContinue, onSomeoneElseSelect }: FirstCon
           </div>
         </div>
       </button>
+
+      {/* The "Invite Collaborator to Complete Profile" option that used to sit
+          here has moved to the Category Explorer's Collaborators section. Beside
+          "Company / Plan Sponsor" and "Someone Else" it read as a third kind of
+          contact, and it is not one: a collaborator is someone handed access to
+          fill in their own profile. */}
 
       {/* Divider */}
       <div className="flex items-center gap-3 w-full max-w-sm mx-auto">

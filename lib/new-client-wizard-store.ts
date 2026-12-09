@@ -182,6 +182,13 @@ export interface NewClientWizardState {
   };
   sessionId?: string;
   draftClientId?: string; // ID of the draft client being edited (if loaded from draft)
+  /**
+   * Incremented after every successful draft save (the store's `saveAsDraft`, which covers
+   * Next/Complete and the Save Draft button, and the Create Plan page's autosave). The page
+   * watches it to re-baseline its "unsaved changes" check, so a state identical to what was
+   * last saved never raises the leave prompt.
+   */
+  draftSaveCount: number;
   /** Set by completeWizard on success — the URL to open in a new tab. */
   completedPortalUrl?: string;
   errorFields: string[];
@@ -683,6 +690,7 @@ export const useNewClientWizardStore = create<NewClientWizardState>()(
       steps: newClientWizardSteps,
       isCompleted: false,
       stepData: {},
+      draftSaveCount: 0,
       errorFields: [],
       advisorProfile: null,
       setAdvisorProfile: (profile: any) => set({ advisorProfile: profile }),
@@ -1693,10 +1701,27 @@ export const useNewClientWizardStore = create<NewClientWizardState>()(
           }
 
           const result = errorData;
-          set({ duplicatePlanNameConflict: null });
+          set({
+            duplicatePlanNameConflict: null,
+            // A completed save re-baselines the leave guard — see `draftSaveCount`.
+            draftSaveCount: (get().draftSaveCount ?? 0) + 1,
+          });
           if (result.clientId && !(get() as any).draftClientId) {
             set({ draftClientId: result.clientId });
           }
+
+          // A draft is a Client row like any other, so it belongs in the View Plans
+          // list the moment it exists — not only after a full publish. Mark every
+          // mounted clients-list cache stale so a dashboard that is already open (a
+          // second tab, or the sidebar) picks the new row up instead of holding a
+          // snapshot taken before the draft was written. `completeWizard` does the
+          // same thing for a published plan.
+          mutate(
+            (key) => typeof key === "string" && key.startsWith("/api/clients"),
+            undefined,
+            { revalidate: true },
+          );
+
           return result;
         } catch (error) {
           throw error;

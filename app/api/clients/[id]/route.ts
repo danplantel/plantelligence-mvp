@@ -2,11 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth-options";
-import { ObjectId } from "mongodb";
+import { planIdOrSlug } from "@/lib/plan-lookup";
 import {
   resolvePortalAdvisorId,
   isLocalDevLoopback,
 } from "@/lib/portal-access";
+import {
+  NO_ACCESS_MESSAGE,
+  permissionAllows,
+  resolvePlanAccess,
+} from "@/lib/teammates/access.server";
 import {
   renameClientSlug,
   isSlugTaken,
@@ -29,6 +34,10 @@ import {
 } from "@/lib/branding-image-url";
 import { getPresignedReadUrl, isR2Configured } from "@/lib/r2";
 import { normalizeContactImagesToR2 } from "@/lib/branding-r2";
+import { getOrCreateOrganizationForUser } from "@/lib/organization";
+import { buildPortalKeyContacts } from "@/lib/teammates/hub-contacts.server";
+import { mirrorPlanContacts } from "@/lib/teammates/contact-mirror.server";
+import { mergeDisclaimersPayload } from "@/lib/disclaimer-constants";
 
 /**
  * Convert the advisor's User.disclaimer into a single display string for the
@@ -70,7 +79,7 @@ function normalizeUserDisclaimerToText(raw: unknown): string {
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: { id: string } },
 ) {
   try {
     let clientId = params.id;
@@ -90,6 +99,9 @@ export async function GET(
     //  - development-only localhost preview → no owner (id/slug lookup is open)
     const devPublic = forPortal && isLocalDevLoopback(request);
     let ownerId: string | undefined = portalAdvisorId;
+    // Track the session identity separately from `ownerId`: `ownerId` also holds
+    // the portal advisor, and the two need different authorization rules (T2).
+    let sessionUserId: string | undefined;
     if (!ownerId) {
       // Local loopback portal previews are intentionally open in development —
       // skip the session lookup entirely so preview page loads don't pay for
@@ -99,6 +111,7 @@ export async function GET(
       } else {
         const session = await getServerSession(authOptions);
         if (session?.user?.id) {
+          sessionUserId = session.user.id;
           ownerId = session.user.id;
         } else {
           return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -106,24 +119,30 @@ export async function GET(
       }
     }
 
-    // Dual lookup: try ObjectId first, then slug. When an owner is known the
-    // lookup is scoped to them so no cross-tenant plan is ever returned.
-    const isObjectId = ObjectId.isValid(clientId);
-    let client = null;
-
-    if (isObjectId) {
-      client = ownerId
-        ? await prisma.client.findFirst({
-            where: { id: clientId, userId: ownerId },
-          })
-        : await prisma.client.findUnique({ where: { id: clientId } });
-    }
-
-    if (!client) {
-      const slugWhere: Record<string, unknown> = { slug: clientId };
-      if (ownerId) slugWhere.userId = ownerId;
-      client = await prisma.client.findFirst({ where: slugWhere });
-    }
+    // One lookup for either form. A PORTAL request is scoped to the advisor its slug resolved
+    // to, so no cross-tenant plan is ever returned to an anonymous visitor.
+    //
+    // A dashboard request is deliberately NOT scoped by `sessionUserId`, and that is the whole
+    // bug this fixes. `ownerId` here is the session user, so `userId: ownerId` asked for "the
+    // plan I created" — and a teammate is never `Client.userId`. The lookup therefore matched
+    // nothing, this route returned 404 "Client not found", and the `resolvePlanAccess` check
+    // below (which is the T2 rule that a teammate's ASSIGNMENT decides) was never reached.
+    // Every dashboard read of a single plan by an invited teammate failed: the Edit Benefit
+    // Contacts tab lost the plan's `keyContacts`, so the support-contact roster showed only the
+    // contacts the steps synthesise locally instead of the plan's own.
+    //
+    // Unscoped lookup is not a widening of access: the session authorization block below still
+    // runs and refuses any plan the caller has no assignment for. Mirrors
+    // `[id]/benefits/[category]`, which scopes by `portalAdvisorId` alone for this reason.
+    //
+    // The previous two-step "try ObjectId, then slug" is equivalent to this single `OR` —
+    // and it had to go: a cuid fails a 24-hex test, so the id step stopped running and by-id
+    // requests fell through to the slug path and matched nothing (plan §5).
+    let client = portalAdvisorId
+      ? await prisma.client.findFirst({
+          where: { ...planIdOrSlug(clientId), userId: portalAdvisorId },
+        })
+      : await prisma.client.findFirst({ where: planIdOrSlug(clientId) });
 
     // Retired (alias) slug — a slug this plan previously used. Resolve the
     // owning plan so old QR/printed links still load, and report the canonical
@@ -133,9 +152,11 @@ export async function GET(
     if (!client) {
       const resolved = await resolvePortalSlug(clientId);
       if (resolved) {
-        const found = ownerId
+        // Same rule as the lookup above: scoped for a portal request, unscoped for a session
+        // request (whose authorization is the `resolvePlanAccess` check that follows).
+        const found = portalAdvisorId
           ? await prisma.client.findFirst({
-              where: { id: resolved.clientId, userId: ownerId },
+              where: { id: resolved.clientId, userId: portalAdvisorId },
             })
           : await prisma.client.findUnique({
               where: { id: resolved.clientId },
@@ -152,10 +173,32 @@ export async function GET(
       return NextResponse.json({ error: "Client not found" }, { status: 404 });
     }
 
-    // Ownership check for session requests (plan-portal is pre-scoped and
-    // the dev-local preview is intentionally open in development).
-    if (ownerId && client.userId !== ownerId) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    // Authorization (T2 Part B item 1).
+    //  - Portal request: the plan must belong to the advisor its slug resolved to.
+    //  - Dashboard session: the caller's ASSIGNMENT decides. The legacy
+    //    `client.userId === ownerId` rule is deliberately not used, because a
+    //    teammate is never the owner and that check would lock them out of every
+    //    plan they are legitimately assigned to.
+    //  - Dev-local preview: intentionally open in development.
+    //
+    // No specific function row is required to read the plan shell: an assignment
+    // is enough. Category-scoped and function-scoped checks happen on the
+    // benefit/document routes, which is where a Contributor gets refused.
+    if (portalAdvisorId) {
+      if (client.userId !== portalAdvisorId) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
+    } else if (sessionUserId) {
+      const access = await resolvePlanAccess({
+        userId: sessionUserId,
+        clientIdOrSlug: client.id,
+      });
+      if (!access.allowed) {
+        return NextResponse.json(
+          { error: access.message, code: access.reason },
+          { status: access.reason === "plan_not_found" ? 404 : 403 },
+        );
+      }
     }
 
     if (!canonicalSlug) {
@@ -235,11 +278,15 @@ export async function GET(
       ? (
           await prisma.benefit.findMany({
             where: { clientId: client.id },
-            select: { category: true, isEnabled: true },
+            select: { category: true, isEnabled: true, title: true },
           })
         ).map((b) => ({
           category: b.category,
           isEnabled: b.isEnabled !== false,
+          // The Custom benefit's advisor-chosen name lives in `title` (see
+          // lib/benefit-custom-name). Carried so the portal header can label the
+          // "Wellness Programs" link with it instead of the generic hub name.
+          title: b.title ?? null,
         }))
       : undefined;
 
@@ -254,22 +301,42 @@ export async function GET(
     // visibility toggles only suppress contacts in a hidden category when at least
     // one other category is visible; when every hub is hidden (default for new
     // plans) contacts are still shown. Hidden-by-category cards are not sent here.
+    //
+    // T7: the portal's cards come from PROFILE + ASSIGNMENT, not from the stored
+    // `keyContacts` array. That array is now only an authoring surface — the mirror
+    // (`lib/teammates/contact-mirror.server.ts`) projects it onto the teammate layer,
+    // and this rebuilds the card shape from there. Presentation settings (layout, card
+    // colours, logo scale) are not contact details, so they still come from the blob.
     let keyContactsToReturn: any = (client as any).keyContacts;
-    if (forPortal && keyContactsToReturn != null) {
-      const rawContacts = Array.isArray(keyContactsToReturn)
-        ? keyContactsToReturn
-        : (keyContactsToReturn as any).contacts ?? (keyContactsToReturn as any).Contacts;
+    if (forPortal) {
+      // Legacy rows may predate the org stamp; the helper is idempotent and catches
+      // those up rather than rendering an empty hub.
+      const planOrganizationId =
+        (client as any).organizationId ??
+        (await getOrCreateOrganizationForUser(client.userId));
+
+      const derived = await buildPortalKeyContacts({
+        organizationId: planOrganizationId,
+        clientId: client.id,
+        presentation: (client as any).keyContacts,
+      });
+
+      const rawContacts = Array.isArray(derived)
+        ? derived
+        : (derived as any)?.contacts ?? (derived as any)?.Contacts;
       const contactsArray = Array.isArray(rawContacts) ? rawContacts : [];
       const byVisibility = filterContactsByPortalVisibility(
         contactsArray as Record<string, unknown>[],
-        categoryPortalVisibility
+        categoryPortalVisibility,
       );
+      // `showOnPortal` is derived from `showOnBenefitsHub`, so this drops exactly the
+      // people the advisor switched display off for (T7 Part B item 2).
       const filtered = byVisibility.filter(
-        (c: any) => c?.showOnPortal !== false
+        (c: any) => c?.showOnPortal !== false,
       );
-      keyContactsToReturn = Array.isArray(keyContactsToReturn)
+      keyContactsToReturn = Array.isArray(derived)
         ? filtered
-        : { ...(keyContactsToReturn as object), contacts: filtered };
+        : { ...(derived as object), contacts: filtered };
     }
 
     const dataPayload = normalizeClientBrandingKeysForResponse(
@@ -286,6 +353,12 @@ export async function GET(
 
     // Attached after normalization so it can't be mistaken for a branding key.
     if (benefitHubs) (dataPayload as any).benefitHubs = benefitHubs;
+
+    // TF-6: whether this plan has published the Employee Resources hub. The portal
+    // header decides whether to show its nav link from this flag, and the hub page
+    // refuses to render without it.
+    (dataPayload as any).employeeResourcesEnabled =
+      (client as any).employeeResourcesEnabled === true;
 
     // Generate presigned URLs for R2-backed portal media (plan videos + branding
     // images) so public portal viewers (no session) can load them.
@@ -315,9 +388,10 @@ export async function GET(
 
       const BENEFIT_SIGN_FIELDS = [
         "planVideo",
+        "planVideoThumbnail",
         "image",
         "backgroundImage",
-        "innerHeaderImage",
+        "landingCardImage",
         "partnerLogo",
       ] as const;
 
@@ -369,14 +443,14 @@ export async function GET(
     console.error("Error fetching client:", error);
     return NextResponse.json(
       { error: "Internal server error" },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
 
 export async function PUT(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: { id: string } },
 ) {
   try {
     const session = await getServerSession(authOptions);
@@ -387,15 +461,54 @@ export async function PUT(
     let clientId = params.id;
     const body = await request.json();
 
-    // Dual lookup: try ObjectId first, then slug
-    const isObjectId = ObjectId.isValid(clientId);
-    let existingClient = null;
+    // The portal's inline Editing Panel writes NARROW payloads — Home sends only
+    // plan-branding/hero/mission fields, My Benefits Team sends only keyContacts.
+    // Requiring that page's own function for those shapes closes the gap where a
+    // collaborator with key_contacts edit could not save, while a plan-branding
+    // teammate could save contacts. Mixed payloads (Edit Client, saveBenefit)
+    // keep the existing broad gate below.
+    const bodyKeys = Object.keys(body ?? {});
+    const isTeamOnly =
+      bodyKeys.length === 1 && bodyKeys[0] === "keyContacts";
+    const HOME_ONLY_KEYS = new Set([
+      "companyName",
+      "companyWebsite",
+      "companyLogo",
+      "logoFileName",
+      "brandImages",
+      "brandColor",
+      "primaryColor",
+      "secondaryColor",
+      "typographyTheme",
+      "heroTitle",
+      "heroDescription",
+      "heroOverlayOpacity",
+      "heroBackgroundOpacity",
+      "heroContainerOpacity",
+      "heroContainerBackgroundOpacity",
+      "heroContainerBlockOpacity",
+      "heroCompanyNameColor",
+      "heroContainerInverted",
+      "heroBackgroundInverted",
+      "heroUseGradient",
+      "desktopHeroBackgroundPosition",
+      "mobileHeroBackgroundPosition",
+      "heroPortraitImage",
+      "missionHeadline",
+      "missionBody",
+      "appointmentLink",
+      "disclaimers",
+    ]);
+    const isHomeOnly =
+      bodyKeys.length > 0 && bodyKeys.every((key) => HOME_ONLY_KEYS.has(key));
 
-    if (isObjectId) {
-      existingClient = await prisma.client.findUnique({
-        where: { id: clientId },
-      });
-    }
+    // Dual lookup: primary key first, then slug. Deliberately NOT a single `OR` — the two
+    // steps have different scoping (the id lookup is unscoped because the ownership check
+    // below reports it distinctly), and the shape test that used to gate the first step no
+    // longer works now that ids are cuids (plan §5).
+    let existingClient = await prisma.client.findFirst({
+      where: { id: clientId },
+    });
 
     if (!existingClient) {
       existingClient = await prisma.client.findFirst({
@@ -404,14 +517,60 @@ export async function PUT(
     }
 
     if (!existingClient) {
-      return NextResponse.json(
-        { error: "Client not found" },
-        { status: 404 },
-      );
+      return NextResponse.json({ error: "Client not found" }, { status: 404 });
     }
 
-    if (existingClient.userId !== session.user.id) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    // T2: authorization is the caller's ASSIGNMENT, not `Client.userId`.
+    //
+    // A teammate is never `Client.userId`, so the old equality check refused every Editor/Admin
+    // with a 403 — the exact error the Benefits wizard's save hit, because `saveBenefit()` PUTs
+    // here (the plan-level half: branding, contacts, the benefits mirror) BEFORE writing the
+    // category row via `/api/clients/[id]/benefits/[category]`.
+    //
+    // This one route is shared by two flows, so the caller must hold edit rights for either:
+    //  - `create_benefits` — the Benefits wizard / Edit Benefit save, and
+    //  - `plan_details_branding` — Edit Plan's save (`hooks/useEditClient.ts`).
+    // Owners short-circuit (resolvePlanAccess returns kind "owner"); a caller with no assignment,
+    // a deactivated profile, or a read-only role (Viewer) is still refused.
+    const access = await resolvePlanAccess({
+      userId: session.user.id,
+      clientIdOrSlug: existingClient.id,
+    });
+    if (!access.allowed) {
+      return NextResponse.json(
+        { error: access.message, code: access.reason },
+        { status: access.reason === "plan_not_found" ? 404 : 403 },
+      );
+    }
+    if (access.kind === "teammate") {
+      const canEditHome = permissionAllows(
+        access.permissionSet,
+        "plan_details_branding",
+        "edit",
+      );
+      const canEditBenefits = permissionAllows(
+        access.permissionSet,
+        "create_benefits",
+        "edit",
+      );
+      const canEditContacts = permissionAllows(
+        access.permissionSet,
+        "key_contacts",
+        "edit",
+      );
+
+      const allowed = isHomeOnly
+        ? canEditHome
+        : isTeamOnly
+          ? canEditContacts
+          : canEditHome || canEditBenefits;
+
+      if (!allowed) {
+        return NextResponse.json(
+          { error: NO_ACCESS_MESSAGE, code: "permission_denied" },
+          { status: 403 },
+        );
+      }
     }
 
     // After resolving by slug, use the actual MongoDB ObjectId for all subsequent DB queries
@@ -451,6 +610,7 @@ export async function PUT(
       heroUseGradient,
       desktopHeroBackgroundPosition,
       mobileHeroBackgroundPosition,
+      heroPortraitImage,
       employeePortalPreview,
       categoryPortalVisibility,
     } = body;
@@ -470,7 +630,10 @@ export async function PUT(
       try {
         if (logoCropData && logoCropData.cropped) {
           const imageToProcess = logoCropData.originalImage || logoUrl;
-          logoUrl = await processBase64ImageWithCrop(imageToProcess, logoCropData);
+          logoUrl = await processBase64ImageWithCrop(
+            imageToProcess,
+            logoCropData,
+          );
         }
       } catch (error) {
         console.warn("Failed to crop company logo, using original:", error);
@@ -479,7 +642,9 @@ export async function PUT(
 
     // Extract brand images from brandImages object
     let backgroundImg =
-      (brandImages as any)?.header?.url || (brandImages as any)?.thumbnail?.url || existingClient.backgroundImg;
+      (brandImages as any)?.header?.url ||
+      (brandImages as any)?.thumbnail?.url ||
+      existingClient.backgroundImg;
     let backgroundImgName =
       (brandImages as any)?.header?.fileName ||
       existingClient.backgroundImgName;
@@ -494,52 +659,89 @@ export async function PUT(
     let secondaryBannerImgName =
       (brandImages as any)?.secondaryBanner?.fileName ||
       existingClient.secondaryBannerImgName;
+    // The Employee Resources hub's header band has no Client column — it lives in
+    // `employeePortalPreview` (below), because that hub is opt-in and does not own a
+    // Benefit row. Read here so the Brand Images slot saves with the other images.
+    const employeeResourcesHeroUrl = String(
+      (brandImages as any)?.employeeResourcesHero?.url || "",
+    ).trim();
     let faviconImg =
       (brandImages as any)?.favicon?.url || existingClient.faviconImg;
     let faviconImgName =
       (brandImages as any)?.favicon?.fileName || existingClient.faviconImgName;
 
-    if (brandImages && typeof brandImages === 'object') {
-      const headerCropData = (brandImages as any)?.header?.cropData as CropMetadata | undefined;
-      const thumbnailCropData = (brandImages as any)?.thumbnail?.cropData as CropMetadata | undefined;
-      const secondaryBannerCropData = (brandImages as any)?.secondaryBanner?.cropData as CropMetadata | undefined;
-      const faviconCropData = (brandImages as any)?.favicon?.cropData as CropMetadata | undefined;
+    if (brandImages && typeof brandImages === "object") {
+      const headerCropData = (brandImages as any)?.header?.cropData as
+        | CropMetadata
+        | undefined;
+      const thumbnailCropData = (brandImages as any)?.thumbnail?.cropData as
+        | CropMetadata
+        | undefined;
+      const secondaryBannerCropData = (brandImages as any)?.secondaryBanner
+        ?.cropData as CropMetadata | undefined;
+      const faviconCropData = (brandImages as any)?.favicon?.cropData as
+        | CropMetadata
+        | undefined;
 
       if (backgroundImg && isBase64Image(backgroundImg)) {
         try {
           if (headerCropData && headerCropData.cropped) {
-            const imageToProcess = headerCropData.originalImage || backgroundImg;
-            backgroundImg = await processBase64ImageWithCrop(imageToProcess, headerCropData);
+            const imageToProcess =
+              headerCropData.originalImage || backgroundImg;
+            backgroundImg = await processBase64ImageWithCrop(
+              imageToProcess,
+              headerCropData,
+            );
           }
         } catch (error) {
-          console.warn("Failed to crop background image, using original:", error);
+          console.warn(
+            "Failed to crop background image, using original:",
+            error,
+          );
         }
       }
       if (thumbnailImg && isBase64Image(thumbnailImg)) {
         try {
           if (thumbnailCropData && thumbnailCropData.cropped) {
-            const imageToProcess = thumbnailCropData.originalImage || thumbnailImg;
-            thumbnailImg = await processBase64ImageWithCrop(imageToProcess, thumbnailCropData);
+            const imageToProcess =
+              thumbnailCropData.originalImage || thumbnailImg;
+            thumbnailImg = await processBase64ImageWithCrop(
+              imageToProcess,
+              thumbnailCropData,
+            );
           }
         } catch (error) {
-          console.warn("Failed to crop thumbnail image, using original:", error);
+          console.warn(
+            "Failed to crop thumbnail image, using original:",
+            error,
+          );
         }
       }
       if (secondaryBannerImg && isBase64Image(secondaryBannerImg)) {
         try {
           if (secondaryBannerCropData && secondaryBannerCropData.cropped) {
-            const imageToProcess = secondaryBannerCropData.originalImage || secondaryBannerImg;
-            secondaryBannerImg = await processBase64ImageWithCrop(imageToProcess, secondaryBannerCropData);
+            const imageToProcess =
+              secondaryBannerCropData.originalImage || secondaryBannerImg;
+            secondaryBannerImg = await processBase64ImageWithCrop(
+              imageToProcess,
+              secondaryBannerCropData,
+            );
           }
         } catch (error) {
-          console.warn("Failed to crop secondary banner image, using original:", error);
+          console.warn(
+            "Failed to crop secondary banner image, using original:",
+            error,
+          );
         }
       }
       if (faviconImg && isBase64Image(faviconImg)) {
         try {
           if (faviconCropData && faviconCropData.cropped) {
             const imageToProcess = faviconCropData.originalImage || faviconImg;
-            faviconImg = await processBase64ImageWithCrop(imageToProcess, faviconCropData);
+            faviconImg = await processBase64ImageWithCrop(
+              imageToProcess,
+              faviconCropData,
+            );
           }
         } catch (error) {
           console.warn("Failed to crop favicon image, using original:", error);
@@ -606,14 +808,18 @@ export async function PUT(
     // `companyName` (falling back to the stored value), so equality here means unchanged.
     const nextCompanyName = companyName || existingClient.companyName;
     const isRename =
-      Boolean(nextCompanyName) && nextCompanyName !== existingClient.companyName;
+      Boolean(nextCompanyName) &&
+      nextCompanyName !== existingClient.companyName;
 
     const updateData: any = {
       companyName: nextCompanyName,
       // Written only on an actual change — `updatedAt` cannot stand in, because every edit
       // touches it. `previousName` lets the feed say what the plan was renamed from.
       ...(isRename
-        ? { previousName: existingClient.companyName, nameUpdatedAt: new Date() }
+        ? {
+            previousName: existingClient.companyName,
+            nameUpdatedAt: new Date(),
+          }
         : {}),
       companyWebsite: companyWebsite ?? existingClient.companyWebsite,
       ...(newSlug !== null && { slug: newSlug }),
@@ -628,20 +834,66 @@ export async function PUT(
       missionHeadline: missionHeadline ?? existingClient.missionHeadline,
       missionBody: missionBody ?? existingClient.missionBody,
       appointmentLink: appointmentLink ?? existingClient.appointmentLink,
-      heroTitle: heroTitle !== undefined ? heroTitle : (existingClient as any).heroTitle,
-      heroDescription: heroDescription !== undefined ? heroDescription : (existingClient as any).heroDescription,
-      heroOverlayOpacity: heroOverlayOpacity !== undefined ? heroOverlayOpacity : (existingClient as any).heroOverlayOpacity,
-      heroBackgroundOpacity: heroBackgroundOpacity !== undefined ? heroBackgroundOpacity : (existingClient as any).heroBackgroundOpacity,
-      heroContainerOpacity: heroContainerOpacity !== undefined ? heroContainerOpacity : (existingClient as any).heroContainerOpacity,
-      heroContainerBackgroundOpacity: (body as any).heroContainerBackgroundOpacity !== undefined ? (body as any).heroContainerBackgroundOpacity : (existingClient as any)?.heroContainerBackgroundOpacity ?? (existingClient as any)?.heroContainerOpacity,
-      heroContainerBlockOpacity: (body as any).heroContainerBlockOpacity !== undefined ? (body as any).heroContainerBlockOpacity : (existingClient as any)?.heroContainerBlockOpacity ?? (existingClient as any)?.heroContainerOpacity,
-      heroCompanyNameColor: heroCompanyNameColor !== undefined ? heroCompanyNameColor : (existingClient as any).heroCompanyNameColor,
-      heroContainerInverted: heroContainerInverted !== undefined ? heroContainerInverted : (existingClient as any)?.heroContainerInverted ?? false,
-      heroBackgroundInverted: heroBackgroundInverted !== undefined ? heroBackgroundInverted : (existingClient as any)?.heroBackgroundInverted ?? false,
+      heroTitle:
+        heroTitle !== undefined ? heroTitle : (existingClient as any).heroTitle,
+      heroDescription:
+        heroDescription !== undefined
+          ? heroDescription
+          : (existingClient as any).heroDescription,
+      heroOverlayOpacity:
+        heroOverlayOpacity !== undefined
+          ? heroOverlayOpacity
+          : (existingClient as any).heroOverlayOpacity,
+      heroBackgroundOpacity:
+        heroBackgroundOpacity !== undefined
+          ? heroBackgroundOpacity
+          : (existingClient as any).heroBackgroundOpacity,
+      heroContainerOpacity:
+        heroContainerOpacity !== undefined
+          ? heroContainerOpacity
+          : (existingClient as any).heroContainerOpacity,
+      heroContainerBackgroundOpacity:
+        (body as any).heroContainerBackgroundOpacity !== undefined
+          ? (body as any).heroContainerBackgroundOpacity
+          : (existingClient as any)?.heroContainerBackgroundOpacity ??
+            (existingClient as any)?.heroContainerOpacity,
+      heroContainerBlockOpacity:
+        (body as any).heroContainerBlockOpacity !== undefined
+          ? (body as any).heroContainerBlockOpacity
+          : (existingClient as any)?.heroContainerBlockOpacity ??
+            (existingClient as any)?.heroContainerOpacity,
+      heroCompanyNameColor:
+        heroCompanyNameColor !== undefined
+          ? heroCompanyNameColor
+          : (existingClient as any).heroCompanyNameColor,
+      heroContainerInverted:
+        heroContainerInverted !== undefined
+          ? heroContainerInverted
+          : (existingClient as any)?.heroContainerInverted ?? false,
+      heroBackgroundInverted:
+        heroBackgroundInverted !== undefined
+          ? heroBackgroundInverted
+          : (existingClient as any)?.heroBackgroundInverted ?? false,
       // heroInverted: heroInverted !== undefined ? heroInverted : (existingClient as any).heroInverted, // Removed: missing from schema
-      heroUseGradient: heroUseGradient !== undefined ? heroUseGradient : (existingClient as any).heroUseGradient,
-      desktopHeroBackgroundPosition: (body as any).desktopHeroBackgroundPosition !== undefined ? (body as any).desktopHeroBackgroundPosition : (existingClient as any)?.desktopHeroBackgroundPosition,
-      mobileHeroBackgroundPosition: (body as any).mobileHeroBackgroundPosition !== undefined ? (body as any).mobileHeroBackgroundPosition : (existingClient as any)?.mobileHeroBackgroundPosition,
+      heroUseGradient:
+        heroUseGradient !== undefined
+          ? heroUseGradient
+          : (existingClient as any).heroUseGradient,
+      desktopHeroBackgroundPosition:
+        (body as any).desktopHeroBackgroundPosition !== undefined
+          ? (body as any).desktopHeroBackgroundPosition
+          : (existingClient as any)?.desktopHeroBackgroundPosition,
+      mobileHeroBackgroundPosition:
+        (body as any).mobileHeroBackgroundPosition !== undefined
+          ? (body as any).mobileHeroBackgroundPosition
+          : (existingClient as any)?.mobileHeroBackgroundPosition,
+      // The welcome banner's portrait override. An empty string is a real value —
+      // it is how "go back to the key contact's headshot" is expressed — so the
+      // check is `!== undefined`, not truthiness.
+      heroPortraitImage:
+        heroPortraitImage !== undefined
+          ? heroPortraitImage || null
+          : (existingClient as any)?.heroPortraitImage ?? null,
       // Contact images must be R2 keys, not inline data URLs: `keyContacts` is read by
       // the benefits/portal routes and forwarded to the browser, so a base64 headshot
       // here costs every reader hundreds of KB (measured: 447 KB on one plan). The
@@ -652,7 +904,12 @@ export async function PUT(
       // never send contacts — ran the R2 normaliser over the existing array and wrote
       // it straight back.
       ...(keyContacts != null
-        ? { keyContacts: await normalizeContactImagesToR2(keyContacts as any, params.id) }
+        ? {
+            keyContacts: await normalizeContactImagesToR2(
+              keyContacts as any,
+              params.id,
+            ),
+          }
         : {}),
       // employeePortalPreview: merge patch with existing data.
       // Benefits are now managed via the dedicated Benefit API with dual-write
@@ -662,11 +919,16 @@ export async function PUT(
       // behaviour) made every PUT rewrite this JSON column, and — worse — let a stale
       // read from the start of this request clobber a concurrent writer, which is
       // exactly the hazard the dual-write already creates on the publish path.
-      ...(employeePortalPreview !== undefined
+      ...(employeePortalPreview !== undefined || employeeResourcesHeroUrl
         ? {
             employeePortalPreview: {
               ...((existingClient as any).employeePortalPreview || {}),
               ...(employeePortalPreview as any),
+              // Written from the Brand Images slot; absent leaves the stored value
+              // alone, so a save that never touched this slot cannot erase it.
+              ...(employeeResourcesHeroUrl
+                ? { employeeResourcesHeroImage: employeeResourcesHeroUrl }
+                : {}),
             },
           }
         : {}),
@@ -675,43 +937,40 @@ export async function PUT(
         (body as any).categoryPortalVisibility !== undefined
           ? getCategoryPortalVisibility((body as any).categoryPortalVisibility)
           : (existingClient as any).categoryPortalVisibility,
-      // Handle disclaimers: support both old format (string) and new DisclaimersData format (JSON object)
+      // Handle disclaimers: support both old format (string) and new DisclaimersData
+      // format (JSON object).
+      //
+      // Each editor writes only the slice it owns — Edit Plan the text, Benefits Step 5
+      // `byCategory` + `footerBackground`, Buy/Publish `byCategory` — so the incoming
+      // object is MERGED over the stored envelope rather than replacing it. A blind
+      // replace dropped every key the caller did not know about, which is how the
+      // portal's footer background (and the per-category disclosures) reverted after an
+      // unrelated save. Legacy plain text still replaces, as it always did.
       disclaimers: (() => {
         // If disclaimersData is provided (new format), save as JSON object
         if (disclaimersData) {
-          console.log("=== Saving disclaimersData to client ===", {
-            clientId,
+          return mergeDisclaimersPayload(
+            existingClient.disclaimers,
             disclaimersData,
-          });
-          return disclaimersData as any;
+          ) as any;
         }
-        // If disclaimers is provided, try to parse if it's a string, otherwise use as is
         if (disclaimers !== undefined) {
-          // If it's a string, try to parse it as JSON
           if (typeof disclaimers === "string") {
             try {
               const parsed = JSON.parse(disclaimers);
-              console.log("=== Parsed and saving disclaimers (from string) to client ===", {
-                clientId,
+              return mergeDisclaimersPayload(
+                existingClient.disclaimers,
                 parsed,
-              });
-              return parsed;
-            } catch (e) {
-              // If parsing fails, it's probably old format - keep as string for backward compatibility
-              console.log("=== Saving disclaimers (string, old format) to client ===", {
-                clientId,
-                disclaimers,
-              });
+              );
+            } catch {
+              // Unparseable string is the legacy plain-text shape — keep as text.
               return disclaimers;
             }
-          } else {
-            // Already an object
-            console.log("=== Saving disclaimers (object) to client ===", {
-              clientId,
-              disclaimers,
-            });
-            return disclaimers as any;
           }
+          return mergeDisclaimersPayload(
+            existingClient.disclaimers,
+            disclaimers,
+          ) as any;
         }
         // Otherwise, keep existing
         return existingClient.disclaimers;
@@ -777,7 +1036,10 @@ export async function PUT(
         // Add SPD document if exists
         if (documentsData.spdFile && documentsData.spdFile.fileName) {
           // Only create if file is base64, not a URL
-          if (documentsData.spdFile.file && !documentsData.spdFile.file.startsWith('/api/')) {
+          if (
+            documentsData.spdFile.file &&
+            !documentsData.spdFile.file.startsWith("/api/")
+          ) {
             documentsToCreate.push({
               clientId,
               title: "Summary Plan Description (SPD)",
@@ -790,10 +1052,13 @@ export async function PUT(
         }
 
         // Add other documents if exists
-        if (documentsData.otherDocuments && Array.isArray(documentsData.otherDocuments)) {
+        if (
+          documentsData.otherDocuments &&
+          Array.isArray(documentsData.otherDocuments)
+        ) {
           for (const doc of documentsData.otherDocuments) {
             // Only create if file is base64
-            if (doc.file && doc.fileName && !doc.file.startsWith('/api/')) {
+            if (doc.file && doc.fileName && !doc.file.startsWith("/api/")) {
               documentsToCreate.push({
                 clientId,
                 title: doc.title || doc.fileName || "Document",
@@ -805,7 +1070,7 @@ export async function PUT(
                   doc.category,
                 ),
               });
-            } else if (doc.file && doc.file.startsWith('/api/documents/')) {
+            } else if (doc.file && doc.file.startsWith("/api/documents/")) {
               // Preserve existing document by restoring its URL
               const match = doc.file.match(/\/api\/documents\/([^\/?]+)/);
               const docId = match ? match[1] : doc.id;
@@ -829,7 +1094,10 @@ export async function PUT(
 
         // Add SBC document if exists
         if (documentsData.sbcFile && documentsData.sbcFile.fileName) {
-          if (documentsData.sbcFile.file && !documentsData.sbcFile.file.startsWith('/api/')) {
+          if (
+            documentsData.sbcFile.file &&
+            !documentsData.sbcFile.file.startsWith("/api/")
+          ) {
             documentsToCreate.push({
               clientId,
               title: "Summary of Benefits and Coverage (SBC)",
@@ -838,8 +1106,13 @@ export async function PUT(
               type: "SBC",
               category: "Group Health",
             });
-          } else if (documentsData.sbcFile.file && documentsData.sbcFile.file.startsWith('/api/')) {
-            const match = documentsData.sbcFile.file.match(/\/api\/documents\/([^\/?]+)/);
+          } else if (
+            documentsData.sbcFile.file &&
+            documentsData.sbcFile.file.startsWith("/api/")
+          ) {
+            const match = documentsData.sbcFile.file.match(
+              /\/api\/documents\/([^\/?]+)/,
+            );
             const docId = match ? match[1] : null;
             const fileUrl = docId ? existingDocsMap.get(docId) : null;
             if (fileUrl) {
@@ -866,7 +1139,8 @@ export async function PUT(
         // document through its own DELETE immediately, so "empty list" never means
         // "delete everything" here.
         const incomingDocs = documentsData.retirementPlanDocuments;
-        const canReplaceDocuments = Array.isArray(incomingDocs) && incomingDocs.length > 0;
+        const canReplaceDocuments =
+          Array.isArray(incomingDocs) && incomingDocs.length > 0;
 
         if (!canReplaceDocuments) {
           console.warn(
@@ -885,7 +1159,12 @@ export async function PUT(
         }
 
         // Helper function to detect language (same as in complete-v2)
-        const detectLanguage = (name: string, fileName: string, desc: string | null, storedLanguage?: string): string => {
+        const detectLanguage = (
+          name: string,
+          fileName: string,
+          desc: string | null,
+          storedLanguage?: string,
+        ): string => {
           // Use stored language if available
           if (storedLanguage === "ES" || storedLanguage === "EN") {
             return storedLanguage;
@@ -894,16 +1173,40 @@ export async function PUT(
           const source = `${name} ${fileName} ${desc || ""}`.toLowerCase();
 
           // Check for explicit markers
-          if (source.includes("[es]") || source.includes("(es)") || source.includes("español") || source.includes("espanol")) {
+          if (
+            source.includes("[es]") ||
+            source.includes("(es)") ||
+            source.includes("español") ||
+            source.includes("espanol")
+          ) {
             return "ES";
           }
-          if (source.includes("[en]") || source.includes("(en)") || source.includes("english")) {
+          if (
+            source.includes("[en]") ||
+            source.includes("(en)") ||
+            source.includes("english")
+          ) {
             return "EN";
           }
 
           // Check for Spanish words
-          const spanishWords = ["aquí", "puedes", "guía", "jubilación", "descripción", "información", "participante", "inscripción", "formulario", "folleto", "notificación", "solicitud"];
-          const hasSpanishWords = spanishWords.some(word => source.includes(word));
+          const spanishWords = [
+            "aquí",
+            "puedes",
+            "guía",
+            "jubilación",
+            "descripción",
+            "información",
+            "participante",
+            "inscripción",
+            "formulario",
+            "folleto",
+            "notificación",
+            "solicitud",
+          ];
+          const hasSpanishWords = spanishWords.some((word) =>
+            source.includes(word),
+          );
           if (hasSpanishWords) {
             return "ES";
           }
@@ -943,13 +1246,17 @@ export async function PUT(
             const looksLikeObjectKey = (k: string) =>
               k.startsWith("org/") || (k.includes("/") && k.length > 8);
             let docStorageKey = looksLikeObjectKey(rawKeyIn) ? rawKeyIn : null;
-            if (
-              !docStorageKey &&
-              doc.id &&
-              /^[0-9a-fA-F]{24}$/.test(String(doc.id).trim())
-            ) {
+            // The id-shape test that used to guard this was a MongoDB artifact, and is now
+            // actively harmful: existing Document ids are cuids, so a 24-hex check rejects
+            // every real id and the stored R2 key is never recovered — silently losing the
+            // pointer to the file. A map miss costs nothing, so just look it up.
+            if (!docStorageKey && doc.id) {
               const fromDb = storageKeyById.get(String(doc.id));
-              if (fromDb && String(fromDb).trim() && looksLikeObjectKey(String(fromDb).trim())) {
+              if (
+                fromDb &&
+                String(fromDb).trim() &&
+                looksLikeObjectKey(String(fromDb).trim())
+              ) {
                 docStorageKey = String(fromDb).trim();
               }
             }
@@ -980,7 +1287,12 @@ export async function PUT(
                     "Document",
                     doc.category,
                   ),
-                  language: detectLanguage(documentName, originalFileName, shortDescription, storedLanguage),
+                  language: detectLanguage(
+                    documentName,
+                    originalFileName,
+                    shortDescription,
+                    storedLanguage,
+                  ),
                   clientId: clientId,
                   uploadedAt: new Date(),
                 },
@@ -991,7 +1303,9 @@ export async function PUT(
             // Check if it's in Document format
             if (doc && doc.file && (doc.name || doc.originalFileName)) {
               // Document format
-              const isApiUrl = typeof doc.file === 'string' && doc.file.startsWith('/api/documents/');
+              const isApiUrl =
+                typeof doc.file === "string" &&
+                doc.file.startsWith("/api/documents/");
               // Skip R2 placeholder so we don't treat it as inline data
               const isR2Placeholder = doc.file === "r2:stored";
               if (isR2Placeholder) {
@@ -1005,7 +1319,9 @@ export async function PUT(
                   const docId = match[1];
                   fileUrl = existingDocsMap.get(docId) || null;
                 }
-                if (!fileUrl && doc.id && /^[0-9a-fA-F]{24}$/.test(doc.id)) {
+                // Same as the storage-key recovery above: the map is keyed by real ids, so
+                // a shape test only prevents the recovery it exists to perform.
+                if (!fileUrl && doc.id) {
                   fileUrl = existingDocsMap.get(doc.id) || null;
                 }
                 if (!fileUrl) {
@@ -1013,13 +1329,20 @@ export async function PUT(
                 }
               } else {
                 fileUrl = doc.file;
-                if (fileUrl && !fileUrl.startsWith('data:') && !fileUrl.startsWith('http') && !fileUrl.startsWith('/api/')) {
+                if (
+                  fileUrl &&
+                  !fileUrl.startsWith("data:") &&
+                  !fileUrl.startsWith("http") &&
+                  !fileUrl.startsWith("/api/")
+                ) {
                   fileUrl = `data:application/pdf;base64,${fileUrl}`;
                 }
               }
 
-              documentName = doc.name || doc.originalFileName || `Document ${i + 1}`;
-              originalFileName = doc.originalFileName || doc.name || documentName;
+              documentName =
+                doc.name || doc.originalFileName || `Document ${i + 1}`;
+              originalFileName =
+                doc.originalFileName || doc.name || documentName;
               shortDescription = doc.shortDescription || null;
               storedLanguage = doc.language;
             }
@@ -1027,7 +1350,7 @@ export async function PUT(
             else if (doc && doc.fileName && doc.fileData) {
               // OptionalFiles format
               fileUrl = doc.fileData;
-              if (fileUrl && !fileUrl.startsWith('data:')) {
+              if (fileUrl && !fileUrl.startsWith("data:")) {
                 // If it's just base64 data, add data URL prefix
                 fileUrl = `data:application/pdf;base64,${fileUrl}`;
               }
@@ -1043,7 +1366,12 @@ export async function PUT(
             }
 
             // Detect language
-            const detectedLanguage = detectLanguage(documentName, originalFileName, shortDescription, storedLanguage);
+            const detectedLanguage = detectLanguage(
+              documentName,
+              originalFileName,
+              shortDescription,
+              storedLanguage,
+            );
 
             // Create document, reusing the original _id when this row already existed
             // (matched by its R2 key) so ids stay stable across saves.
@@ -1081,6 +1409,27 @@ export async function PUT(
       }
     }
 
+    // T7: project this plan's contacts onto the teammate layer, because the hub reads
+    // profile + assignment now. Guarded on the request having actually written
+    // `keyContacts`, so the two Step 5 disclaimer saves do not trigger a needless
+    // reconcile.
+    if (keyContacts != null) {
+      try {
+        await mirrorPlanContacts({
+          organizationId:
+            (updatedClient as any).organizationId ??
+            (await getOrCreateOrganizationForUser(session.user.id)),
+          actorUserId: session.user.id,
+          clientId,
+          keyContacts: (updatedClient as any).keyContacts,
+        });
+      } catch (error) {
+        // The plan is already saved, and a mirror failure must not fail the save the
+        // advisor asked for. The backfill (`teammates:backfill-contacts`) repairs it.
+        console.error("[clients/[id]] contact mirror failed", error);
+      }
+    }
+
     return NextResponse.json({
       success: true,
       data: updatedClient,
@@ -1098,7 +1447,11 @@ export async function PUT(
     // Check for Prisma-specific error properties
     const prismaError = error as any;
     if (prismaError.code) console.error("Prisma error code:", prismaError.code);
-    if (prismaError.meta) console.error("Prisma error meta:", JSON.stringify(prismaError.meta, null, 2));
+    if (prismaError.meta)
+      console.error(
+        "Prisma error meta:",
+        JSON.stringify(prismaError.meta, null, 2),
+      );
 
     return NextResponse.json(
       {
@@ -1145,7 +1498,9 @@ async function withRetry<T>(fn: () => Promise<T>, maxRetries = 3): Promise<T> {
         error?.name === "MongoServerSelectionError";
       if (!retryable || attempt === maxRetries) throw error;
       console.warn(
-        `[clients PUT] transient Prisma failure (${error?.code ?? error?.name}), retry ${attempt} of ${maxRetries - 1}`,
+        `[clients PUT] transient Prisma failure (${
+          error?.code ?? error?.name
+        }), retry ${attempt} of ${maxRetries - 1}`,
       );
       // Short linear back-off (300/600ms). The aborted transaction is already gone, so
       // there is nothing to wait for beyond letting a momentary blip pass.
@@ -1157,7 +1512,7 @@ async function withRetry<T>(fn: () => Promise<T>, maxRetries = 3): Promise<T> {
 
 export async function DELETE(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: { id: string } },
 ) {
   try {
     const session = await getServerSession(authOptions);
@@ -1167,15 +1522,11 @@ export async function DELETE(
 
     let clientId = params.id;
 
-    // Dual lookup: try ObjectId first, then slug
-    const isObjectId = ObjectId.isValid(clientId);
-    let client = null;
-
-    if (isObjectId) {
-      client = await prisma.client.findUnique({
-        where: { id: clientId },
-      });
-    }
+    // Dual lookup: primary key first, then slug — same shape and the same reasoning as the
+    // PUT handler above. The ownership check below is what actually refuses a foreign plan.
+    let client = await prisma.client.findFirst({
+      where: { id: clientId },
+    });
 
     if (!client) {
       client = await prisma.client.findFirst({
@@ -1184,10 +1535,7 @@ export async function DELETE(
     }
 
     if (!client) {
-      return NextResponse.json(
-        { error: "Client not found" },
-        { status: 404 },
-      );
+      return NextResponse.json({ error: "Client not found" }, { status: 404 });
     }
 
     if (client.userId !== session.user.id) {
@@ -1217,9 +1565,7 @@ export async function DELETE(
       where: {
         session: { userId: session.user.id },
         OR: [
-          ...(client.companyName
-            ? [{ companyName: client.companyName }]
-            : []),
+          ...(client.companyName ? [{ companyName: client.companyName }] : []),
           ...(client.slug ? [{ portalUrl: client.slug }] : []),
         ],
       },
@@ -1246,24 +1592,46 @@ export async function DELETE(
       // removed before the client, otherwise prisma.client.delete() throws P2014.
       () => prisma.benefit.deleteMany({ where: { clientId } }),
       () => prisma.document.deleteMany({ where: { clientId } }),
-      () => prisma.meeting.deleteMany({
-        where: {
-          userId: session.user.id,
-          OR: [{ clientId }, { client: clientName, clientId: null }],
-        },
-      }),
+      () =>
+        prisma.meeting.deleteMany({
+          where: {
+            userId: session.user.id,
+            OR: [{ clientId }, { client: clientName, clientId: null }],
+          },
+        }),
       () => prisma.marketingAsset.deleteMany({ where: { clientId } }),
       () => prisma.marketingFlyer.deleteMany({ where: { clientId } }),
       () => prisma.video.deleteMany({ where: { clientId } }),
       ...(staleSessionIds.length > 0
         ? [
-            () => prisma.newClientCompanyBasics.deleteMany({ where: { sessionId: { in: staleSessionIds } } }),
-            () => prisma.newClientWelcomeStatement.deleteMany({ where: { sessionId: { in: staleSessionIds } } }),
-            () => prisma.newClientKeyContacts.deleteMany({ where: { sessionId: { in: staleSessionIds } } }),
-            () => prisma.newClientContactBuilder.deleteMany({ where: { sessionId: { in: staleSessionIds } } }),
-            () => prisma.newClientComplianceDocuments.deleteMany({ where: { sessionId: { in: staleSessionIds } } }),
-            () => prisma.newClientEmployeePortalPreview.deleteMany({ where: { sessionId: { in: staleSessionIds } } }),
-            () => prisma.newClientWizardSession.deleteMany({ where: { id: { in: staleSessionIds } } }),
+            () =>
+              prisma.newClientCompanyBasics.deleteMany({
+                where: { sessionId: { in: staleSessionIds } },
+              }),
+            () =>
+              prisma.newClientWelcomeStatement.deleteMany({
+                where: { sessionId: { in: staleSessionIds } },
+              }),
+            () =>
+              prisma.newClientKeyContacts.deleteMany({
+                where: { sessionId: { in: staleSessionIds } },
+              }),
+            () =>
+              prisma.newClientContactBuilder.deleteMany({
+                where: { sessionId: { in: staleSessionIds } },
+              }),
+            () =>
+              prisma.newClientComplianceDocuments.deleteMany({
+                where: { sessionId: { in: staleSessionIds } },
+              }),
+            () =>
+              prisma.newClientEmployeePortalPreview.deleteMany({
+                where: { sessionId: { in: staleSessionIds } },
+              }),
+            () =>
+              prisma.newClientWizardSession.deleteMany({
+                where: { id: { in: staleSessionIds } },
+              }),
           ]
         : []),
       () => prisma.client.delete({ where: { id: clientId } }),

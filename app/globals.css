@@ -200,6 +200,41 @@
     display: none;
   }
 
+  /*
+   * The Comments rail's OWN scrollbar — deliberately distinct from the page's.
+   *
+   * A native overflow container rather than the Radix ScrollArea: Radix renders its bar
+   * only while the viewport is hovered (and not at all when the flex child can grow past
+   * its parent), so it could not be relied on to be visible here. A native scrollbar is
+   * always drawn, and this styles it in the accent colour with a tinted gutter so it
+   * reads as part of the panel.
+   */
+  .comment-scroll {
+    scrollbar-width: thin; /* Firefox */
+    scrollbar-color: var(--accent-blue) rgb(120 120 120 / 0.12);
+  }
+
+  .comment-scroll::-webkit-scrollbar {
+    width: 12px;
+  }
+
+  .comment-scroll::-webkit-scrollbar-track {
+    background: rgb(120 120 120 / 0.12);
+    border-radius: 9999px;
+  }
+
+  .comment-scroll::-webkit-scrollbar-thumb {
+    background-color: var(--accent-blue);
+    border-radius: 9999px;
+    /* Inset the pill inside the 12px gutter so the track stays visible around it. */
+    border: 3px solid transparent;
+    background-clip: padding-box;
+  }
+
+  .comment-scroll::-webkit-scrollbar-thumb:hover {
+    filter: brightness(0.9);
+  }
+
   /* Highlight placeholder on focus */
   input:focus::placeholder,
   textarea:focus::placeholder {
@@ -241,6 +276,42 @@
     }
     50% {
       transform: scale(1.25);
+    }
+  }
+
+  /*
+   * "Currently typing" dots — shared by Direct Messages and Comments.
+   *
+   * The chat convention, and the reason it works — three dots, each rising and fading IN SEQUENCE
+   * rather than together. Synchronised motion reads as "loading"; a stagger reads as "alive". The
+   * offset comes from an inline `animation-delay` per dot, so this is only the shape of one cycle.
+   *
+   * Neutral name on purpose: both features animate the same thing, and the one visual language is
+   * the point — a reader should not have to learn two "typing" gestures in one app.
+   */
+  @keyframes typing-dot {
+    0%,
+    60%,
+    100% {
+      transform: translateY(0);
+      opacity: 0.35;
+    }
+    30% {
+      transform: translateY(-3px);
+      opacity: 1;
+    }
+  }
+
+  .typing-dot {
+    animation: typing-dot 1.2s ease-in-out infinite;
+  }
+
+  /* Rest state for a reader who has asked the platform for less motion: the dots stay legible but
+     stop travelling. */
+  @media (prefers-reduced-motion: reduce) {
+    .typing-dot {
+      animation: none;
+      opacity: 0.6;
     }
   }
 }
@@ -322,4 +393,20 @@
 /* Language-pill hover (Wizard Step 4 Preview) — keep light */
 .portal-root .dark\:hover\:bg-gray-700 {
   background-color: rgb(249 250 251 / 1) !important; /* gray-50 */
+}
+
+/*
+ * iOS Safari zooms the whole page in when a focused form control renders under
+ * 16px of text — the chatbot composer, the portal's Ask field, and every
+ * dashboard form. Keeping controls at 16px on phones stops that jump while
+ * leaving pinch-zoom available; a fixed `maximum-scale` would take pinch-zoom
+ * away from the reader, which is not what this is for.
+ */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  textarea,
+  select,
+  [contenteditable="true"] {
+    font-size: 16px !important;
+  }
 }

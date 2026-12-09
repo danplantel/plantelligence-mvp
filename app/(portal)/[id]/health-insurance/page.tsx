@@ -4,16 +4,25 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { useParams } from "next/navigation";
 import { useClientPortal } from "@/contexts/client-portal-context";
 import useSWR from "swr";
-import { FAQSection, DynamicFAQItem, FAQContact } from "@/components/faq-section";
-import { DEFAULT_FAQS } from "@/lib/benefits-faq-defaults";
-import { HaveQuestions } from "@/components/pages/client-portal/sections/have-questions-faq";
-import { PortalWelcomeBanner } from "@/components/pages/client-portal/sections/portal-welcome-banner";
+import { buildFaqSupportContacts } from "@/lib/faq-support-contacts";
 import {
-  BenefitsVideoSection,
-} from "@/components/pages/client-portal/sections/benefits-video-section";
-import { BenefitsHubWebinarsSection } from "@/components/pages/client-portal/sections/benefits-hub-webinars-section";
-import { HowCanWeHelpSection } from "@/components/pages/client-portal/sections/how-can-we-help-section";
-import { PortalMaterialsHero } from "@/components/pages/client-portal/sections/portal-materials-hero";
+  benefitHubApiPath,
+  portalBenefitFetcher,
+} from "@/lib/benefit-hub-data";
+import { HaveQuestions } from "@/components/pages/client-portal/sections/have-questions";
+import { PortalWelcomeBanner } from "@/components/pages/client-portal/sections/portal-welcome-banner";
+import { PortalSectionEditButton } from "@/components/portal-editing/portal-section-edit-button";
+import { benefitEditAnchor } from "@/lib/portal-editor-sections";
+import { BenefitsVideoSection } from "@/components/pages/client-portal/sections/benefits-video-section";
+import {
+  HowCanWeHelpSection,
+  formatPlanGroupIdLabel,
+} from "@/components/pages/client-portal/sections/how-can-we-help-section";
+import { QuickAnswersSection } from "@/components/pages/client-portal/sections/quick-answers-section";
+import {
+  HAVE_QUESTIONS_SECTION_ID,
+  scrollToPortalSection,
+} from "@/lib/portal-section-anchors";
 import { CompletenessAutoTrigger } from "@/components/pages/client-portal/sections/completeness-auto-trigger";
 import {
   BenefitDocumentSection,
@@ -22,19 +31,22 @@ import {
 import { mergePlanDocumentRows } from "@/lib/plan-client-documents-merge";
 import { sortDocumentRowsByCustomOrder } from "@/lib/documents/document-sort";
 import { fetchPlanDocumentsForClient } from "@/lib/fetch-plan-documents-client";
+import { usePlanMediaLibrary } from "@/hooks/usePlanMediaLibrary";
+import {
+  preservePendingPlanDocuments,
+  usePlanDocumentChanges,
+} from "@/hooks/usePlanDocumentChanges";
 import {
   benefitCategoryToDocumentHubLabel,
   mapMergedRowsToBenefitHubItems,
 } from "@/lib/map-plan-documents-for-benefit-hub";
 import { getBenefitFromPreview } from "@/lib/benefit-data-helpers";
+import { benefitPrimaryContactId } from "@/lib/benefit-contacts";
 import type { BenefitData } from "@/types/benefit";
+import type { TopicsPayload } from "@/types/topic";
 
-const fetcher = (url: string) => fetch(url).then((r) => r.json());
 
 const HEALTH_DOCUMENT_HUB = benefitCategoryToDocumentHubLabel("Group Health");
-
-const HEALTH_INSURANCE_FALLBACK_IMAGE =
-  "https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?w=800&q=80";
 
 export default function HealthInsurancePage() {
   const { clientData, profile } = useClientPortal();
@@ -46,10 +58,21 @@ export default function HealthInsurancePage() {
   const brandColor = clientData?.brandColor || "#1F3A60";
   const secondaryColor = clientData?.secondaryColor || "#6B7280";
 
+  // The plan's documents + videos, so a topic's attached media resolves in both
+  // question areas.
+  const planMedia = usePlanMediaLibrary(clientId);
+
   // Fetch benefit data from the new Benefit API
-  const { data: benefitApiData } = useSWR(
-    clientId ? `/api/clients/${clientId}/benefits/Group%20Health?forPortal=1` : null,
-    fetcher,
+  // `withTopics=1`: placements are the hub's only source of questions now that the
+  // FAQ accordion is retired, so they are always requested.
+  // `isLoading` is what the Quick Answers section draws its skeleton from: until the
+  // read answers, the section has no questions to show and used to appear late.
+  // The URL and fetcher come from `lib/benefit-hub-data` because the portal provider
+  // PRELOADS this exact key inside its bootstrap skeleton — a hand-written string here
+  // would be a different cache entry and bring the second round of skeletons back.
+  const { data: benefitApiData, isLoading: benefitLoading } = useSWR(
+    clientId ? benefitHubApiPath(clientId, "Group Health") : null,
+    portalBenefitFetcher,
     { revalidateOnFocus: false, dedupingInterval: 60_000 },
   );
   const benefitFromApi: BenefitData | null = benefitApiData?.benefit ?? null;
@@ -57,8 +80,23 @@ export default function HealthInsurancePage() {
   // Fall back to legacy employeePortalPreview during dual-write transition
   const benefitData = useMemo(() => {
     if (benefitFromApi) return benefitFromApi;
-    return getBenefitFromPreview((clientData as any)?.employeePortalPreview, "Group Health");
+    return getBenefitFromPreview(
+      (clientData as any)?.employeePortalPreview,
+      "Group Health",
+    );
   }, [benefitFromApi, clientData]);
+
+  // Account-access values from the benefit editor (Plan / Group ID + login URL),
+  // shared by the Account Access card and the Access & Materials hero.
+  const planGroupIdLabel = formatPlanGroupIdLabel(benefitData?.insurancePlanId);
+  const accountAccessHref = benefitData?.insuranceLoginUrl || undefined;
+
+  // TF-2: resolved topic placements for this hub, when the plan is on the framework.
+  const topicsPayload = benefitApiData?.topics as
+    | TopicsPayload
+    | null
+    | undefined;
+  const topics = topicsPayload ?? null;
 
   /** Re-merge documents when embedded list ids change — avoids re-fetching on every clientData reference churn. */
   const documentsSig = useMemo(() => {
@@ -72,6 +110,23 @@ export default function HealthInsurancePage() {
 
   const clientDataRef = useRef(clientData);
   clientDataRef.current = clientData;
+
+  // A document uploaded or deleted in the Editing Panel is drawn HERE on the same
+  // frame: the change arrives with the announcement, so the band grows/shrinks
+  // before the refetch that reconciles it (see `usePlanDocumentChanges`).
+  const { addedIds } = usePlanDocumentChanges({
+    clientId,
+    targetHub: HEALTH_DOCUMENT_HUB,
+    onInsert: (items) =>
+      setHealthDocs((current) => {
+        const known = new Set(current.map((doc) => doc.id));
+        return [...current, ...items.filter((doc) => !known.has(doc.id))];
+      }),
+    onRemove: (ids) => {
+      const gone = new Set(ids);
+      setHealthDocs((current) => current.filter((doc) => !gone.has(doc.id)));
+    },
+  });
 
   // Fetch health plan documents
   useEffect(() => {
@@ -98,21 +153,25 @@ export default function HealthInsurancePage() {
         const orderedRaw = sortDocumentRowsByCustomOrder(
           mergedRaw as Record<string, unknown>[],
         );
-        setHealthDocs(
-          mapMergedRowsToBenefitHubItems(
-            orderedRaw,
-            HEALTH_DOCUMENT_HUB,
-          ),
+        const items = mapMergedRowsToBenefitHubItems(
+          orderedRaw,
+          HEALTH_DOCUMENT_HUB,
+        );
+        // A read that started before an upload committed must not wipe the card the
+        // panel just drew (see `preservePendingPlanDocuments`).
+        setHealthDocs((current) =>
+          preservePendingPlanDocuments(items, current, addedIds),
         );
       } catch (error) {
         console.error("Error fetching health documents:", error);
         const embeddedDocs = clientDataRef.current?.documents;
         const embedded = Array.isArray(embeddedDocs) ? embeddedDocs : [];
-        setHealthDocs(
-          mapMergedRowsToBenefitHubItems(
-            mergePlanDocumentRows([], embedded as unknown[]),
-            HEALTH_DOCUMENT_HUB,
-          ),
+        const items = mapMergedRowsToBenefitHubItems(
+          mergePlanDocumentRows([], embedded as unknown[]),
+          HEALTH_DOCUMENT_HUB,
+        );
+        setHealthDocs((current) =>
+          preservePendingPlanDocuments(items, current, addedIds),
         );
       } finally {
         if (!cancelled) setLoadingDocs(false);
@@ -124,48 +183,23 @@ export default function HealthInsurancePage() {
     };
   }, [clientId, documentsSig]);
 
-  // Extract FAQs for this category from the benefit data.
-  const faqsForCategory = useMemo(() => {
-    const faqs = benefitData?.faqs;
-    if (faqs && Array.isArray(faqs)) {
-      const enabled = faqs.filter(
-        (f: any) => f.enabled !== false,
-      ) as DynamicFAQItem[];
-      if (enabled.length > 0) return enabled;
-    }
-    const defaults = DEFAULT_FAQS["Group Health"];
-    if (defaults && defaults.length > 0) {
-      return defaults as DynamicFAQItem[];
-    }
-    return undefined;
-  }, [benefitData]);
+  // Resolve the category's support contacts from the benefit's selection. The resolver
+  // matches each `contactId` against the plan's LIVE contacts (profile + assignment) and
+  // drops ids that no longer resolve, so the card always reflects the person's current
+  // headshot, email and phone — and a stale id can't render a photo-less phantom card.
+  const supportContactsForFAQ = useMemo(
+    () =>
+      buildFaqSupportContacts({
+        keyContacts: clientData?.keyContacts,
+        supportContacts: benefitData?.supportContacts,
+      }),
+    [benefitData?.supportContacts, clientData?.keyContacts],
+  );
 
-  // Resolve support contacts for this category.
-  const supportContactsForFAQ = useMemo(() => {
-    const rawContacts = Array.isArray(clientData?.keyContacts)
-      ? clientData?.keyContacts
-      : (clientData?.keyContacts as any)?.contacts || [];
-
-    const rawSupportContacts = benefitData?.supportContacts;
-    if (!Array.isArray(rawSupportContacts)) return undefined;
-
-    const enabled = rawSupportContacts.filter((sc: any) => sc.enabled !== false);
-    if (enabled.length === 0) return undefined;
-
-    return enabled.map((sc: any) => {
-      const matched = rawContacts.find((c: any) => c.id === sc.contactId);
-      return {
-        id: sc.contactId,
-        title: sc.title || matched?.name || `${matched?.firstName ?? ""} ${matched?.lastName ?? ""}`.trim() || "Support Contact",
-        description: sc.description || matched?.customRole || matched?.title || "",
-        email: matched?.email || "",
-        phone: matched?.phone || "",
-        phoneExtension: matched?.phoneExtension,
-        headshot: matched?.headshot || undefined,
-      } as FAQContact;
-    });
-  }, [benefitData, clientData?.keyContacts]);
-
+  // The Key Contact chosen for this benefit in Create/Edit Benefit. The banner,
+  // the journey section and the closing row all feature this person, so it is
+  // resolved once and handed to each — see `benefitPrimaryContactId`.
+  const keyContactId = benefitPrimaryContactId(benefitData);
 
   return (
     <div className="min-h-screen w-full">
@@ -175,65 +209,182 @@ export default function HealthInsurancePage() {
         clientId={clientId}
       />
       <main className="w-full">
-        <PortalWelcomeBanner
-          clientData={clientData}
-          profile={profile}
-          brandColor={brandColor}
-          customHeadline={benefitData?.title}
-          customDescription={benefitData?.shortDescription ?? undefined}
-          category="Group Health"
-        />
+        {/* Each region the benefit panel edits carries a blue button, which opens
+            that panel on the section that owns it. The wrappers are `relative`
+            because PortalSectionEditButton is positioned. */}
+        <div className="relative">
+          <PortalWelcomeBanner
+            clientData={clientData}
+            profile={profile}
+            brandColor={brandColor}
+            customHeadline={benefitData?.title}
+            customDescription={benefitData?.shortDescription ?? undefined}
+            category="Group Health"
+            primaryContactId={keyContactId}
+            // A pencil on each editable element of the card, each naming the panel
+            // section that owns it: the copy lives in "Benefit Messaging", the
+            // portrait and the provider logo in "Branding".
+            editTargets={{
+              title: benefitEditAnchor.messaging,
+              description: benefitEditAnchor.messaging,
+              portrait: benefitEditAnchor.keyContactImage,
+              logo: benefitEditAnchor.providerLogo,
+            }}
+            // "Schedule with …" scrolls to the key contact's card below instead of
+            // opening the scheduling URL in another tab.
+            onScheduleClick={() =>
+              scrollToPortalSection(HAVE_QUESTIONS_SECTION_ID)
+            }
+          />
+          <PortalSectionEditButton
+            sectionId={benefitEditAnchor.heroImage}
+            label="Edit header background"
+            className="right-4 top-4"
+          />
+        </div>
 
+        {/* Hidden entirely when the editor's "Show on page" toggle is off. */}
+        {benefitData?.planVideoVisible !== false && (
+          <div className="relative">
+            <BenefitsVideoSection
+              brandColor={brandColor}
+              secondaryColor={secondaryColor}
+              keyContacts={clientData?.keyContacts}
+              category="Group Health"
+              primaryContactId={keyContactId}
+              videoLabel={benefitData?.planVideoLabel ?? undefined}
+              videoThumbnail={benefitData?.planVideoThumbnail ?? undefined}
+              // No plan copy → the section's Group Health defaults fill these in.
+              mainTitle={(benefitData as any)?.journeyHeader || undefined}
+              subtitle={(benefitData as any)?.journeySubtitle || undefined}
+              description={
+                (benefitData as any)?.journeyBodyText ||
+                "Your health and well-being are our priority. Explore our health insurance resources to understand your coverage options, maximize your benefits, and make informed decisions about your medical, dental, and vision care for you and your family."
+              }
+              planVideoUrl={benefitData?.planVideo as string | undefined}
+              // The plan's own no-video image; when unset the section uses the
+              // category's stock image (lib/benefits-video-fallback.ts).
+              planVideoFallbackImage={
+                benefitData?.planVideoFallbackImage ?? undefined
+              }
+              // "Schedule with …" scrolls to this contact's card in "Have Questions?"
+              // rather than opening another tab.
+              onScheduleClick={() =>
+                scrollToPortalSection(HAVE_QUESTIONS_SECTION_ID)
+              }
+              // Videos published to this page from Communications → Webinars, as the
+              // closing rail of this section.
+              webinarsPlacement="health-insurance"
+            />
+            <PortalSectionEditButton
+              sectionId={benefitEditAnchor.video}
+              label="Edit video section"
+              className="right-4 top-4"
+            />
+          </div>
+        )}
 
-        <BenefitsVideoSection
-          brandColor={brandColor}
-          mainTitle={(benefitData as any)?.journeyHeader || "Understanding Your Health Benefits"}
-          subtitle={(benefitData as any)?.journeySubtitle || "Navigate your coverage with confidence."}
-          description={(benefitData as any)?.journeyBodyText || "Your health and well-being are our priority. Explore our health insurance resources to understand your coverage options, maximize your benefits, and make informed decisions about your medical, dental, and vision care for you and your family."}
-          planVideoUrl={benefitData?.planVideo as string | undefined}
-          planVideoFallbackImage={HEALTH_INSURANCE_FALLBACK_IMAGE}
-        />
+        {/* The journey section comes first, then "How Can We Help You Today?" —
+            the header's Login button scrolls to this section. */}
+        <div className="relative">
+          <HowCanWeHelpSection
+            brandColor={brandColor}
+            secondaryColor={secondaryColor}
+            clientId={clientId}
+            category="Group Health"
+            // Plan / Group ID, login URL and provider — the same three fields the
+            // editor panel writes.
+            provider={benefitData?.providerContact ?? null}
+            planIdLabel={planGroupIdLabel || undefined}
+            accountAccessHref={accountAccessHref}
+            topics={topics?.featured}
+            media={planMedia}
+            actionHubPanels={topics?.actionHubPanels}
+            cards={(benefitData as any)?.helpCards ?? undefined}
+            // 3 or 4 cards per row, chosen in the panel's Card Layout section.
+            helpCardColumns={(benefitData as any)?.helpCardColumns ?? null}
+          />
+          <PortalSectionEditButton
+            sectionId={benefitEditAnchor.help}
+            label="Edit how we can help"
+            className="right-4 top-4"
+          />
+        </div>
 
-        {/* Videos published to this page from Communications → Webinars. */}
-        <BenefitsHubWebinarsSection
-          placement="health-insurance"
-          brandColor={brandColor}
-          secondaryColor={secondaryColor}
-        />
+        {/* Quick Answers replaces the FAQ accordion on this hub. It renders nothing at
+            all when the plan has no questions, so the section cannot appear empty. */}
+        <div className="relative">
+          <QuickAnswersSection
+            groups={topics?.groups ?? []}
+            media={planMedia}
+            // Placeholder frame until this hub's placements arrive, so the section
+            // does not materialise after the ones around it.
+            loading={benefitLoading}
+            brandColor={brandColor}
+            secondaryColor={secondaryColor}
+            basePath={`/${clientId}`}
+            actionHubPanels={topics?.actionHubPanels}
+            category="Group Health"
+            // Per-plan values a topic's copy and CTA may name.
+            recordkeeperUrl={accountAccessHref}
+            recordkeeperName={benefitData?.providerContact?.companyName ?? undefined}
+            planSponsorName={clientData?.companyName}
+          />
+          <PortalSectionEditButton
+            sectionId={benefitEditAnchor.quickAnswers}
+            label="Edit quick answers"
+            className="right-4 top-4"
+          />
+        </div>
 
-        <HowCanWeHelpSection
-          brandColor={brandColor}
-          secondaryColor={secondaryColor}
-          clientId={clientId}
-          cards={(benefitData as any)?.helpCards ?? undefined}
-        />
-
-        <FAQSection brandColor={brandColor} secondaryColor={secondaryColor} faqs={faqsForCategory} contacts={supportContactsForFAQ} />
-
-        <PortalMaterialsHero
-          brandColor={brandColor}
-          cardHeading="Group Health Insurance Account Access"
-          category="Group Health"
-          provider={benefitData?.providerContact ?? null}
-        />
-
-        <BenefitDocumentSection
-          brandColor={brandColor}
-          accentColor={secondaryColor}
-          retirementDocs={healthDocs}
-          title="Health Plan Documents & Forms"
-          description="Access all your important health plan documents, forms, and notices in one convenient location."
-          accordionHeaderTitle="Health Plan Documents"
-          loading={loadingDocs}
-        />
+        {/* Documents & Forms — edited in the panel's own "Benefit Documents"
+            section, which writes the plan's library directly. The id is what a
+            successful upload scrolls back to, and `scroll-mt-24` keeps the band's
+            heading clear of the fixed portal header. */}
+        <div
+          id={benefitEditAnchor.documents}
+          className="relative scroll-mt-24"
+        >
+          <BenefitDocumentSection
+            brandColor={brandColor}
+            accentColor={secondaryColor}
+            // The plan's slug: `/api/documents/{id}/view` resolves the owning
+            // advisor from it, and the portal is anonymous.
+            portalClientId={clientId}
+            retirementDocs={healthDocs}
+            title="Health Plan Documents & Forms"
+            description="Access all your important health plan documents, forms, and notices in one convenient location."
+            accordionHeaderTitle="Health Plan Documents"
+            loading={loadingDocs}
+          />
+          <PortalSectionEditButton
+            sectionId={benefitEditAnchor.documents}
+            label="Edit benefit documents"
+            className="right-4 top-4"
+          />
+        </div>
 
         {/* The category's contacts — the same people listed on My Benefits Team,
-            scoped to this benefit (see `supportContactsForFAQ`). */}
-        <HaveQuestions
-          brandColor={brandColor}
-          secondaryColor={secondaryColor}
-          contacts={supportContactsForFAQ}
-        />
+            scoped to this benefit (see `supportContactsForFAQ`). The plan's
+            contacts come along so the section can label this benefit's key
+            contact (the person the banner and the journey section feature). */}
+        <div className="relative">
+          <HaveQuestions
+            brandColor={brandColor}
+            secondaryColor={secondaryColor}
+            contacts={supportContactsForFAQ}
+            // Section 9 of the benefit editor: how this benefit's key contact is drawn.
+            keyContactCardStyle={benefitData?.keyContactCardStyle ?? undefined}
+            keyContacts={clientData?.keyContacts}
+            category="Group Health"
+            primaryContactId={keyContactId}
+          />
+          <PortalSectionEditButton
+            sectionId={benefitEditAnchor.haveQuestions}
+            label="Edit have questions"
+            className="right-4 top-4"
+          />
+        </div>
       </main>
     </div>
   );

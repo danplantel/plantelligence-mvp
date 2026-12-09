@@ -27,6 +27,8 @@ import { BenefitDocumentSection, RetirementDocumentItem } from "@/components/pag
 import { DocumentPreviewModal } from "@/components/pages/documents/components/document-preview-modal";
 import { DocumentEditModal } from "@/components/pages/documents/components/document-edit-modal";
 import { DocumentUploadTab } from "@/components/pages/documents/tabs/document-upload-tab";
+import { HeaderSaveStatus } from "@/components/layout/header-save-status";
+import type { SaveStatus } from "@/components/layout/save-status-badge";
 import { DocumentsCalendarView } from "@/components/pages/documents/views/documents-calendar-view";
 import type {
   Document,
@@ -120,6 +122,20 @@ export default function DocumentsPage() {
   const handleCardLoad = useCallback((docId: string) => {
     setLoadedCards((prev) => { const next = new Set(prev); next.add(docId); return next; });
   }, []);
+  // `DocumentUploadTab` hands back its save handler. Wrap it in an updater so
+  // React stores the handler itself instead of invoking it as a state updater.
+  const handleSaveFunctionReady = useCallback((saveFn: () => Promise<void>) => {
+    // Wrap the uploader's save so the page can report it in the header. The
+    // leave guard calls the same wrapper, so both paths show "Saving…".
+    setUploadSaveFn(() => async () => {
+      setIsSavingUploads(true);
+      try {
+        await saveFn();
+      } finally {
+        setIsSavingUploads(false);
+      }
+    });
+  }, []);
   const [clientFilter, setClientFilter] = useState("all");
   const [selectedDocs, setSelectedDocs] = useState<Set<string>>(new Set());
   const [isDeleting, setIsDeleting] = useState(false);
@@ -162,12 +178,27 @@ export default function DocumentsPage() {
   const [selectedPlan, setSelectedPlan] = useState<string>("");
   const [hasUnsavedUploadChanges, setHasUnsavedUploadChanges] = useState(false);
   const [uploadSaveFn, setUploadSaveFn] = useState<(() => Promise<void>) | null>(null);
+  // The upload component's own write states, surfaced in the header pill.
+  const [isUploadingDocs, setIsUploadingDocs] = useState(false);
+  const [isSavingUploads, setIsSavingUploads] = useState(false);
   const [isTransitioningToDocuments, setIsTransitioningToDocuments] = useState(false);
   const [docPreviews, setDocPreviews] = useState<Record<string, { blobUrl: string; loading: boolean }>>({});
   const [expandedRow, setExpandedRow] = useState<string>("");
   // Re-ordered document ids waiting to be persisted from the Document Preview.
   const [pendingOrderIds, setPendingOrderIds] = useState<string[] | null>(null);
   const [isSavingOrder, setIsSavingOrder] = useState(false);
+
+  // A refresh or tab close is the one exit the navigation guard cannot see.
+  // Staged uploads live only in memory, so warn while they are unsaved.
+  useEffect(() => {
+    if (!hasUnsavedUploadChanges) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [hasUnsavedUploadChanges]);
 
   const leaveGuard = useNavigateAwayGuard({
     enabled: true,
@@ -650,6 +681,21 @@ export default function DocumentsPage() {
     }
   }, [pendingOrderIds, fetchDocuments]);
 
+  /**
+   * What the header reports.
+   *
+   * Both drafts on this page are in-memory: the uploader's staged files and the
+   * Preview tab's reorder. "Unsaved changes" therefore means a refresh would
+   * lose something (the uploads raise a browser prompt for that reason). The
+   * saving branch covers file uploads, the uploader's save, and the order write.
+   */
+  const documentsSaveStatus: { status: SaveStatus; label: string } =
+    isUploadingDocs || isSavingUploads || isSavingOrder
+      ? { status: "saving", label: "Saving…" }
+      : hasUnsavedUploadChanges || orderDirty
+        ? { status: "pending", label: "Unsaved changes" }
+        : { status: "saved", label: "All changes saved" };
+
   const goToUploadTab = () => { setActiveSection("upload"); const url = new URL(window.location.href); url.searchParams.set("section", "upload"); window.history.pushState({}, "", url.toString()); };
   const goToDocumentsSection = () => { setActiveSection("documents"); const url = new URL(window.location.href); url.searchParams.set("section", "documents"); window.history.pushState({}, "", url.toString()); };
 
@@ -687,6 +733,10 @@ export default function DocumentsPage() {
 
   return (
     <div className="p-6">
+      <HeaderSaveStatus
+        status={documentsSaveStatus.status}
+        label={documentsSaveStatus.label}
+      />
       <div className="w-full space-y-6 max-w-4xl mx-auto">
         {expiredDocuments.length > 0 && (
           <Alert variant="destructive"><AlertTriangle className="h-4 w-4" /><AlertTitle>Documents Past Review Date</AlertTitle><AlertDescription>{expiredDocuments.length} document{expiredDocuments.length > 1 ? "s have" : " has"} passed their review date. Please update or remove them.<ul className="mt-2 list-disc list-inside">{expiredDocuments.slice(0, 5).map((doc) => (<li key={doc.id}>{doc.title} - {getExpirationStatus(doc)?.days} day{getExpirationStatus(doc)?.days !== 1 ? "s" : ""} past review date</li>))}{expiredDocuments.length > 5 && <li>...and {expiredDocuments.length - 5} more</li>}</ul></AlertDescription></Alert>
@@ -728,7 +778,8 @@ export default function DocumentsPage() {
                       selectedPlan={selectedPlan}
                       showSaveButton={false}
                       onHasUnsavedChangesChange={setHasUnsavedUploadChanges}
-                      onSaveFunctionReady={setUploadSaveFn}
+                      onSaveFunctionReady={handleSaveFunctionReady}
+                      onUploadingChange={setIsUploadingDocs}
                       onDocumentsAdded={() => {
                         setIsTransitioningToDocuments(true);
                         setActiveSection("documents");

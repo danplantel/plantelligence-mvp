@@ -21,12 +21,33 @@ import {
   Puzzle,
   Users,
   Briefcase,
+  Gift,
+  UserPlus,
 } from "lucide-react";
 import { Headshot } from "@/components/ui/headshot";
 import { BenefitsCategory } from "@/types/new-client-wizard";
 import { cn } from "@/lib/utils";
 import { BrandingImage } from "@/components/ui/branding-image";
 import { getContactCountForCategory } from "@/lib/contact-info";
+import { CUSTOM_BENEFIT_CATEGORY } from "@/lib/benefit-custom-name";
+import {
+  ContactCard,
+  formatContactPhone,
+  type SeatStatus,
+} from "@/components/contacts/contact-card";
+import { Badge } from "@/components/ui/badge";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import {
+  CollaboratorCategoryAccordions,
+  type CollaboratorCategoryGroup,
+} from "@/components/teammates/collaborator-category-accordions";
+import {
+  CollaboratorDetailDialog,
+  type CollaboratorDetailPerson,
+} from "@/components/teammates/collaborator-detail-dialog";
+import { useViewerAccess } from "@/hooks/useViewerAccess";
+import { toast } from "sonner";
+import { GiveTeamSeatDialog } from "@/components/wizard/benefits-steps/give-team-seat-dialog";
 
 // ==================== Types ====================
 
@@ -41,6 +62,29 @@ export interface CategoryExplorerProps {
   onEditMainContact?: () => void;
   /** Called when user wants to edit a specific benefit contact */
   onEditContact?: (category: BenefitsCategory, contact?: any) => void;
+  /**
+   * T5 Part A item 4: "Invite to collaborate" on any existing contact, so an
+   * advisor-filed contact can be handed to the person it describes.
+   */
+  onInviteContact?: (category: BenefitsCategory, contact?: any) => void;
+  /**
+   * T5 Part A item 1, relocated here: invite someone to complete their own
+   * profile. Omitted leaves the Collaborators section out entirely.
+   *
+   * `categoryId` scopes the invite to one benefit category — that is what the
+   * per-category "Add" buttons in the Collaborators section send.
+   */
+  onInviteCollaborator?: (categoryId?: string) => void;
+  /**
+   * Bumped by the caller once it has sent a Collaborator invitation.
+   *
+   * The dialog that sends it belongs to the caller, so this list has no way of knowing an
+   * invite happened — without this it keeps showing whatever it fetched on mount, and a
+   * person invited a moment ago is missing from the very section that invited them (the
+   * assignment exists, and comes back as `state: "invited"` as soon as somebody re-reads).
+   * Benefits step 3 and Edit Client already send the same signal to their lists.
+   */
+  collaboratorsRefreshKey?: number;
 }
 
 // ==================== Constants ====================
@@ -61,13 +105,36 @@ const CATEGORY_ICON: Record<string, React.ComponentType<{ className?: string }>>
   "Third Party Contact": Users,
 };
 
-/** Format a 10-digit phone as (XXX)-XXX-XXXX (e.g. 3333333333 → (333)-333-3333). */
-const formatContactPhone = (phone?: string): string => {
-  const digits = (phone || "").replace(/\D/g, "");
-  const national = digits.length > 10 ? digits.slice(1) : digits;
-  if (national.length !== 10) return phone || "";
-  return `(${national.slice(0, 3)})-${national.slice(3, 6)}-${national.slice(6, 10)}`;
-};
+/**
+ * One plan assignment, as `/api/teammates/plan-assignments` returns it.
+ *
+ * The seat ladder reads only the state fields, but the Collaborators section needs the
+ * identity and the scope too — one response feeds both, so dropping the extra fields here
+ * would mean a second read for the same rows.
+ */
+interface PlanAssignmentRow {
+  assignmentId: string;
+  profileId: string;
+  name: string;
+  email: string;
+  headshot: string | null;
+  /**
+   * The seat's own details. The Collaborators section renders them on the card, so they have to
+   * survive this local shape as well as the server's — see `PlanAssignmentRow` there.
+   */
+  jobTitle?: string | null;
+  phone?: string | null;
+  phoneExtension?: string | null;
+  /** `team_member` for anyone holding a seat — the Collaborators section drops those. */
+  personType: string;
+  companyName?: string | null;
+  role: string;
+  categoryScope: "all" | "selected";
+  categories: string[];
+  state?: string;
+  deactivatedAt?: string | null;
+  inviteDueDate?: string | null;
+}
 
 // ==================== Component ====================
 
@@ -77,13 +144,259 @@ export function CategoryExplorer({
   onContinue,
   onEditMainContact,
   onEditContact,
+  onInviteContact,
+  onInviteCollaborator,
+  collaboratorsRefreshKey = 0,
 }: CategoryExplorerProps) {
-  const { stepData, saveStepDataLocally } = useNewClientWizardStore();
+  const { stepData, saveStepDataLocally, draftClientId } = useNewClientWizardStore();
 
   const contacts = useMemo(
     () => (stepData.keyContacts?.contacts || []) as any[],
     [stepData.keyContacts],
   );
+
+  /* ── Seats (T3/T4) ──────────────────────────────────────────────
+     The same read the Edit Client Key Contacts tab makes, so a card here shows the
+     seat ladder the saved-plan surfaces show: the plan's assignments (looked up by
+     email) plus the organization owner's addresses. A draft with no plan id has
+     nothing to look up, so `seatStatusResolved` settles at true with no seats and the
+     cards fall back to the "Give Team Seat" button. */
+  const [seatCollaborators, setSeatCollaborators] = useState<PlanAssignmentRow[]>([]);
+  const [seatOwnerEmails, setSeatOwnerEmails] = useState<string[]>([]);
+  const [seatStatusResolved, setSeatStatusResolved] = useState(false);
+  const [contactPendingSeat, setContactPendingSeat] = useState<any | null>(null);
+  const [seatRefreshKey, setSeatRefreshKey] = useState(0);
+
+  /* ── Collaborators (T5) ─────────────────────────────────────────
+     Derived from the SAME assignment read the seat ladder uses, so the two can never
+     disagree about who is on the plan. Owner/Admin only for the destructive action and
+     the seat grant; the API enforces that too. */
+  const [selectedCollaborator, setSelectedCollaborator] =
+    useState<CollaboratorDetailPerson | null>(null);
+  const [collaboratorPendingDelete, setCollaboratorPendingDelete] =
+    useState<CollaboratorDetailPerson | null>(null);
+  const [isDeletingCollaborator, setIsDeletingCollaborator] = useState(false);
+  const [resendingProfileId, setResendingProfileId] = useState<string | null>(null);
+  const { canManageTeam } = useViewerAccess();
+
+  useEffect(() => {
+    if (!draftClientId) {
+      setSeatCollaborators([]);
+      setSeatOwnerEmails([]);
+      // Nothing to wait for: without a plan there are no seats to look up.
+      setSeatStatusResolved(true);
+      return;
+    }
+
+    let cancelled = false;
+    // Back to "unknown" on every run, including the refresh that follows a grant.
+    setSeatStatusResolved(false);
+
+    (async () => {
+      try {
+        const response = await fetch(
+          `/api/teammates/plan-assignments?planId=${encodeURIComponent(draftClientId)}`,
+          { cache: "no-store" },
+        );
+        if (!response.ok) {
+          // No access to the plan (or it is gone): show nobody rather than an error.
+          if (!cancelled) {
+            setSeatCollaborators([]);
+            setSeatOwnerEmails([]);
+          }
+          return;
+        }
+        const body = (await response.json().catch(() => ({}))) as {
+          assignments?: PlanAssignmentRow[];
+          ownerEmails?: string[];
+        };
+        if (!cancelled) {
+          setSeatCollaborators(body.assignments ?? []);
+          setSeatOwnerEmails(body.ownerEmails ?? []);
+        }
+      } catch {
+        if (!cancelled) {
+          setSeatCollaborators([]);
+          setSeatOwnerEmails([]);
+        }
+      } finally {
+        if (!cancelled) setSeatStatusResolved(true);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [draftClientId, seatRefreshKey, collaboratorsRefreshKey]);
+
+  const seatOwnerEmailSet = useMemo(
+    () => new Set(seatOwnerEmails.map((address) => address.trim().toLowerCase())),
+    [seatOwnerEmails],
+  );
+  const seatTeammateByEmail = useMemo(() => {
+    const map = new Map<string, PlanAssignmentRow>();
+    for (const person of seatCollaborators) {
+      const address = person.email?.trim().toLowerCase();
+      // First wins: the earliest assignment is the one the invitation was raised against.
+      if (address && !map.has(address)) map.set(address, person);
+    }
+    return map;
+  }, [seatCollaborators]);
+
+  /** What the seat control on a contact card should show. */
+  const seatForContact = (
+    contact: any,
+  ): { status: SeatStatus; inviteDueDate: string | null } => {
+    const email = (contact.email || "").trim().toLowerCase();
+    if (!email) return { status: null, inviteDueDate: null };
+    if (seatOwnerEmailSet.has(email)) return { status: "owner", inviteDueDate: null };
+    const teammate = seatTeammateByEmail.get(email);
+    if (teammate?.deactivatedAt) return { status: "deactivated", inviteDueDate: null };
+    if (teammate?.state === "invited") {
+      return {
+        status: "invited",
+        inviteDueDate: teammate.inviteDueDate
+          ? new Date(teammate.inviteDueDate).toLocaleDateString()
+          : null,
+      };
+    }
+    if (teammate?.state === "active") return { status: "active", inviteDueDate: null };
+    return { status: null, inviteDueDate: null };
+  };
+
+  /**
+   * The Custom Benefit's name, as the advisor gave it.
+   *
+   * In Create Client the "Other Benefits" category IS the plan's Custom benefit: the
+   * contact form asks for the Custom Benefit Name whenever a contact is filed there, and
+   * stores it on the contact as `benefitsCategoryOther`. That name is what the row should
+   * say — "Other Benefits" told the advisor nothing about which benefit they were looking
+   * at. Empty until such a contact exists, so the row falls back to the category label.
+   */
+  const otherBenefitsName = useMemo(() => {
+    for (const contact of contacts as any[]) {
+      const categories: BenefitsCategory[] =
+        contact.benefitsCategories ||
+        (contact.benefitsCategory ? [contact.benefitsCategory] : []);
+      if (!categories.includes("Other Benefits")) continue;
+      const name = String(contact.benefitsCategoryOther || "").trim();
+      if (name) return name;
+    }
+    return "";
+  }, [contacts]);
+
+  /**
+   * The plan's collaborators — everyone assigned to it who holds no seat.
+   *
+   * `state: "contact"` rows are EXCLUDED: the T7 contact mirror gives every Key Contact a
+   * contact-state profile and a Viewer assignment so the Benefits Hub can render from it,
+   * and those are not collaborators — they are the Key Contacts listed above. Keeping them
+   * here is what made creating a Key Contact also add them to this Collaborators section.
+   * Invited (`invited`) and accepted (`active`) people remain.
+   */
+  const planCollaborators = useMemo<CollaboratorDetailPerson[]>(
+    () =>
+      seatCollaborators
+        .filter(
+          (person) =>
+            person.personType !== "team_member" &&
+            person.state !== "contact",
+        )
+        .map((person) => ({
+          assignmentId: person.assignmentId,
+          profileId: person.profileId,
+          name: person.name || person.email,
+          email: person.email,
+          headshot: person.headshot ?? null,
+          // Carried through explicitly — this builder enumerates fields, so anything left out is
+          // dropped here rather than by the card. See `PlanAssignmentRow`.
+          jobTitle: person.jobTitle ?? null,
+          phone: person.phone ?? null,
+          phoneExtension: person.phoneExtension ?? null,
+          companyName: person.companyName ?? null,
+          role: person.role,
+          categoryScope: person.categoryScope,
+          categories: person.categories ?? [],
+          state: person.state,
+          deactivatedAt: person.deactivatedAt ?? null,
+          inviteDueDate: person.inviteDueDate ?? null,
+        })),
+    [seatCollaborators],
+  );
+
+  /** Re-deliver a pending collaborator's invitation — the same PATCH the other lists use. */
+  const resendCollaboratorInvite = useCallback(
+    async (person: CollaboratorDetailPerson) => {
+      setResendingProfileId(person.profileId);
+      try {
+        const response = await fetch(
+          `/api/teammates/team/${encodeURIComponent(person.profileId)}`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "resend_invite" }),
+          },
+        );
+        const body = (await response.json().catch(() => ({}))) as {
+          error?: string;
+          emailSent?: boolean;
+          emailError?: string | null;
+        };
+        if (!response.ok) {
+          toast.error(body.error ?? "Could not resend the invitation");
+          return;
+        }
+        if (body.emailSent) {
+          toast.success(`Invitation re-sent to ${person.email}.`);
+        } else {
+          toast.warning(
+            body.emailError
+              ? `Could not send the invitation: ${body.emailError}`
+              : "The invitation was not sent.",
+          );
+        }
+      } catch {
+        toast.error("Could not resend the invitation");
+      } finally {
+        setResendingProfileId(null);
+      }
+    },
+    [],
+  );
+
+  /**
+   * Remove a collaborator from this plan.
+   *
+   * `DELETE /api/teammates/assignments/:id` is the module's own writer (spec T6 item 1):
+   * access to the plan and its categories ends immediately and the change is audited. The
+   * person's profile survives, so they can be invited again later. Bumping
+   * `seatRefreshKey` re-reads the assignments, which is what redraws this section.
+   */
+  const deleteCollaboratorFromPlan = async (person: CollaboratorDetailPerson) => {
+    setIsDeletingCollaborator(true);
+    try {
+      const response = await fetch(
+        `/api/teammates/assignments/${encodeURIComponent(person.assignmentId)}`,
+        { method: "DELETE" },
+      );
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        toast.error(body.error ?? "Could not remove the collaborator");
+        return;
+      }
+      toast.success(`${person.name} was removed from this plan.`);
+      setSelectedCollaborator((current) =>
+        current?.assignmentId === person.assignmentId ? null : current,
+      );
+      setSeatRefreshKey((key) => key + 1);
+    } catch {
+      toast.error("Could not remove the collaborator");
+    } finally {
+      setIsDeletingCollaborator(false);
+    }
+  };
 
   const companyContactCount = useMemo(
     () => getContactCountForCategory(contacts, "Company / Plan Sponsor"),
@@ -236,6 +549,55 @@ export function CategoryExplorer({
     ];
   }, [initialMainContactCategory]);
 
+  /**
+   * The Collaborators accordion set: the same categories, in the same order, that the
+   * contacts above are grouped by — minus "External HR / Administrator", since nobody is
+   * invited to collaborate on the external HR contact.
+   */
+  const collaboratorCategoryGroups = useMemo<CollaboratorCategoryGroup[]>(() => {
+    const groups: CollaboratorCategoryGroup[] = orderedCategories
+      .filter(
+        (category) =>
+          category !== "Third Party Contact" &&
+          category !== "Company / Plan Sponsor",
+      )
+      .map((category) => {
+        const Icon = CATEGORY_ICON[String(category)];
+        return {
+          id: String(category),
+          // "Other Benefits" is the Custom benefit's row, so it carries the advisor's own
+          // name for that benefit rather than the generic category label.
+          label:
+            String(category) === "Other Benefits" && otherBenefitsName
+              ? otherBenefitsName
+              : CATEGORY_LABEL[String(category)] ?? String(category),
+          icon: Icon ? <Icon className="w-5 h-5 text-accent-blue" /> : null,
+        };
+      });
+
+    // A Custom benefit is STORED under the "Company / Plan Sponsor" key — the Custom hub's
+    // — with the advisor's own name for the benefit written beside it. So there is no
+    // Company / Plan Sponsor group: only a Custom Benefits one, and only while somebody
+    // actually holds that key.
+    const hasCustomKey = planCollaborators.some((person) =>
+      person.categories.some(
+        (category) =>
+          category.trim().toLowerCase() ===
+          CUSTOM_BENEFIT_CATEGORY.toLowerCase(),
+      ),
+    );
+    if (hasCustomKey) {
+      groups.push({
+        id: "custom",
+        label: "Custom Benefits",
+        icon: <Gift className="w-5 h-5 text-accent-blue" />,
+        match: [CUSTOM_BENEFIT_CATEGORY],
+        prefill: CUSTOM_BENEFIT_CATEGORY,
+      });
+    }
+    return groups;
+  }, [orderedCategories, planCollaborators, otherBenefitsName]);
+
   // Auto-assign primary for benefit categories that have exactly one contact.
   // A sole contact in a category is automatically marked as primary.
   useEffect(() => {
@@ -367,6 +729,7 @@ export function CategoryExplorer({
     [contacts],
   );
 
+
   // Get display name for a contact
   const getContactDisplayName = useCallback((contact: any): string => {
     if (contact.contactType === "team_support") {
@@ -380,8 +743,7 @@ export function CategoryExplorer({
 
   // Delete a contact
   const handleDeleteContact = useCallback(
-    (contactId: string, e: React.MouseEvent) => {
-      e.stopPropagation();
+    (contactId: string) => {
       const updatedContacts = contacts.filter(
         (c: any) => c.id !== contactId,
       );
@@ -505,7 +867,7 @@ export function CategoryExplorer({
       )}
 
       {/* Header */}
-      <div className="text-center space-y-2 max-w-2xl">
+      <div className="text-center space-y-2 max-w-3xl">
         <h2 className="text-2xl font-semibold text-gray-900 dark:text-gray-100">
           Add contacts for specific benefit categories.
         </h2>
@@ -522,7 +884,7 @@ export function CategoryExplorer({
 
       {/* Main Contact Section — shows Plan Sponsor (if chosen) or the first contact (Someone Else) */}
       {mainContacts.length > 0 && (
-        <div className="w-full max-w-2xl">
+        <div className="w-full max-w-6xl">
           <div className="flex items-center gap-2 mb-1">
             <Building2 className="w-6 h-6 text-accent-blue" />
             <span className="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">
@@ -610,7 +972,7 @@ export function CategoryExplorer({
                       type="button"
                       variant="ghost"
                       size="sm"
-                      onClick={(e) => handleDeleteContact(contact.id, e)}
+                      onClick={() => handleDeleteContact(contact.id)}
                       className="h-8 w-8 p-0 rounded-full text-red-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20"
                       title={`Delete ${name}`}
                     >
@@ -625,7 +987,7 @@ export function CategoryExplorer({
       )}
 
       {/* Benefit Categories Section Header */}
-      <div className="w-full max-w-2xl">
+      <div className="w-full max-w-6xl">
         <div className="flex items-center justify-between mb-1">
           <div className="flex items-center gap-2">
             <span className="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">
@@ -644,13 +1006,16 @@ export function CategoryExplorer({
       </div>
 
       {/* Expandable Category Rows */}
-      <div className="w-full max-w-2xl space-y-2">
+      <div className="w-full max-w-6xl space-y-2">
         {orderedCategories.map((category) => {
           const count = getCategoryStatus(category);
           const isCovered = count > 0;
           const isExpanded = expandedCategories.has(category);
           const categoryContacts = getContactsForCategory(category);
-          const displayLabel = CATEGORY_LABEL[category] || category;
+          const displayLabel =
+            category === "Other Benefits" && otherBenefitsName
+              ? otherBenefitsName
+              : CATEGORY_LABEL[category] || category;
 
           return (
             <div
@@ -735,130 +1100,43 @@ export function CategoryExplorer({
                 </div>
               </button>
 
-              {/* Expanded Contact List */}
+              {/* Expanded Contact List — the SAME grid cards the Edit Client Key Contacts
+                  tab renders, seat ladder included. */}
               {isExpanded && (
-                <div className="border-t border-gray-100 dark:border-gray-700 divide-y divide-gray-100 dark:divide-gray-700">
+                <div className="border-t border-gray-100 dark:border-gray-700 bg-white dark:bg-gray-800 px-4 py-3">
                   {categoryContacts.length > 0 ? (
-                    categoryContacts.map((contact: any) => {
-                      const name = getContactDisplayName(contact);
-                      const companyName = contact.companyName || contact.organization || "";
-                      const email = contact.email || "";
-                      const phone = contact.phone || "";
-                      const formattedPhone = formatContactPhone(phone);
-
-                      return (
-                        <div
-                          key={contact.id}
-                          className="flex items-center justify-between px-4 py-2.5 bg-white dark:bg-gray-800"
-                        >
-                          <div className="flex items-center gap-3 min-w-0 flex-1">
-                            {contact.contactType === "team_support" &&
-                            (contact.companyLogo || contact.logo) ? (
-                              <div className="w-7 h-7 rounded-full overflow-hidden bg-white dark:bg-gray-800 flex items-center justify-center flex-shrink-0 border border-gray-100 dark:border-gray-600">
-                                <BrandingImage
-                                  src={contact.companyLogo || contact.logo || ""}
-                                  alt={name}
-                                  className="w-full h-full object-contain p-0.5"
-                                />
-                              </div>
-                            ) : contact.headshot ? (
-                              <div className="w-7 h-7 rounded-full overflow-hidden flex-shrink-0">
-                                <Headshot src={contact.headshot} alt={name} />
-                              </div>
-                            ) : (
-                              <div className="w-7 h-7 rounded-full bg-gray-100 dark:bg-gray-700 flex items-center justify-center flex-shrink-0">
-                                <User className="w-3.5 h-3.5 text-gray-500 dark:text-gray-400" />
-                              </div>
-                            )}
-                            <div className="flex flex-col min-w-0">
-                              <span className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">
-                                {name}
-                              </span>
-                              <div className="flex items-center gap-3 text-xs text-gray-400 dark:text-gray-500">
-                                {companyName && category === "Third Party Contact" && (
-                                  <span className="flex items-center gap-1 truncate max-w-[120px]">
-                                    <Building2 className="w-3 h-3 flex-shrink-0" />
-                                    {companyName}
-                                  </span>
-                                )}
-                                {email && (
-                                  <span className="flex items-center gap-1 truncate">
-                                    <Mail className="w-3 h-3 flex-shrink-0" />
-                                    {email}
-                                  </span>
-                                )}
-                                {formattedPhone && (
-                                  <span className="flex items-center gap-1">
-                                    <Phone className="w-3 h-3 flex-shrink-0" />
-                                    {formattedPhone}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2 flex-shrink-0 ml-2">
-                            {/* Primary toggle */}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleSetPrimary(contact.id, category);
-                              }}
-                              className={cn(
-                                "flex items-center gap-1 px-1.5 py-1 rounded text-xs transition-colors",
-                                contact.isPrimaryOverall || contact.isPrimary
-                                  ? "text-amber-500 hover:text-amber-600"
-                                  : "text-gray-300 hover:text-gray-400 dark:text-gray-600 dark:hover:text-gray-400",
-                              )}
-                              title={
-                                contact.isPrimaryOverall || contact.isPrimary
-                                  ? "Primary contact"
-                                  : "Mark as primary"
-                              }
-                            >
-                              <Star
-                                className={cn(
-                                  "w-3.5 h-3.5",
-                                  (contact.isPrimaryOverall || contact.isPrimary) && "fill-amber-500",
-                                )}
-                              />
-                            </button>
-                            {onEditContact && (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleEditContact(category, contact);
-                                }}
-                                className="h-7 px-1.5 text-xs text-accent-blue hover:text-accent-blue/80 hover:bg-accent-blue/10 rounded-md"
-                                title={`Edit ${name}`}
-                              >
-                                <Pencil className="w-3 h-3 mr-1" />
-                                Edit
-                              </Button>
-                            )}
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={(e) => handleDeleteContact(contact.id, e)}
-                              className="h-7 w-7 p-0 rounded-full text-red-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20"
-                              title={`Delete ${name}`}
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </Button>
-                          </div>
-                        </div>
-                      );
-                    })
-                  ) : (
-                    <div className="px-4 py-4 text-center bg-white dark:bg-gray-800">
-                      <p className="text-xs text-gray-400 dark:text-gray-500">
-                        No contacts added yet.
-                      </p>
+                    <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      {categoryContacts.map((contact: any) => {
+                        const seat = seatForContact(contact);
+                        return (
+                          <ContactCard
+                            key={contact.id}
+                            contact={contact}
+                            isPrimary={!!(contact.isPrimaryOverall || contact.isPrimary)}
+                            seatStatus={seat.status}
+                            seatStatusResolved={seatStatusResolved}
+                            inviteDueDate={seat.inviteDueDate}
+                            onTogglePrimary={() => handleSetPrimary(contact.id, category)}
+                            onEdit={
+                              onEditContact
+                                ? () => handleEditContact(category, contact)
+                                : undefined
+                            }
+                            onInvite={
+                              onInviteContact
+                                ? () => onInviteContact(category, contact)
+                                : undefined
+                            }
+                            onDelete={() => handleDeleteContact(contact.id)}
+                            onGiveSeat={() => setContactPendingSeat(contact)}
+                          />
+                        );
+                      })}
                     </div>
+                  ) : (
+                    <p className="text-center text-xs text-gray-400 dark:text-gray-500 py-4">
+                      No contacts added yet.
+                    </p>
                   )}
                 </div>
               )}
@@ -867,6 +1145,124 @@ export function CategoryExplorer({
         })}
 
       </div>
+
+      {/* ── Collaborators ────────────────────────────────────────────────────
+          The invite used to sit on the first prompt as a third option beside
+          "Company / Plan Sponsor" and "Someone Else", where it read as another
+          kind of contact. It is not one: a collaborator is someone handed access
+          so they can complete their own profile, so it gets its own section. */}
+      {onInviteCollaborator && (
+        <div className="w-full max-w-6xl">
+          <div className="flex flex-wrap items-center gap-2 mb-1">
+            <UserPlus className="w-6 h-6 shrink-0 text-accent-blue" />
+            <span className="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">
+              Collaborators
+            </span>
+            <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
+              {planCollaborators.length}
+            </Badge>
+          </div>
+          <p className="text-xs text-gray-400 dark:text-gray-500 mb-3">
+            Give someone access to this plan so they can fill in their own details.
+            No seat is used. Grouped by the same benefit categories the contacts
+            above use.
+          </p>
+          {planCollaborators.length > 0 ? (
+            <CollaboratorCategoryAccordions
+              collaborators={planCollaborators}
+              categories={collaboratorCategoryGroups}
+              onAddToCategory={(categoryId) => onInviteCollaborator(categoryId)}
+              onOpen={(person) => setSelectedCollaborator(person)}
+              onEdit={(person) => setSelectedCollaborator(person)}
+              onDelete={
+                canManageTeam
+                  ? (person) => setCollaboratorPendingDelete(person)
+                  : undefined
+              }
+              onResendInvite={
+                canManageTeam
+                  ? (person) => void resendCollaboratorInvite(person)
+                  : undefined
+              }
+              resendingProfileId={resendingProfileId}
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => onInviteCollaborator()}
+              className="group w-full flex items-center justify-between gap-3 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-4 py-3 text-left transition-colors hover:border-accent-blue hover:bg-accent-blue/5 dark:hover:bg-gray-700/50"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <span className="w-10 h-10 rounded-full bg-gray-100 dark:bg-gray-700 flex items-center justify-center flex-shrink-0">
+                  <UserPlus className="w-5 h-5 text-accent-blue" />
+                </span>
+                <span className="flex flex-col min-w-0">
+                  <span className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+                    Invite Collaborator to Complete Profile
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    They fill in their own details — free, and no seat used
+                  </span>
+                </span>
+              </span>
+              <ArrowRight className="w-4 h-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-1" />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* "Give Team Seat" — promotes a Key Contact into a paid Team Member seat, the same
+          dialog and endpoint the Edit Client / Edit Benefit contacts use. */}
+      <GiveTeamSeatDialog
+        contact={contactPendingSeat}
+        onOpenChange={(open) => {
+          if (!open) setContactPendingSeat(null);
+        }}
+        onGranted={() => setSeatRefreshKey((key) => key + 1)}
+        planId={draftClientId || ""}
+      />
+
+      {/* A Collaborator card opens this: who they are, plus — for an Owner or Admin — the
+          ability to give them a Team seat on this organization. The same modal and seat
+          dialog Edit Client / Edit Benefit use. */}
+      <CollaboratorDetailDialog
+        person={selectedCollaborator}
+        onOpenChange={(open) => {
+          if (!open) setSelectedCollaborator(null);
+        }}
+        planId={draftClientId || ""}
+        canManageSeats={canManageTeam}
+        onGranted={() => setSeatRefreshKey((key) => key + 1)}
+      />
+
+      {/* Removing a collaborator from the plan — confirmed first, because access ends
+          immediately and re-inviting issues a new assignment rather than restoring this
+          one. Radix portals the dialog, so this position is locality only. */}
+      <ConfirmDialog
+        open={!!collaboratorPendingDelete}
+        onOpenChange={(open) => {
+          if (!open && !isDeletingCollaborator) {
+            setCollaboratorPendingDelete(null);
+          }
+        }}
+        onConfirm={async () => {
+          if (collaboratorPendingDelete) {
+            await deleteCollaboratorFromPlan(collaboratorPendingDelete);
+          }
+          setCollaboratorPendingDelete(null);
+        }}
+        title="Remove this collaborator?"
+        description={
+          collaboratorPendingDelete
+            ? `${collaboratorPendingDelete.name} will lose access to this plan and its benefit categories right away. You can invite them again later.`
+            : ""
+        }
+        confirmText="Yes, remove"
+        cancelText="No, keep"
+        variant="destructive"
+        isLoading={isDeletingCollaborator}
+        loadingText="Removing..."
+      />
 
       {/* Navigation is handled by the bottom bar (Previous/Next buttons) */}
 

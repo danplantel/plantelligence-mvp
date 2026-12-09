@@ -10,6 +10,8 @@ interface DocumentUploadTabProps {
   onDocumentsSaved?: () => void;
   onSaveFunctionReady?: (saveFn: () => Promise<void>) => void;
   onDocumentsAdded?: () => void;
+  /** True while files are uploading — lets the page report the write in its header. */
+  onUploadingChange?: (isUploading: boolean) => void;
 }
 
 export function DocumentUploadTab({
@@ -19,6 +21,7 @@ export function DocumentUploadTab({
   onDocumentsSaved,
   onSaveFunctionReady,
   onDocumentsAdded,
+  onUploadingChange,
 }: DocumentUploadTabProps) {
   if (!selectedPlan) {
     return (
@@ -46,6 +49,7 @@ export function DocumentUploadTab({
       onSave={onDocumentsSaved}
       onSaveFunctionReady={onSaveFunctionReady}
       onDocumentsAdded={onDocumentsAdded}
+      onUploadingChange={onUploadingChange}
     />
   );
 }

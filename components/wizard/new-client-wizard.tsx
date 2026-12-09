@@ -17,7 +17,10 @@ import {
   setWizardTransitionActive,
 } from "@/lib/new-client-wizard-store";
 import { isDuplicatePlanNameError } from "@/lib/duplicate-plan-name-error";
+import { hasReachableMethod } from "@/lib/contact-form-copy";
 import { DuplicatePlanNameDialog } from "@/components/wizard/duplicate-plan-name-dialog";
+import { CommentAnchor } from "@/components/comments/comment-anchor";
+import { useCommentSurface } from "@/components/comments/comment-mode-provider";
 import { validateNewClientCurrentStepV2 } from "@/lib/new-client-wizard-validation-v2";
 import { toast } from "sonner";
 
@@ -66,6 +69,15 @@ export function NewClientWizard({
     resolveDuplicatePlanSaveAsNew,
   } = useNewClientWizardStore();
 
+  // Comments: available once the wizard has persisted a Draft client row — there is no
+  // id to anchor a thread to before that, so the toggle appears when the draft exists.
+  const draftClientId = useNewClientWizardStore((s) => s.draftClientId);
+  useCommentSurface(
+    draftClientId
+      ? { clientId: draftClientId, targetType: "plan", persisted: true }
+      : null,
+  );
+
   // Contacts for Step 3 — gate the Next button until at least one contact exists
   const contactsOnStep3 = stepData.keyContacts?.contacts || [];
   const hasStep3Contact = currentStep === 3 ? contactsOnStep3.length > 0 : true;
@@ -75,14 +87,30 @@ export function NewClientWizard({
     (stepData as any)?.step3SubStep?.step3SubStep ||
     (stepData as any)?.step3SubStep;
 
-  // Next is enabled for all Step 3 slides — navigation is delegated to the
-  // bottom bar (Previous/Next). Each slide's own buttons have been removed.
-  const isNextEnabled = currentStep === 3 ? true : hasStep3Contact;
-
   // Step 3, slide 1 is the contact form. Its bottom-bar action saves the contact
   // (the slide listens for `step3SaveContactRequest`), so label the button
   // accordingly instead of the generic "Next".
   const isContactFormSlide = currentStep === 3 && step3SlideIndex === 1;
+
+  // Next is enabled for all Step 3 slides — navigation is delegated to the
+  // bottom bar (Previous/Next). Each slide's own buttons have been removed.
+  //
+  // The contact form is the exception: saving a contact is gated on the card
+  // actually showing a way to reach it — the email, the phone, or the CTA button
+  // (see lib/contact-form-copy). Disabling the button here, rather than only
+  // failing validation, matches the contact dialogs, whose Save button is gated
+  // the same way.
+  const step3bForGate = (stepData as any)?.step3b || {};
+  const isNextEnabled =
+    currentStep === 3
+      ? isContactFormSlide
+        ? hasReachableMethod({
+            displayEmail: step3bForGate.displayEmail,
+            displayPhone: step3bForGate.displayPhone,
+            enableContactButton: step3bForGate.enableContactButton,
+          })
+        : true
+      : hasStep3Contact;
   // "Save Contact" wins over the scroll hint so the label always describes what
   // the click does (the contact form is long, so the scroll gate would otherwise
   // replace the label).
@@ -342,7 +370,12 @@ export function NewClientWizard({
             organizationType: "Organization Type",
             missionHeadline: "Mission Headline",
             missionBody: "Mission Statement",
-            heroHeaderUrl: "Background Header Image",
+            heroHeaderUrl: "Hero Banner Image",
+            // Brand-image slots, named the way their cards are titled — otherwise a
+            // missing image reports as the raw `brandImages.header` field key.
+            "brandImages.header": "Hero Banner Image",
+            "brandImages.thumbnail": "Featured Image",
+            "brandImages.secondaryBanner": "Page Image Header",
             heroTitle: "Hero Title",
             heroDescription: "Hero Description",
             headline: "Headline",
@@ -556,18 +589,40 @@ export function NewClientWizard({
       />
       <div className="mx-10 py-4">
         <div ref={contentRef} className="mb-12">
-          {children}
+          <CommentAnchor
+            sectionKey={`step-${currentStep}`}
+            label={`Step ${currentStep}`}
+          >
+            {children}
+          </CommentAnchor>
         </div>
 
         <div
           className="fixed bottom-0 bg-background border-t z-50 dark:border-gray-700"
           style={{
             left: "var(--sidebar-width, 0)",
-            width: "calc(100% - var(--sidebar-width, 0))",
+            // The right inset clears whichever rail is open — Comments and Messages share this
+            // column, and neither may sit over the wizard's own Cancel / Next bar.
+            width:
+              "calc(100% - var(--sidebar-width, 0) - max(var(--comments-inset, 0px), var(--messages-inset, 0px)))",
             transition: "left 200ms ease-in-out, width 200ms ease-in-out",
           }}
         >
-          <div className="mx-10">
+          <div
+            className="mx-10"
+            // Clear the Editing Panel's reserved column on the step that reserves
+            // one (Create Plan step 2 → `usePreviewEditorLayout` sets
+            // `--editor-inset`).
+            //
+            // The panel is fixed and painted above this bar, and on that step it is
+            // seated *beside* the sidebar rather than pushing everything aside, so
+            // without this the bar's left-hand control sat underneath it — Previous
+            // was the button the panel covered, leaving only Next visible. Same
+            // contract as the Benefits wizard (components/wizard/benefits-wizard.tsx).
+            // Steps that widen `--sidebar-width` instead never set `--editor-inset`,
+            // so this stays 0 for them.
+            style={{ paddingLeft: "var(--editor-inset, 0px)" }}
+          >
             <Card className="shadow-none border-0">
               <CardContent className="flex justify-between items-center p-4 relative">
                 <LoadingButton
@@ -584,7 +639,9 @@ export function NewClientWizard({
                 </LoadingButton>
 
                 <div className="flex gap-3">
-                  {/* Next/Complete button */}
+                  {/* Next/Complete button. Saving happens automatically (the
+                      header status pill reports it), so there is no Save Draft
+                      button here. */}
                   {isLastStep ? (
                     <LoadingButton
                       size="lg"

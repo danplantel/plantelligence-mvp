@@ -15,8 +15,10 @@ import { cn } from "@/lib/utils";
 import {
   TYPOGRAPHY_THEMES,
   TYPOGRAPHY_THEME_LIST,
+  getPortalShapeCssVars,
   getTypographyCssVars,
   isTypographyThemeId,
+  portalRadiusValue,
   resolveTypographyTheme,
   type TypographyThemeId,
 } from "@/lib/typography-themes";
@@ -141,9 +143,13 @@ export function TypographySection({
           <TypeIcon className="w-5 h-5 text-accent-blue" />
           {title}
         </CardTitle>
+        {/* The section's whole contract, stated once at the top: fonts, the
+            corner style, and the surfaces that follow it — the key contact photo
+            included, which is the only shape that flips between a circle and a
+            square. */}
         <p className="text-sm text-muted-foreground dark:text-gray-400">
           {description ??
-            "Choose a style for this plan's portal. The headline and body fonts change together across every page."}
+            "Choose a style for this plan's portal. The headline and body fonts change together across every page, and each theme sets the portal's corner style — Classic and Contemporary are sharp, Modern and Editorial are rounded — so buttons, navigation, form labels and the key contact photo follow it too. Other interface text always uses Outfit regardless of the theme."}
         </p>
       </CardHeader>
       <CardContent>
@@ -234,8 +240,14 @@ export function TypographySection({
         >
           {TYPOGRAPHY_THEME_LIST.map((theme) => {
             const isSelected = selectedId === theme.id;
-            // Activate this theme's fonts for the preview subtree only.
-            const previewVars = getTypographyCssVars(theme.id);
+            // Activate this theme's fonts AND corner treatment for the whole card,
+            // so the example's OWN edges show the shape — not just the sample
+            // inside it. Each card is a `<button>`, so without this every card wore
+            // the host's radius and the Sharp ones still looked rounded.
+            const previewVars = {
+              ...getTypographyCssVars(theme.id),
+              ...getPortalShapeCssVars(theme.id),
+            };
 
             return (
               <button
@@ -244,6 +256,16 @@ export function TypographySection({
                 onClick={() => onChange(theme.id)}
                 aria-pressed={isSelected}
                 aria-label={`${theme.label} typography theme`}
+                // The card's own edge (xl) is stated inline as well as by
+                // `rounded-xl`: the utility reads `--portal-radius`, but a stray
+                // stylesheet can re-pin a radius class, and this example must always
+                // demonstrate its theme.
+                style={
+                  {
+                    ...previewVars,
+                    borderRadius: portalRadiusValue(1.5),
+                  } as React.CSSProperties
+                }
                 className={cn(
                   "relative flex flex-col gap-3 rounded-xl border-2 p-4 text-left transition-all",
                   // Keyboard focus ring — visible in both light and dark themes
@@ -255,10 +277,23 @@ export function TypographySection({
                     : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:hover:border-gray-500 dark:hover:bg-gray-700/40",
                 )}
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold text-gray-900 dark:text-gray-100">
-                    {theme.label}
-                  </span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate text-sm font-semibold text-gray-900 dark:text-gray-100">
+                      {theme.label}
+                    </span>
+                    {/* The theme's corner language, at a glance. */}
+                    <span
+                      className="shrink-0 rounded-full border border-gray-300 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.08em] text-gray-600 dark:border-gray-600 dark:text-gray-300"
+                      title={
+                        theme.shape === "sharp"
+                          ? "Square corners (0 radius)"
+                          : "Subtly rounded corners"
+                      }
+                    >
+                      {theme.shape === "sharp" ? "Sharp" : "Rounded"}
+                    </span>
+                  </div>
                   {isSelected && (
                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-accent-blue text-white">
                       <Check className="h-3 w-3" />
@@ -266,10 +301,13 @@ export function TypographySection({
                   )}
                 </div>
 
-                {/* Live preview — rendered in this theme's fonts. */}
+                {/* Live preview — rendered in this theme's fonts, inside the
+                    card's scoped `--portal-radius`, so the sample surface and its
+                    button inherit the same sharp/round treatment as the card. Both
+                    radii are also stated inline (lg / md) for the same reason. */}
                 <div
                   className="rounded-lg border border-gray-100 bg-white px-3 py-3 dark:border-gray-700 dark:bg-gray-900/60"
-                  style={previewVars as React.CSSProperties}
+                  style={{ borderRadius: portalRadiusValue(1) }}
                 >
                   <p
                     className="text-[22px] leading-tight font-semibold text-gray-900 dark:text-gray-100"
@@ -287,7 +325,12 @@ export function TypographySection({
                   {/* UI sample — always Outfit via --font-ui. */}
                   <span
                     className="mt-3 inline-flex rounded-md bg-accent-blue px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-white"
-                    style={{ fontFamily: theme.ui }}
+                    style={{
+                      fontFamily: theme.ui,
+                      // Square under a sharp theme, softly rounded under a round
+                      // one — the sample button follows the card's theme.
+                      borderRadius: portalRadiusValue(0.75),
+                    }}
                   >
                     View Details
                   </span>
@@ -306,16 +349,17 @@ export function TypographySection({
                     </span>{" "}
                     {theme.bodyName}
                   </p>
+                  <p className="text-[11px] text-muted-foreground dark:text-gray-400">
+                    <span className="font-medium text-gray-700 dark:text-gray-300">
+                      Corners:
+                    </span>{" "}
+                    {theme.shape === "sharp" ? "Sharp" : "Rounded"}
+                  </p>
                 </div>
               </button>
             );
           })}
         </div>
-
-        <p className="mt-3 text-xs text-muted-foreground dark:text-gray-400">
-          Buttons, navigation, form labels, and other interface elements always
-          use Outfit regardless of the selected theme.
-        </p>
       </CardContent>
     </Card>
   );

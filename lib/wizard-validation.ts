@@ -1,5 +1,8 @@
 import { z } from "zod";
 import { OrganizationType, TeamSize, ServiceType, LicenseType, BenefitType } from "@/types/wizard";
+import { normalizeOrganizationType } from "@/config/onboarding/organization-types";
+import { normalizeTeamSize } from "@/config/onboarding/team-sizes";
+import { normalizePhoneNumber } from "@/lib/phone-utils";
 
 /**
  * Extract field names from error message for destructive styling
@@ -240,11 +243,12 @@ export const userSetupSchema = z.object({
   phone: z.string()
     .min(1, "Phone number is required")
     .refine((phone) => {
-      // Remove all non-digit characters
-      const digits = phone.replace(/\D/g, '');
+      // Normalize EXACTLY like the phone field does: formatting, a "+1" country code and
+      // an appended extension all disappear, so a value the advisor can see is correct
+      // ("(213) 588-8888") is never rejected for its raw character count.
+      const national = normalizePhoneNumber(phone);
       // Accept 7-10 digits (US number, no country code)
-      const isValid = digits.length >= 7 && digits.length <= 10;
-      return isValid;
+      return national.length >= 7 && national.length <= 10;
     }, {
       message: "Please enter a valid phone number (7-10 digits)"
     }),
@@ -315,9 +319,19 @@ export const validateCurrentStep = async (step: number, stepData: any) => {
     switch (step) {
       case 1:
         // Step 1: User Profile and Team Size are required
-        // Check if we have the required data in stepData
-        const clientProfile = stepData.clientProfile;
-        const teamSize = stepData.teamSize;
+        // Fold retired ids (pre-migration rows / stale cache) into the current
+        // vocabulary before validating, so nativeEnum never rejects a value the
+        // app would otherwise accept.
+        const clientProfile = {
+          ...stepData.clientProfile,
+          organizationType: normalizeOrganizationType(
+            stepData.clientProfile?.organizationType,
+          ),
+        };
+        const teamSize = {
+          ...stepData.teamSize,
+          teamSize: normalizeTeamSize(stepData.teamSize?.teamSize),
+        };
         
         
         const step1Errors: string[] = [];
@@ -499,12 +513,12 @@ export const validateCurrentStep = async (step: number, stepData: any) => {
             validateUserSetup(cleanUserSetup);
           }
         
-          if (stepData.employerScope) {
-            validateEmployerScope(stepData.employerScope);
-          }
-          if (stepData.teamMembers) {
-            validateTeamMembers(stepData.teamMembers);
-          }
+          // Step 4 owns the user-setup fields ONLY. `employerScope` and
+          // `teamMembers` are validated by their own surfaces. Running them here
+          // made a RESUMED draft fail with the generic "complete all required
+          // fields" toast for data that is loaded from the server but never
+          // rendered (or fixable) on this step — while a fresh pass, where those
+          // records do not exist yet, validated fine.
         
           if (step4Errors.length > 0) {
             throw new Error(`Please complete the following fields: ${step4Errors.join(", ")}`);

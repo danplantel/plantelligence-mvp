@@ -5,6 +5,15 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { getToken } from "next-auth/jwt";
+import {
+  getAppHost,
+  getAppOrigin,
+  getMarketingOrigin,
+  isMarketingAssetPath,
+  isMarketingHost,
+  isWwwMarketingHost,
+  requestHostFromHeaders,
+} from "@/lib/marketing/host";
 
 // App routes that require auth + onboarding completion. Portal pages live at
 // the root-level /{slug} (the (portal) route group) and are excluded here.
@@ -14,6 +23,10 @@ const APP_ROUTES = [
   "/benefits",
   "/new-benefits",
   "/edit-benefit",
+  // The Employee Resources hub's dashboard index, plus its plan-scoped editor
+  // (`/employee-resources/[planId]`). Without this entry the path would be
+  // mistaken for a `(portal)` plan slug and served without a session check.
+  "/employee-resources",
   "/settings",
   "/documents",
   "/communications",
@@ -30,8 +43,15 @@ function isPathOrChild(pathname: string, route: string): boolean {
 
 export default async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
+  const requestHost = requestHostFromHeaders(req.headers);
 
-  const response = NextResponse.next();
+  // `x-pathname` lets app/layout.tsx tell the marketing root apart from the app
+  // and portal pages. It has to be forwarded on the *request* (the response
+  // header alone is not visible to server components).
+  const requestHeaders = new Headers(req.headers);
+  requestHeaders.set("x-pathname", pathname);
+
+  const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("x-pathname", pathname);
 
   // Let static/public assets through (e.g. /logo.png) — they're never an app
@@ -39,6 +59,47 @@ export default async function middleware(req: NextRequest) {
   if (/\.[a-zA-Z0-9]+$/.test(pathname)) {
     return response;
   }
+
+  // ── Public marketing site (plantel.ai) ─────────────────────────────────
+  // The marketing site is served by this same deployment but owns its own
+  // origin. `/` is the landing page there; every app or portal path belongs on
+  // the app origin. The two origins are allowed to be the same host so a local
+  // preview can exercise both without redirect loops.
+  if (isMarketingHost(requestHost)) {
+    const isMarketingAsset = isMarketingAssetPath(pathname);
+
+    // One canonical marketing origin: `www.` never serves content itself.
+    if (isWwwMarketingHost(requestHost)) {
+      const targetOrigin =
+        pathname === "/" || isMarketingAsset
+          ? getMarketingOrigin()
+          : getAppOrigin();
+      return NextResponse.redirect(
+        new URL(`${pathname}${req.nextUrl.search}`, targetOrigin),
+        308,
+      );
+    }
+
+    const sameHost = getAppHost() === requestHost;
+
+    // App routes and portal slugs are not duplicated on the marketing host.
+    if (pathname !== "/" && !isMarketingAsset && !sameHost) {
+      return NextResponse.redirect(
+        new URL(`${pathname}${req.nextUrl.search}`, getAppOrigin()),
+        308,
+      );
+    }
+
+    // `/` (and, on a shared local host, the app paths) render normally. The
+    // root page is the marketing page, so no internal rewrite URL is exposed.
+    return response;
+  }
+
+  // ── Root ───────────────────────────────────────────────────────────────
+  // `/` is the public marketing landing page on every host — plantel.pro,
+  // dev.plantel.pro, localhost. It is deliberately NOT a redirect to /signin:
+  // sign-in keeps its own path, and app routes are gated further down.
+  // Nothing to do for `/` here; it falls through to the root page.
 
   // ── Auth + onboarding gate for app routes ──────────────────────────────
   // /api/* and auth routes handle their own auth; only app routes need the
@@ -70,7 +131,14 @@ export default async function middleware(req: NextRequest) {
 
     if (!token) {
       const signInUrl = new URL("/signin", req.url);
-      signInUrl.searchParams.set("callbackUrl", req.url);
+      // Relative callbackUrl (path + query). This is the same-origin target
+      // NextAuth accepts natively, and it means the post-sign-in redirect lands
+      // back on the originally requested page (e.g. /onboarding from a resume
+      // email) without an absolute-URL round trip.
+      signInUrl.searchParams.set(
+        "callbackUrl",
+        `${pathname}${req.nextUrl.search ?? ""}`,
+      );
       return NextResponse.redirect(signInUrl);
     }
 

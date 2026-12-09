@@ -4,21 +4,33 @@ import { Button } from "@/components/ui/button";
 import { BrandingImage } from "@/components/ui/branding-image";
 import { Mail, Phone, Clock } from "lucide-react";
 import { getSupportIcon } from "@/lib/support-icons";
+import { DesignationChip } from "@/components/pages/my-benefits-team/designation-chip";
 import { motion } from "framer-motion";
 import { readableColor, mix } from "polished";
 import { ContactAvatar } from "@/components/pages/my-benefits-team/contact-avatar";
 import { formatPhone } from "@/components/pages/my-benefits-team/utils";
 import { cn } from "@/lib/utils";
-import { formatPhoneWithExtension, getBasePhoneForDialing } from "@/lib/phone-utils";
+import {
+  formatPhoneWithExtension,
+  getBasePhoneForDialing,
+} from "@/lib/phone-utils";
 import { withContactFormAvatar } from "@/lib/url-utils";
 import { resolveContactFormUrl } from "@/lib/contact-form-link";
+import { configuredContactCtas } from "@/lib/contact-cta";
 
 interface Contact {
   id?: string | number;
   name?: string;
+  /**
+   * Every CTA the card offers, in the advisor's order — up to two, drawn side by
+   * side (see `lib/contact-cta`).
+   */
+  contactButtonTypes?: string[];
   firstName?: string;
   lastName?: string;
   title?: string;
+  /** Free-text designations, each rendered as an acronym pill under the name. */
+  designations?: string[];
   customRole?: string;
   email?: string;
   phone?: string;
@@ -28,11 +40,11 @@ interface Contact {
   companyName?: string;
   companyLogo?: string;
   benefitsCategory?:
-  | "Retirement"
-  | "Health Insurance"
-  | "Life Insurance"
-  | "Company / Plan Sponsor"
-  | "Other";
+    | "Retirement"
+    | "Health Insurance"
+    | "Life Insurance"
+    | "Company / Plan Sponsor"
+    | "Other";
   benefitsCategoryOther?: string;
   isPrimary?: boolean;
   displayEmail?: boolean;
@@ -66,6 +78,12 @@ interface LargeHorizontalCardProps {
   disableAnimation?: boolean; // Disable animation for preview
   baselineBackgroundColor?: string;
   baselineLogoScale?: number;
+  /**
+   * The "highlighted" key-contact style — the card filled with the plan's PRIMARY
+   * colour with its contents inverted. The plan-level contact previews switch to it
+   * so the advisor can see both looks of the key contact's card.
+   */
+  highlighted?: boolean;
 }
 
 export function LargeHorizontalCard({
@@ -78,14 +96,29 @@ export function LargeHorizontalCard({
   disableAnimation = false,
   baselineBackgroundColor,
   baselineLogoScale,
+  highlighted = false,
 }: LargeHorizontalCardProps) {
   const isPrimary = contact.isPrimary || false;
   const effectiveBrandColor = contact.cardPrimaryColor || brandColor;
   const effectiveSecondaryColor = contact.cardSecondaryColor || secondaryColor;
-  const backgroundColor = contact.cardBackgroundColor || baselineBackgroundColor || "#ffffff";
-  const textColor = isPrimary || (backgroundColor && backgroundColor !== "#ffffff" && backgroundColor !== "white")
+  /** The colour everything ON a highlighted card is drawn in. */
+  const highlightFill = readableColor(effectiveBrandColor);
+  const backgroundColor = highlighted
+    ? effectiveBrandColor
+    : contact.cardBackgroundColor || baselineBackgroundColor || "#ffffff";
+  const textColor = highlighted
+    ? highlightFill
+    : isPrimary ||
+      (backgroundColor &&
+        backgroundColor !== "#ffffff" &&
+        backgroundColor !== "white")
     ? readableColor(backgroundColor)
     : undefined;
+  /** Names and the company line take the fill's readable colour when highlighted. */
+  const accentColor = highlighted ? highlightFill : effectiveBrandColor;
+  /** Contact-detail icons: the secondary colour normally, the fill's readable
+   *  colour when highlighted (secondary can sink into the brand fill). */
+  const infoIconColor = highlighted ? highlightFill : effectiveSecondaryColor;
 
   // Determine which buttons to show and which is primary (first checked button becomes primary)
   // Use saved orders from contact or default orders
@@ -113,43 +146,46 @@ export function LargeHorizontalCard({
   const isTeamSupport = contact.contactType === "team_support";
   const SupportIcon = getSupportIcon(contact.supportIcon);
 
-  // Check if a CTA button was explicitly configured via the wizard
-  const hasEnabledCta = contact.enableContactButton === true;
-  const ctaBtnType = contact.contactButtonType as string | undefined;
+  // The CTAs the advisor configured — up to two, in the order they were chosen (see
+  // `lib/contact-cta`); the first is the card's primary button.
+  const configuredCtas = configuredContactCtas(contact);
 
   // Build buttons based on CTA configuration
-  if (hasEnabledCta && ctaBtnType) {
-    // Explicit CTA button configured via wizard
-    if (ctaBtnType === "calendar") {
+  if (configuredCtas.length > 0) {
+    for (const cta of configuredCtas) {
       if (primaryIndex === -1) primaryIndex = buttons.length;
-      buttons.push({
-        type: "schedule",
-        label: "Schedule Appt.",
-        url: contact.schedulingUrl || appointmentLink,
-      });
-    } else if (ctaBtnType === "phone") {
-      if (primaryIndex === -1) primaryIndex = buttons.length;
-      buttons.push({
-        type: "call",
-        label: "Call Now",
-        url: contact.phone ? `tel:${getBasePhoneForDialing(contact.phone)}` : "",
-      });
-    } else if (ctaBtnType === "email") {
-      if (primaryIndex === -1) primaryIndex = buttons.length;
-      buttons.push({
-        type: "email",
-        label: "Send Email",
-        url: contact.email ? `mailto:${contact.email}` : "",
-      });
-    } else if (ctaBtnType === "url") {
-      if (primaryIndex === -1) primaryIndex = buttons.length;
-      buttons.push({
-        type: "website",
-        label: "Contact",
-        url: withContactFormAvatar(contact.websiteUrl || "", contact.headshot),
-      });
+      if (cta === "calendar") {
+        buttons.push({
+          type: "schedule",
+          label: "Schedule Appt.",
+          url: contact.schedulingUrl || appointmentLink,
+        });
+      } else if (cta === "phone") {
+        buttons.push({
+          type: "call",
+          label: "Call Now",
+          // `getBasePhoneForDialing` already returns the `tel:` scheme, so adding
+          // one here produced `tel:tel:+1…` and the button dialled nothing.
+          url: contact.phone ? getBasePhoneForDialing(contact.phone) : "",
+        });
+      } else if (cta === "email") {
+        buttons.push({
+          type: "email",
+          label: "Send Email",
+          url: contact.email ? `mailto:${contact.email}` : "",
+        });
+      } else if (cta === "url") {
+        buttons.push({
+          type: "website",
+          label: "Contact",
+          url: withContactFormAvatar(
+            contact.websiteUrl || "",
+            contact.headshot,
+          ),
+        });
+      }
     }
-  } else {
+  } else if (contact.enableContactButton !== true) {
     // Legacy/fallback: use display flags for backward compatibility
     for (const buttonType of actionButtonOrder) {
       if (
@@ -178,20 +214,14 @@ export function LargeHorizontalCard({
     }
   }
 
-  const hasAnyButton = buttons.some((b) => !!b.url);
+  // No CTA is ever invented: a contact that was never given one (no configured CTA,
+  // no legacy display flag) renders NO button.
+  //
+  // At most two, sharing one row — see `MAX_CTAS_PER_CONTACT`.
+  const visibleButtons = buttons.slice(0, 2);
+  const hasAnyButton = visibleButtons.some((b) => !!b.url);
 
-  // Legacy fallback: only show default Schedule button when no CTA system data exists at all
-  if (buttons.length === 0 && contact.enableContactButton === undefined) {
-    buttons.push({
-      type: "schedule",
-      label: "Schedule Appt.",
-      url: appointmentLink,
-    });
-    primaryIndex = 0;
-  }
-
-  const logoScaleEffective =
-    contact.logoScale ?? baselineLogoScale ?? 1;
+  const logoScaleEffective = contact.logoScale ?? baselineLogoScale ?? 1;
   /** Taller base than 80px so "2×" reads visually on wide cards (avatar column is up to ~200px tall) */
   const logoSlotHeightPx = Math.round(120 * logoScaleEffective);
 
@@ -216,7 +246,7 @@ export function LargeHorizontalCard({
           {isTeamSupport ? (
             <SupportIcon
               className="w-10 h-10 sm:w-12 sm:h-12"
-              style={{ color: effectiveBrandColor }}
+              style={{ color: accentColor }}
             />
           ) : (
             (contact.companyLogo || contact.logo) && (
@@ -233,12 +263,46 @@ export function LargeHorizontalCard({
         {/* NAME */}
         <h3
           className="text-2xl font-dm-serif font-semibold m-0 w-full max-w-full whitespace-nowrap overflow-hidden text-ellipsis"
-          style={{ color: effectiveBrandColor }}
+          style={{ color: accentColor }}
         >
           {contact.contactType === "team_support"
             ? contact.displayName || contact.name
             : contact.name}
         </h3>
+
+        {/* DESIGNATIONS — the row directly under the name, so the card reads
+            name → designations → title → company, matching SmallVerticalCard and
+            PrimaryContactCard. Acronyms only (CFP®, AIF®), held to a SINGLE row. A
+            chip never shrinks and its text never wraps — a chip squeezed into a
+            narrow column read as VERTICAL text — so a row that does not fit scrolls
+            sideways instead. Hidden for Team/Support Line contacts, whose role line
+            is suppressed too. */}
+        {!isTeamSupport &&
+          (contact.designations || []).some(
+            (value) => value && value.trim(),
+          ) && (
+            <div className="w-full min-w-0 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <div className="flex w-max items-center gap-px">
+                {(contact.designations || [])
+                  .filter((value) => value && value.trim())
+                  .map((value, index) => (
+                    // Hovering names the full credential — "Certified Financial
+                    // Planner (CFP®)" — since the chip only fits the acronym.
+                    <DesignationChip
+                      key={index}
+                      value={value}
+                      className="inline-block shrink-0 whitespace-nowrap rounded-full px-1 py-px text-center text-[8px] leading-none tracking-tight"
+                      style={{
+                        color: textColor || "#4B5563",
+                        backgroundColor: textColor
+                          ? "rgba(255,255,255,0.16)"
+                          : "#F3F4F6",
+                      }}
+                    />
+                  ))}
+              </div>
+            </div>
+          )}
 
         {/* TITLE / DEPARTMENT LABEL — hidden for Team/Support Line contacts
             because the team name above already conveys it. */}
@@ -255,7 +319,7 @@ export function LargeHorizontalCard({
         {(contact.companyName || companyName) && (
           <p
             className="text-base font-semibold m-0 font-dm-serif"
-            style={{ color: effectiveBrandColor }}
+            style={{ color: accentColor }}
           >
             {contact.companyName || companyName}
           </p>
@@ -279,7 +343,7 @@ export function LargeHorizontalCard({
                     size={18}
                     strokeWidth={1.5}
                     className="w-[18px] h-[18px] shrink-0"
-                    style={{ color: effectiveSecondaryColor }}
+                    style={{ color: infoIconColor }}
                   />
                   <a
                     href={`mailto:${contact.email}`}
@@ -313,7 +377,7 @@ export function LargeHorizontalCard({
                     size={18}
                     strokeWidth={1.5}
                     className="w-[18px] h-[18px] shrink-0"
-                    style={{ color: effectiveSecondaryColor }}
+                    style={{ color: infoIconColor }}
                   />
                   <a
                     href={getBasePhoneForDialing(contact.phone)}
@@ -328,7 +392,10 @@ export function LargeHorizontalCard({
                       e.currentTarget.style.opacity = "1";
                     }}
                   >
-                    {formatPhoneWithExtension(contact.phone, contact.phoneExtension)}
+                    {formatPhoneWithExtension(
+                      contact.phone,
+                      contact.phoneExtension,
+                    )}
                   </a>
                 </p>
               );
@@ -351,39 +418,47 @@ export function LargeHorizontalCard({
 
         {/* ACTION BUTTONS */}
         {hasAnyButton && (
-          <div
-            className={cn(
-              "grid w-full gap-2 m-0",
-              buttons.length === 1 ? "grid-cols-1" : "grid-cols-2",
-            )}
-          >
-            {buttons.map((button, idx) => {
+          <div className="m-0 flex w-full flex-row items-stretch gap-2">
+            {visibleButtons.map((button, idx) => {
               const isPrimaryButton = idx === primaryIndex;
-              const isLastButton = idx === buttons.length - 1;
-              const shouldSpanFullWidth = buttons.length >= 3 && isLastButton;
 
+              // Primary CTA wears the plan's PRIMARY colour — the same button
+              // colour the hub's support cards use (it used to take the secondary
+              // colour), so this preview cannot disagree with the live page. On a
+              // highlighted card it inverts, or it would vanish into the fill.
               const buttonBg = isPrimaryButton
-                ? effectiveSecondaryColor
-                : isPrimary
+                ? highlighted
+                  ? highlightFill
+                  : effectiveBrandColor
+                : // Default style: white second action; the highlighted card
+                  // keeps its tinted fill so it does not blend into the brand
+                  // background the way a second white pill would.
+                  highlighted
+                ? isPrimary
                   ? mix(0.2, "#ffffff", effectiveBrandColor)
-                  : "#F3F4F6";
-              const buttonColor = isPrimaryButton ? "#ffffff" : readableColor(buttonBg);
+                  : "#F3F4F6"
+                : "#ffffff";
+              // A highlighted card labels BOTH of its buttons in the plan's
+              // primary colour — the second one used to be `readableColor`, which
+              // is near black and reads as a colour the plan never chose.
+              const buttonColor = highlighted
+                ? effectiveBrandColor
+                : isPrimaryButton
+                  ? "#ffffff"
+                  : readableColor(buttonBg);
 
               return (
                 <Button
                   key={idx}
-                  className={cn(
-                    "w-full m-0 rounded-lg px-3 py-2 sm:px-4 sm:py-2 lg:px-6 lg:py-3 text-xs sm:text-sm font-semibold uppercase tracking-wide hover:opacity-90 font-red-hat",
-                    shouldSpanFullWidth && "col-span-2",
-                  )}
+                  className="m-0 min-w-0 flex-1 rounded-lg px-3 py-2 text-xs font-semibold uppercase tracking-wide hover:opacity-90 font-red-hat sm:px-4 sm:py-2 sm:text-sm lg:px-6 lg:py-3"
                   style={{
                     backgroundColor: buttonBg,
                     color: buttonColor,
                     border: isPrimaryButton
                       ? "none"
                       : isPrimary
-                        ? "1px solid #E5E7EB"
-                        : "1px solid #E5E7EB",
+                      ? "1px solid #E5E7EB"
+                      : "1px solid #E5E7EB",
                   }}
                   onClick={async () => {
                     if (

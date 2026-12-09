@@ -22,6 +22,10 @@ import { useFormWithLoading } from "@/hooks/useFormWithLoading";
 import { LoadingButton } from "@/components/ui/loading-button";
 import { Eye, EyeOff } from "lucide-react";
 import { signinSchema, type SigninFormValues } from "@/lib/form-schema";
+import {
+  DEFAULT_LANDING_PATH,
+  resolvePostSignInPath,
+} from "@/lib/sign-in-redirect";
 
 interface SignInResult {
   error?: string;
@@ -51,8 +55,13 @@ export default function UserAuthForm() {
         redirect: false,
         email: data.email,
         password: data.password,
+        // A deep link (middleware put the requested page here) wins; otherwise the ROLE decides
+        // where they land — see `app/api/teammates/landing/route.ts`, which sends a Collaborator
+        // to the Benefits page instead of a Dashboard their chrome refuses.
         callbackUrl:
-          callbackUrl && callbackUrl !== null ? callbackUrl : "/dashboard",
+          callbackUrl && callbackUrl !== null
+            ? callbackUrl
+            : DEFAULT_LANDING_PATH,
       });
 
       if (result?.error) {
@@ -61,18 +70,25 @@ export default function UserAuthForm() {
           CredentialsSignin: "Invalid email or password. Please try again.",
           OAuthSignin: "There was a problem signing in with Google.",
           OAuthCallback: "There was a problem signing in with Google.",
-          OAuthCreateAccount: "There was a problem creating your account with Google.",
+          OAuthCreateAccount:
+            "There was a problem creating your account with Google.",
           EmailCreateAccount: "There was a problem creating your account.",
           Callback: "There was a problem signing in.",
-          OAuthAccountNotLinked: "This email is already associated with another sign-in method.",
+          OAuthAccountNotLinked:
+            "This email is already associated with another sign-in method.",
           EmailSignin: "There was a problem sending the sign-in email.",
           SessionRequired: "You must be signed in to access this page.",
           default: "An unexpected error occurred. Please try again.",
         };
         setError(errorMessages[result.error] || errorMessages.default);
       } else {
-        window.location.href =
-          callbackUrl && callbackUrl !== null ? callbackUrl : "/dashboard";
+        // Prefer NextAuth's resolved URL, then the callback from the query, then the
+        // role-aware landing. Never navigate back to /signin — for a user resuming
+        // onboarding that reads as a broken loop.
+        window.location.href = resolvePostSignInPath(
+          result?.url,
+          callbackUrl,
+        );
       }
     }, "Signing in...");
   };

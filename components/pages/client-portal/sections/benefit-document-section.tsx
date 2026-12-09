@@ -65,6 +65,17 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { normalizePortalDocumentLanguage } from "@/lib/portal-document-language";
+import { portalRadiusValue } from "@/lib/typography-themes";
+import {
+  canPreviewDocumentInline,
+  documentDownloadFileName,
+  documentFileExtension,
+  resolveDocumentSourceUrl,
+  withDocumentDownloadFlag,
+} from "@/lib/portal-document-url";
+import { isPersistedDocumentId } from "@/lib/document-id";
+import { useHoldPortalModal } from "@/lib/portal-modal-flag";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 
 /**
  * Derive a user-facing accordion header title from a benefit category.
@@ -82,19 +93,29 @@ function deriveAccordionHeaderTitle(category?: string): string {
   }
 }
 
-function isPersistedMongoDocumentId(id: string): boolean {
-  if (typeof id !== "string" || id.length !== 24) return false;
-  if (!/^[0-9a-fA-F]{24}$/.test(id)) return false;
-  if (
-    id.startsWith("doc-") ||
-    id.startsWith("plan-doc-") ||
-    id.startsWith("optional-doc-") ||
-    id.startsWith("temp-")
-  ) {
-    return false;
-  }
-  return true;
-}
+/**
+ * How long the Download button stays busy.
+ *
+ * A same-origin download gives the page no event for "the file has started": the
+ * click begins a navigation whose body is streamed as an attachment, and the
+ * document never leaves the page. The button therefore holds its spinner for this
+ * long — or until the window regains focus, which happens as soon as the browser's
+ * save dialog is dismissed.
+ */
+const DOWNLOAD_FEEDBACK_MS = 4000;
+
+/**
+ * How long the preview waits for the iframe's `load` before it stops claiming to
+ * be loading.
+ *
+ * `onLoad` is the only signal a frame gives, and on a phone it frequently never
+ * arrives: iOS Safari paints at most the first page of a PDF in a frame, and
+ * Android Chrome hands the file to a download instead of rendering it. Waiting on
+ * `load` alone left the modal under its spinner indefinitely. Once this grace
+ * period passes the spinner steps aside and a "open in a new tab" fallback
+ * appears — the one thing every phone can always do with the file.
+ */
+const PREVIEW_LOAD_GRACE_MS = 8000;
 
 export type RetirementDocumentLanguage = "EN" | "ES";
 
@@ -103,6 +124,9 @@ export type RetirementDocumentItem = {
   title: string;
   description: string;
   href: string;
+  /** The stored file's own name — the only reliable hint at its type, because
+   *  a `/api/documents/{id}/view` href ends in `/view`, not an extension. */
+  fileName?: string;
   language: RetirementDocumentLanguage;
   meta?: {
     source?: string;
@@ -126,6 +150,16 @@ export type RetirementDocumentItem = {
 interface BenefitDocumentSectionProps {
   brandColor?: string;
   accentColor?: string;
+  /**
+   * The plan's slug/ObjectId — the portal URL's own `[id]` segment.
+   *
+   * Required for a document to open on the anonymous portal:
+   * `GET /api/documents/{id}/view` resolves the owning advisor from
+   * `?clientSlug=` and answers 401 without it, which is what a preview modal
+   * with "nothing in it" actually was. Optional on the dashboard, where the
+   * session identifies the caller instead.
+   */
+  portalClientId?: string;
   retirementDocs?: RetirementDocumentItem[];
   mode?: "page" | "embedded" | "editable";
   className?: string;
@@ -159,6 +193,12 @@ interface BenefitDocumentSectionProps {
    *  Benefits / Edit Benefit Branding preview, whose cards are already scoped to the
    *  benefit category being configured, so the badge only repeated it. */
   hideCategoryBadge?: boolean;
+  /**
+   * When true, the inline editor does not offer a Category select and never sends
+   * one. Used where the category is IMPLIED by the surrounding flow — Create/Edit
+   * Benefit Step 4 edits one benefit, so every document there belongs to it.
+   */
+  hideCategoryEdit?: boolean;
 }
 
 const defaultRetirementDocs: RetirementDocumentItem[] = [
@@ -230,6 +270,7 @@ const defaultRetirementDocs: RetirementDocumentItem[] = [
 export function BenefitDocumentSection({
   brandColor = "#002B5B",
   accentColor = "#E6C47A",
+  portalClientId,
   retirementDocs,
   mode = "page",
   className = "",
@@ -249,10 +290,21 @@ export function BenefitDocumentSection({
   loading = false,
   reorderable = false,
   hideCategoryBadge = false,
+  hideCategoryEdit = false,
 }: BenefitDocumentSectionProps) {
   // Use provided retirementDocs or default, but prefer provided (even if empty)
   const actualRetirementDocs =
     retirementDocs !== undefined ? retirementDocs : defaultRetirementDocs;
+
+  /**
+   * Skeleton only for the FIRST read.
+   *
+   * Every later read is a reconcile — the panel already handed this page the row it
+   * just uploaded, and the hub must keep showing it. Letting `loading` swap the grid
+   * for a skeleton turns that into a card that vanishes and comes back a beat
+   * later, which reads as "the upload did not work yet".
+   */
+  const showSkeleton = loading && actualRetirementDocs.length === 0;
 
   // Derive accordion header title from the documents' category when not explicitly provided.
   // This ensures the accordion header matches the Benefit Hub page without callers needing
@@ -294,10 +346,24 @@ export function BenefitDocumentSection({
   };
 
   const [openRetirement, setOpenRetirement] = useState(true);
+  /**
+   * A phone cannot draw a PDF inside a frame, so it gets the file's own card.
+   *
+   * iOS Safari paints at most the first page of a PDF in an iframe (usually just
+   * white) and Android Chrome hands it to a download — which is why the modal
+   * either spun forever or went blank. `serverFallback: false` keeps the server
+   * render and the first client paint on the framed view, so a desktop visitor
+   * never sees the card flash before the real measurement arrives.
+   */
+  const isPhone = useMediaQuery("(max-width: 767px)", false);
   const [previewDoc, setPreviewDoc] = useState<RetirementDocumentItem | null>(
     null,
   );
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  const [isPreviewLoading, setIsPreviewLoading] = useState(false);
+  /** The frame never reported a load — offer the file itself. */
+  const [isPreviewStalled, setIsPreviewStalled] = useState(false);
+  const [isDownloadStarting, setIsDownloadStarting] = useState(false);
   const [orderedDocs, setOrderedDocs] =
     useState<RetirementDocumentItem[]>(actualRetirementDocs);
 
@@ -465,20 +531,144 @@ export function BenefitDocumentSection({
     onOrderChange?.(updated);
   };
 
+  // ── Document preview ────────────────────────────────────────────────────────
+  /**
+   * Open the preview and hold the spinner until the iframe reports the file has
+   * loaded. `/api/documents/{id}/view` answers with a 302 to a signed R2 URL, so a
+   * PDF takes a beat (and a cold object a few seconds) — an empty white pane in
+   * the meantime reads as "the modal is broken".
+   */
+  const openPreview = (doc: RetirementDocumentItem) => {
+    if (isPhone) {
+      const url = resolveDocumentSourceUrl(doc.href, portalClientId);
+      // A phone has its own document viewer, and it cannot draw a PDF inside a
+      // frame at all — so the modal added nothing but a blank pane. Hand the file
+      // straight to the browser. A document with no stored file has no URL to
+      // open, and falls through to the modal, which says so.
+      if (url) {
+        window.open(url, "_blank", "noopener,noreferrer");
+        return;
+      }
+    }
+    setPreviewDoc(doc);
+    setIsPreviewLoading(true);
+    setIsPreviewStalled(false);
+    setIsPreviewOpen(true);
+  };
+
+  // The iframe and the download share ONE resolved URL. The view route needs the
+  // plan's slug on the anonymous portal (without it, it answers 401 and the modal
+  // looks empty), and hub items with no stored file carry `href: "#"`, which is
+  // not something to hand an iframe.
+  // The floating "Ask a question" pill lives in the portal layout, not in this
+  // tree, so the open dialog publishes itself on a shared flag instead.
+  useHoldPortalModal(isPreviewOpen);
+
+  const previewSrc = previewDoc
+    ? resolveDocumentSourceUrl(previewDoc.href, portalClientId)
+    : "";
+  const previewExtension = previewDoc ? documentFileExtension(previewDoc) : "";
+  const previewInline = canPreviewDocumentInline(previewExtension);
+
+  // Release the spinner even when the frame never says it has loaded — see
+  // PREVIEW_LOAD_GRACE_MS for why a phone often stays silent.
+  useEffect(() => {
+    if (!isPreviewOpen || !isPreviewLoading || !previewSrc) return;
+    const timer = window.setTimeout(() => {
+      setIsPreviewLoading(false);
+      setIsPreviewStalled(true);
+    }, PREVIEW_LOAD_GRACE_MS);
+    return () => window.clearTimeout(timer);
+  }, [isPreviewOpen, isPreviewLoading, previewSrc]);
+
+  /**
+   * The download is a LINK, not a `fetch`.
+   *
+   * `/api/documents/{id}/view` redirects to a signed R2 URL, and R2 answers
+   * without an `Access-Control-Allow-Origin` header — so `fetch` fails at the
+   * redirect ("has been blocked by CORS policy … net::ERR_FAILED") and the file
+   * never arrives. Following a same-origin link is not subject to CORS at all,
+   * and `?download=1` makes the route sign the object with
+   * `Content-Disposition: attachment`, so the browser saves it instead of
+   * opening a tab. `download` on the anchor is the filename hint for browsers
+   * that ignore the header.
+   */
+  const handleDownloadPreview = () => {
+    if (!previewDoc || !previewSrc) return;
+
+    const link = window.document.createElement("a");
+    link.href = withDocumentDownloadFlag(previewSrc);
+    link.download = documentDownloadFileName(previewDoc.title, previewExtension);
+    link.rel = "noopener";
+    window.document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    // The press has been handed to the browser; show it until the download is
+    // under way (see DOWNLOAD_FEEDBACK_MS).
+    setIsDownloadStarting(true);
+  };
+
+  // Release the busy button once the browser has the file — early on `focus`
+  // (the save dialog closed), and on a timer for browsers that never blur.
+  useEffect(() => {
+    if (!isDownloadStarting) return;
+
+    const release = () => setIsDownloadStarting(false);
+    const timer = window.setTimeout(release, DOWNLOAD_FEEDBACK_MS);
+    window.addEventListener("focus", release);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", release);
+    };
+  }, [isDownloadStarting]);
+
   const outerClasses =
     mode === "page" ? `py-8 sm:py-16 bg-white ${className}` : className;
   const containerClasses =
     mode === "page" ? "mx-auto max-w-6xl px-4 sm:px-6 lg:px-8" : "space-y-6";
+
+  /** The modal's actions row — shared by the framed preview and the phone card. */
+  const previewActions = (
+    <div className="flex shrink-0 flex-wrap justify-end gap-2">
+      {/* Closing is the safe way out — same as Escape or the overlay, but a
+          visible target beside the download. */}
+      <Button
+        type="button"
+        variant="outline"
+        onClick={() => setIsPreviewOpen(false)}
+      >
+        Cancel
+      </Button>
+      <Button
+        type="button"
+        onClick={handleDownloadPreview}
+        disabled={isDownloadStarting}
+        // A phone has no use for the download once it can open the document in
+        // its own viewer — and the sheet's action bar stays a single button.
+        className="hidden sm:inline-flex"
+      >
+        {isDownloadStarting ? (
+          <Loader2
+            className="mr-2 h-4 w-4 animate-spin"
+            data-testid="document-download-spinner"
+          />
+        ) : (
+          <Download className="mr-2 h-4 w-4" />
+        )}
+        {isDownloadStarting
+          ? "Preparing…"
+          : `Download ${(previewExtension || "pdf").toUpperCase()}`}
+      </Button>
+    </div>
+  );
 
   return (
     <div className="portal-root">
       {title && (
         <div className="text-center bg-white pt-12 border-b-0">
           <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-            <h2
-              className="font-dm-serif text-3xl leading-tight mb-4 sm:text-4xl lg:text-[40px]"
-              style={{ color: brandColor }}
-            >
+            <h2 className="mb-4 font-dm-serif text-3xl leading-tight text-gray-900 sm:text-4xl lg:text-[40px]">
               {title}
             </h2>
             {description && (
@@ -491,7 +681,7 @@ export function BenefitDocumentSection({
       )}
       <section className={outerClasses}>
         <div className={containerClasses}>
-          {loading ? (
+          {showSkeleton ? (
             <DocsGridSkeleton brandColor={brandColor} />
           ) : hideHeader ? (
             // Simple grid view without accordion wrapper
@@ -499,15 +689,13 @@ export function BenefitDocumentSection({
               docs={filteredRetirementDocs}
               brandColor={brandColor}
               accentColor={accentColor}
-              onPreview={(doc) => {
-                setPreviewDoc(doc);
-                setIsPreviewOpen(true);
-              }}
+              onPreview={openPreview}
               onEdit={onEdit}
               isDraggable={isEditable}
               onSortChange={isEditable ? handleSortChange : undefined}
               showMetadata={showMetadata}
               hideCategoryBadge={hideCategoryBadge}
+              hideCategoryEdit={hideCategoryEdit}
               editingDocId={editingDocId}
               onStartEdit={onStartEdit}
               onSaveEdit={onSaveEdit}
@@ -526,13 +714,14 @@ export function BenefitDocumentSection({
                 }}
               >
                 <span
-                  className="text-xl leading-tight font-dm-serif font-semibold transition-colors duration-200 sm:text-[24px]"
-                  style={{ color: brandColor }}
+                  className="text-xl leading-tight font-dm-serif font-semibold text-gray-900 transition-colors duration-200 sm:text-[24px]"
+                  // Hover keeps the plan's accent colour; clearing the inline colour
+                  // on leave hands the text back to the `text-gray-900` class.
                   onMouseEnter={(e) => {
                     e.currentTarget.style.color = accentColor;
                   }}
                   onMouseLeave={(e) => {
-                    e.currentTarget.style.color = brandColor;
+                    e.currentTarget.style.color = "";
                   }}
                 >
                   {accordionHeaderTitle}
@@ -577,22 +766,20 @@ export function BenefitDocumentSection({
                     </div>
                   )}
 
-                  {loading ? (
+                  {showSkeleton ? (
                     <DocsGridSkeleton brandColor={brandColor} />
                   ) : (
                     <DocsGrid
                       docs={filteredRetirementDocs}
                       brandColor={brandColor}
                       accentColor={accentColor}
-                      onPreview={(doc) => {
-                        setPreviewDoc(doc);
-                        setIsPreviewOpen(true);
-                      }}
+                      onPreview={openPreview}
                       onEdit={onEdit}
                       isDraggable={isEditable}
                       onSortChange={isEditable ? handleSortChange : undefined}
                       showMetadata={showMetadata}
                       hideCategoryBadge={hideCategoryBadge}
+                      hideCategoryEdit={hideCategoryEdit}
                       editingDocId={editingDocId}
                       onStartEdit={onStartEdit}
                       onSaveEdit={onSaveEdit}
@@ -611,10 +798,21 @@ export function BenefitDocumentSection({
         open={isPreviewOpen}
         onOpenChange={(open) => {
           setIsPreviewOpen(open);
-          if (!open) setPreviewDoc(null);
+          if (!open) {
+            setPreviewDoc(null);
+            setIsPreviewLoading(false);
+            setIsPreviewStalled(false);
+            setIsDownloadStarting(false);
+          }
         }}
       >
-        <DialogContent className="portal-root max-w-5xl bg-white">
+        {/* Full screen everywhere: a plan document is unreadable inside any boxed
+            dialog. From `sm` up the dialog is pinned to all four viewport edges
+            (`inset-0` + zeroed offsets/transform, square corners); on a phone it
+            is a sheet exactly as tall as the viewport (`100dvh`, which follows
+            mobile browser chrome). Either way it is a column whose preview frame
+            takes the leftover height (`flex-1`). */}
+        <DialogContent className="portal-root flex h-[100dvh] max-h-[100dvh] w-[96vw] max-w-[1400px] flex-col gap-3 overflow-hidden bg-white p-4 sm:inset-0 sm:h-auto sm:max-h-none sm:w-auto sm:max-w-none sm:translate-x-0 sm:translate-y-0 sm:rounded-none sm:p-6">
           <DialogHeader>
             <DialogTitle className="text-gray-900">{previewDoc?.title || "Document preview"}</DialogTitle>
             <DialogDescription className="text-gray-600">
@@ -623,28 +821,99 @@ export function BenefitDocumentSection({
             </DialogDescription>
           </DialogHeader>
 
-          {previewDoc?.href ? (
-            <div className="space-y-4">
-              <div className="h-[70vh] w-full overflow-hidden rounded-xl border border-gray-200 bg-white">
-                <iframe
-                  src={previewDoc.href}
-                  className="h-full w-full"
-                  title={previewDoc.title}
-                />
-              </div>
-              <div className="flex justify-end">
-                <Button asChild>
-                  <a href={previewDoc.href} target="_blank" rel="noreferrer">
-                    <Download className="mr-2 h-4 w-4" />
-                    Download PDF
-                  </a>
-                </Button>
-              </div>
-            </div>
-          ) : (
+          {!previewSrc ? (
             <p className="text-sm text-gray-600">
               Preview not available for this document.
             </p>
+          ) : previewInline && !isPhone ? (
+            <div className="flex min-h-0 flex-1 flex-col gap-3">
+              <div className="relative min-h-[200px] w-full flex-1 overflow-hidden rounded-xl border border-gray-200 bg-white">
+                {/* The viewer's own chrome appears only once the file has
+                    arrived; until then the frame is blank white. */}
+                {isPreviewLoading && (
+                  <div
+                    data-testid="document-preview-spinner"
+                    className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-white"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <Loader2
+                      className="h-9 w-9 animate-spin"
+                      style={{ color: brandColor }}
+                    />
+                    <span className="text-sm font-red-hat text-gray-600">
+                      Loading document…
+                    </span>
+                  </div>
+                )}
+                <iframe
+                  src={previewSrc}
+                  className="h-full w-full"
+                  title={previewDoc?.title || "Document preview"}
+                  onLoad={() => setIsPreviewLoading(false)}
+                />
+              </div>
+              {/* If the frame still has not reported a load, hand the reader the
+                  file itself rather than leaving a blank pane behind a spinner. */}
+              {isPreviewStalled && (
+                <p
+                  data-testid="document-preview-fallback"
+                  className="shrink-0 text-xs text-gray-600"
+                >
+                  Taking a while?{" "}
+                  <a
+                    href={previewSrc}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-semibold underline"
+                    style={{ color: brandColor }}
+                  >
+                    Open the document in a new tab
+                  </a>
+                  .
+                </p>
+              )}
+              {previewActions}
+            </div>
+          ) : (
+            // A phone, or a file the browser cannot draw. No frame: iOS Safari
+            // paints a PDF frame blank and Android Chrome downloads it, so the
+            // reader gets the document's own card and a link to its viewer.
+            <div className="flex min-h-0 flex-1 flex-col gap-3">
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-y-auto rounded-xl border border-dashed border-gray-300 bg-gray-50 px-6 py-8 text-center">
+                <FileText className="h-8 w-8 text-gray-400" />
+                <p className="max-w-full break-words text-sm font-medium text-gray-700">
+                  {previewDoc?.title || "Document"}
+                </p>
+                {previewInline ? (
+                  <>
+                    <p className="text-sm text-gray-600">
+                      A phone opens the document in its own viewer.
+                    </p>
+                    <a
+                      href={previewSrc}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-10 items-center justify-center rounded-md px-5 text-sm font-semibold text-white transition-opacity hover:opacity-90"
+                      style={{ backgroundColor: brandColor }}
+                    >
+                      Open document
+                    </a>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-sm font-medium text-gray-700">
+                      This {previewExtension.toUpperCase()} file can&rsquo;t be
+                      previewed in the browser.
+                    </p>
+                    <p className="text-sm text-gray-600">
+                      Download it to open it on your device.
+                    </p>
+                  </>
+                )}
+              </div>
+              {previewActions}
+            </div>
           )}
         </DialogContent>
       </Dialog>
@@ -706,7 +975,8 @@ function SortableCard({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const wasEditingRef = useRef(false);
   const [isSaving, setIsSaving] = useState(false);
-  const persistedMongoId = isPersistedMongoDocumentId(doc.id);
+  // A cuid row is persisted too — the old check only accepted a MongoDB ObjectId.
+  const isPersisted = isPersistedDocumentId(doc.id);
 
   useEffect(() => {
     if (isEditing) {
@@ -791,9 +1061,12 @@ function SortableCard({
         className={`h-full shadow-sm transition-transform hover:-translate-y-1 hover:shadow-md ${
           isDragging ? "bg-gray-100" : "bg-white"
         }`}
+        // Document cards wear the typography theme's corner treatment (square
+        // for a sharp theme) instead of the utility's fixed radius.
         style={{
           borderColor: `${brandColor}26`,
           borderWidth: 1,
+          borderRadius: portalRadiusValue(1.5),
         }}
       >
         <CardContent className="flex min-h-[320px] h-full flex-col items-center px-6 pt-1 pb-8 text-center relative overflow-hidden">
@@ -878,8 +1151,8 @@ function SortableCard({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="Retirement">Retirement</SelectItem>
-                    <SelectItem value="Group Life">Group Life</SelectItem>
                     <SelectItem value="Group Health">Group Health</SelectItem>
+                    <SelectItem value="Group Life">Group Life</SelectItem>
                     <SelectItem value="Multiple">Multiple</SelectItem>
                     <SelectItem value="Other Benefits">Other</SelectItem>
                   </SelectContent>
@@ -996,6 +1269,7 @@ function SortableCard({
             {!isEditing && (
               <Button
                 className="flex-1 flex items-center justify-center gap-2 text-xs font-semibold transition-all duration-200 hover:scale-105 min-w-0 overflow-hidden text-white"
+                // View/Document CTA uses the brand's primary color.
                 style={{
                   backgroundColor: brandColor,
                   borderColor: brandColor,
@@ -1052,7 +1326,7 @@ function SortableCard({
                         Edit/Update
                       </DropdownMenuItem>
                     )}
-                    {doc.onArchive && persistedMongoId && (
+                    {doc.onArchive && isPersisted && (
                       <DropdownMenuItem onClick={doc.onArchive}>
                         <Minus className="h-4 w-4 mr-2" />
                         Archive
@@ -1078,6 +1352,7 @@ function SortableCard({
                     backgroundColor: brandColor,
                     borderColor: brandColor,
                     color: "#ffffff",
+                    borderRadius: portalRadiusValue(),
                   }}
                   onMouseEnter={(e) => {
                     e.currentTarget.style.backgroundColor = accentColor;
@@ -1107,6 +1382,7 @@ function SortableCard({
                 <Button
                   variant="outline"
                   className="bg-gray-200 flex-1 flex items-center justify-center gap-2 text-xs font-semibold transition-all duration-200 hover:scale-105 min-w-0 overflow-hidden"
+                  style={{ borderRadius: portalRadiusValue() }}
                   onClick={handleCancel}
                   disabled={isSaving}
                 >
@@ -1132,6 +1408,7 @@ function DocsGridSkeleton({ brandColor }: { brandColor: string }) {
           style={{
             borderColor: `${brandColor}26`,
             borderWidth: 1,
+            borderRadius: portalRadiusValue(1.5),
           }}
         >
           <CardContent className="flex min-h-[320px] h-full flex-col items-center px-6 py-8 text-center relative overflow-hidden">
@@ -1156,6 +1433,8 @@ interface DocsGridProps {
   onSortChange?: (docs: RetirementDocumentItem[]) => void;
   showMetadata?: boolean;
   hideCategoryBadge?: boolean;
+  /** Hides the Category select in the inline editor (the category is implied). */
+  hideCategoryEdit?: boolean;
   editingDocId?: string | null;
   onStartEdit?: (docId: string) => void;
   onSaveEdit?: (
@@ -1178,6 +1457,7 @@ export function DocsGrid({
   onSortChange,
   showMetadata = false,
   hideCategoryBadge = false,
+  hideCategoryEdit = false,
   editingDocId,
   onStartEdit,
   onSaveEdit,
@@ -1411,10 +1691,12 @@ export function DocsGrid({
         const isEditing = localEditingDocId === doc.id;
         const cardContent = (
           <Card
+            data-testid="document-card"
             className="bg-white shadow-sm transition-transform duration-200 hover:-translate-y-1 hover:shadow-md"
             style={{
               borderColor: `${brandColor}26`,
               borderWidth: 1,
+              borderRadius: portalRadiusValue(1.5),
             }}
           >
             <CardContent className="flex min-h-[320px] h-full flex-col items-center px-6 py-8 text-center relative overflow-hidden">
@@ -1442,34 +1724,39 @@ export function DocsGrid({
               )}
               {isEditing ? (
                 <>
-                  <div className="w-full mb-4">
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-xs text-gray-600 font-medium">
-                        Category
-                      </label>
+                  {/* The Category select is only drawn where a document can genuinely
+                      belong to several categories. In Create/Edit Benefit Step 4 the
+                      benefit supplies it, so `hideCategoryEdit` removes the control. */}
+                  {!hideCategoryEdit && (
+                    <div className="w-full mb-4">
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-xs text-gray-600 font-medium">
+                          Category
+                        </label>
+                      </div>
+                      <Select
+                        value={editCategories.get(doc.id) || doc.category || undefined}
+                        onValueChange={(value) => {
+                          setEditCategories((prev) => {
+                            const newMap = new Map(prev);
+                            newMap.set(doc.id, value as BenefitsCategory);
+                            return newMap;
+                          });
+                        }}
+                      >
+                        <SelectTrigger className="w-full h-8 text-xs !bg-white !text-gray-900 !border-gray-300">
+                          <SelectValue placeholder="Select category" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="Retirement">Retirement</SelectItem>
+                          <SelectItem value="Group Health">Group Health</SelectItem>
+                          <SelectItem value="Group Life">Group Life</SelectItem>
+                          <SelectItem value="Multiple">Multiple</SelectItem>
+                          <SelectItem value="Other Benefits">Other</SelectItem>
+                        </SelectContent>
+                      </Select>
                     </div>
-                    <Select
-                      value={editCategories.get(doc.id) || doc.category || undefined}
-                      onValueChange={(value) => {
-                        setEditCategories((prev) => {
-                          const newMap = new Map(prev);
-                          newMap.set(doc.id, value as BenefitsCategory);
-                          return newMap;
-                        });
-                      }}
-                    >
-                      <SelectTrigger className="w-full h-8 text-xs !bg-white !text-gray-900 !border-gray-300">
-                        <SelectValue placeholder="Select category" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="Retirement">Retirement</SelectItem>
-                        <SelectItem value="Group Life">Group Life</SelectItem>
-                        <SelectItem value="Group Health">Group Health</SelectItem>
-                        <SelectItem value="Multiple">Multiple</SelectItem>
-                        <SelectItem value="Other Benefits">Other</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  )}
                   <div className="w-full mb-2">
                     <div className="mb-1 text-left">
                       <label className="text-xs text-gray-600 font-medium">
@@ -1606,9 +1893,12 @@ export function DocsGrid({
                 {!isEditing && (
                   <Button
                     className="flex-1 flex items-center justify-center gap-2 text-[14px] leading-tight font-red-hat font-semibold tracking-wide transition-all duration-200 hover:scale-105 min-w-0 overflow-hidden text-white"
+                    // View/Document CTA uses the brand's primary color.
+                    // Its corners follow the typography theme, like the card's.
                     style={{
                       backgroundColor: brandColor,
                       borderColor: brandColor,
+                      borderRadius: portalRadiusValue(),
                     }}
                     onMouseEnter={(e) => {
                       e.currentTarget.style.backgroundColor = accentColor;
@@ -1677,6 +1967,7 @@ export function DocsGrid({
                         backgroundColor: brandColor,
                         borderColor: brandColor,
                         color: "#ffffff",
+                        borderRadius: portalRadiusValue(),
                       }}
                       onMouseEnter={(e) => {
                         e.currentTarget.style.backgroundColor = accentColor;
@@ -1692,7 +1983,11 @@ export function DocsGrid({
                         const title = editTitles.get(doc.id) || "";
                         const description = editDescriptions.get(doc.id) || "";
                         const file = editFiles.get(doc.id) || undefined;
-                        const category = editCategories.get(doc.id) || doc.category;
+                        // With the category implied there is nothing to send, so a save
+                        // can never reclassify the document.
+                        const category = hideCategoryEdit
+                          ? undefined
+                          : editCategories.get(doc.id) || doc.category;
                         handleSaveEdit(doc.id, title, description, file, category);
                       }}
                       disabled={
@@ -1707,6 +2002,7 @@ export function DocsGrid({
                     <Button
                       variant="outline"
                       className="flex-1 flex items-center justify-center gap-2 text-xs font-semibold transition-all duration-200 hover:scale-105 min-w-0 overflow-hidden"
+                      style={{ borderRadius: portalRadiusValue() }}
                       onClick={handleCancelEdit}
                     >
                       <XCircle className="h-3 w-3 flex-shrink-0" />
@@ -1722,6 +2018,7 @@ export function DocsGrid({
                       style={{
                         borderColor: brandColor,
                         color: brandColor,
+                        borderRadius: portalRadiusValue(),
                       }}
                       onMouseEnter={(e) => {
                         e.currentTarget.style.backgroundColor = accentColor;
@@ -1794,6 +2091,7 @@ export function DocsGrid({
               style={{
                 borderColor: `${brandColor}40`,
                 borderWidth: 1,
+                borderRadius: portalRadiusValue(1.5),
               }}
             >
               <CardContent className="flex flex-col items-center px-6 py-8 text-center">
