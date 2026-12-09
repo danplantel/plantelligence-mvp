@@ -19,6 +19,42 @@ export interface DraftMessage {
   html?: string;
   /** Plain text part (always sent as the alternative). */
   text: string;
+  /** The connected mailbox — used to address the right Gmail account. */
+  mailboxEmail?: string;
+}
+
+/**
+ * The Gmail web URL that opens ONE draft in its compose view.
+ *
+ * Three Gmail details drive this, and each one bit us in turn:
+ *
+ * 1. The account is chosen with `?authuser=<address>`, NOT a path segment.
+ *    `/mail/u/<address>/` only accepts an index (`u/0`, `u/1`, …) and answers an
+ *    address with "Temporary Error (404) — your account is temporarily
+ *    unavailable".
+ * 2. `#drafts?compose=<id>` wants Gmail's *internal* compose id, which is not
+ *    the id `drafts.create` returns. Feeding it the API draft id opens a blank
+ *    new message next to the real draft — worse than the list.
+ * 3. The thread id *is* shared between the API and the web client (the hash
+ *    routes `#inbox/<id>`, `#all/<id>`, … take API thread ids), so
+ *    `#drafts/<threadId>` selects the draft and Gmail opens it for editing.
+ */
+export function gmailDraftOpenUrl(input: {
+  threadId?: string;
+  mailboxEmail?: string;
+}): string {
+  const account = (input.mailboxEmail || "").trim();
+  // `u/0` is a valid index, so the no-address branch never trips the 404 page.
+  const base = account
+    ? `https://mail.google.com/mail/?authuser=${encodeURIComponent(account)}`
+    : "https://mail.google.com/mail/u/0/";
+  const threadId = (input.threadId || "").trim();
+  if (threadId) {
+    return `${base}#drafts/${encodeURIComponent(threadId)}`;
+  }
+  // No thread id: stop at the drafts list (the new draft is at the top) rather
+  // than opening a second, empty compose window.
+  return `${base}#drafts`;
 }
 
 function encodeHeaderValue(value: string): string {
@@ -119,12 +155,18 @@ async function createGmailDraft(
     return null;
   }
 
-  const payload = (await response.json()) as { id?: string };
+  const payload = (await response.json()) as {
+    id?: string;
+    message?: { id?: string; threadId?: string };
+  };
   if (!payload.id) return null;
   return {
     provider: "google",
     draftId: payload.id,
-    openUrl: "https://mail.google.com/mail/u/0/#drafts",
+    openUrl: gmailDraftOpenUrl({
+      threadId: payload.message?.threadId,
+      mailboxEmail: message.mailboxEmail,
+    }),
   };
 }
 

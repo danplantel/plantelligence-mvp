@@ -531,7 +531,14 @@ describe("ShareMeetingDialog", () => {
     expect(screen.queryByTestId("share-open-outlook")).not.toBeInTheDocument();
     expect(screen.queryByTestId("share-open-gmail")).not.toBeInTheDocument();
     // Gmail is now a single mailbox action: connect once, then create the draft.
-    expect(screen.getByTestId("share-connect-google")).toBeInTheDocument();
+    const gmail = screen.getByTestId("share-connect-google");
+    expect(gmail).toBeInTheDocument();
+    // The connect hand-off leaves the app for the provider's consent screen, so it
+    // opens in a new tab instead of navigating this one away.
+    expect(gmail).toHaveAttribute("target", "_blank");
+    expect(gmail).toHaveAttribute("rel", "noopener noreferrer");
+    // Both mailboxes are offered — the Outlook action must not disappear.
+    expect(screen.getByTestId("share-connect-microsoft")).toBeInTheDocument();
 
     const web = screen.getByTestId("share-open-outlook-web");
     const webHref = web.getAttribute("href") ?? "";

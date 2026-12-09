@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 
 import { authOptions } from "@/lib/auth-options";
+import { isMailboxCryptoConfigured } from "@/lib/mailbox/crypto";
 import {
   exchangeMailboxCode,
   fetchMailboxEmail,
@@ -34,6 +35,12 @@ export async function GET(
   if (!provider || !isMailboxProviderConfigured(provider)) {
     return fail("provider_unavailable");
   }
+  // Encrypting the tokens needs `MAILBOX_TOKEN_SECRET`. Check it BEFORE the code
+  // exchange: otherwise the grant is consumed and the advisor gets a 500 page
+  // with a stack trace instead of a toast naming what the deployment is missing.
+  if (!isMailboxCryptoConfigured()) {
+    return fail("token_storage_unconfigured");
+  }
   if (request.nextUrl.searchParams.get("error")) {
     return fail("consent_denied");
   }
@@ -57,12 +64,19 @@ export async function GET(
   const email = await fetchMailboxEmail(provider.id, tokens.accessToken);
   if (!email) return fail("email_unavailable");
 
-  await saveMailboxConnection({
-    userId: session.user.id,
-    provider: provider.id,
-    tokens,
-    email,
-  });
+  try {
+    await saveMailboxConnection({
+      userId: session.user.id,
+      provider: provider.id,
+      tokens,
+      email,
+    });
+  } catch (error) {
+    // A storage failure must not become an unhandled 500 either; the consent was
+    // already granted, so the advisor can simply try Connect again.
+    console.error("[mailbox] saving the connection failed:", error);
+    return fail("save_failed");
+  }
 
   const destination = new URL(safeReturnTo(returnTo), origin);
   destination.searchParams.set("mailbox", provider.id);

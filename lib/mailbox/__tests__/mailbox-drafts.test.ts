@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildGraphMessage,
   buildMimeMessage,
+  gmailDraftOpenUrl,
   toGmailRaw,
 } from "../drafts.server";
 
@@ -40,6 +41,62 @@ describe("buildMimeMessage", () => {
     expect(raw).not.toMatch(/[+/=]/);
     expect(Buffer.from(raw, "base64url").toString("utf8")).toContain(
       "multipart/alternative",
+    );
+  });
+});
+
+describe("gmailDraftOpenUrl", () => {
+  it("opens the draft's thread in the connected account", () => {
+    expect(
+      gmailDraftOpenUrl({
+        threadId: "18c1f2a3b4c5d6e7",
+        mailboxEmail: "advisor@example.com",
+      }),
+    ).toBe(
+      "https://mail.google.com/mail/?authuser=advisor%40example.com#drafts/18c1f2a3b4c5d6e7",
+    );
+  });
+
+  it("never routes through ?compose=, which opens a blank new message", () => {
+    const url = gmailDraftOpenUrl({
+      threadId: "18c1f2a3b4c5d6e7",
+      mailboxEmail: "advisor@example.com",
+    });
+    expect(url).not.toContain("compose=");
+  });
+
+  it("never puts the address in the path, which trips Gmail's temporary 404", () => {
+    const url = gmailDraftOpenUrl({
+      threadId: "t1",
+      mailboxEmail: "advisor@example.com",
+    });
+    expect(url).not.toContain("/mail/u/advisor");
+    expect(url).toContain("?authuser=");
+  });
+
+  it("escapes an address that needs it", () => {
+    expect(
+      gmailDraftOpenUrl({
+        threadId: "t1",
+        mailboxEmail: "first.last+benefits@example.com",
+      }),
+    ).toBe(
+      "https://mail.google.com/mail/?authuser=first.last%2Bbenefits%40example.com#drafts/t1",
+    );
+  });
+
+  it("falls back to the first signed-in account when the address is unknown", () => {
+    expect(gmailDraftOpenUrl({ threadId: "t1" })).toBe(
+      "https://mail.google.com/mail/u/0/#drafts/t1",
+    );
+  });
+
+  it("stops at the drafts list when there is no thread id", () => {
+    expect(gmailDraftOpenUrl({ mailboxEmail: "advisor@example.com" })).toBe(
+      "https://mail.google.com/mail/?authuser=advisor%40example.com#drafts",
+    );
+    expect(gmailDraftOpenUrl({})).toBe(
+      "https://mail.google.com/mail/u/0/#drafts",
     );
   });
 });

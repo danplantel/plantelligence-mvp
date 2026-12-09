@@ -161,6 +161,9 @@ export async function POST(
       // Plain text must not carry an HTML part at all.
       ...(channel === "plain" ? {} : { html: content.html }),
       text: content.text,
+      // Gmail's deep link addresses the mailbox by name, so the draft opens in
+      // THIS account rather than whichever Google account is signed in first.
+      mailboxEmail: connection.email,
     });
 
     if (!draft) {
