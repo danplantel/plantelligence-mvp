@@ -1166,11 +1166,14 @@ export function NewClientStep1({
             fieldErrors={fieldErrors}
           />
 
-          {/* Brand Images */}
+          {/* Brand Images. The Employee Resources header slot is left out: that
+              hub is published and edited from the Employee Resources page, so
+              its header image is no longer part of plan branding. */}
           <BrandImagesSection
             brandImages={companyData.brandImages}
             onBrandImagesChange={handleBrandImagesChange}
             errorFields={liveErrorFields}
+            visibleSlots={["header", "thumbnail", "secondaryBanner"]}
             logoUrl={companyData.companyLogo?.url}
             companyName={companyData.companyName}
             // These default images appear on the website home page (not the
