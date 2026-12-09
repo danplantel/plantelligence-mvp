@@ -5,6 +5,7 @@ import {
   buildShareContent,
   buildSubject,
   escapeHtml,
+  normalizeExternalUrl,
   normalizeHexColor,
   readableTextColor,
   selectResources,
@@ -67,6 +68,26 @@ function buildPayload(
 // Assembled from a unicode-escaped ampersand so this source contains no
 // literal entity sequences (some tools normalise those on write).
 const AMP = "\u0026";
+
+describe("normalizeExternalUrl", () => {
+  it("gives a bare host an https scheme", () => {
+    expect(normalizeExternalUrl("google.com")).toBe("https://google.com");
+    expect(normalizeExternalUrl("  meet.google.com/abc-def  ")).toBe(
+      "https://meet.google.com/abc-def",
+    );
+  });
+
+  it("leaves absolute links, protocol-relative links and paths alone", () => {
+    expect(normalizeExternalUrl("https://zoom.us/j/1")).toBe(
+      "https://zoom.us/j/1",
+    );
+    expect(normalizeExternalUrl("//zoom.us/j/1")).toBe("https://zoom.us/j/1");
+    expect(normalizeExternalUrl("/api/meetings/1/ics")).toBe(
+      "/api/meetings/1/ics",
+    );
+    expect(normalizeExternalUrl(undefined)).toBe("");
+  });
+});
 
 describe("escapeHtml", () => {
   it("escapes markup so a meeting title cannot break out of the email", () => {
@@ -235,6 +256,29 @@ describe("buildShareContent — email", () => {
     expect(html).toContain('href="https://teams.example/join/123"');
     // Short label, not the raw URL — Teams links are too long to display.
     expect(html).toContain(">Join the meeting</a>");
+  });
+
+  it("opens the join link in a new tab", () => {
+    const { html } = buildShareContent(buildPayload(), { channel: "email" });
+    expect(html).toContain(
+      'href="https://teams.example/join/123" target="_blank" rel="noopener noreferrer"',
+    );
+  });
+
+  it("resolves a hand-typed join link that has no scheme", () => {
+    // "google.com" without a scheme became a RELATIVE href, so the preview frame
+    // requested /communications/google.com instead of the meeting.
+    const payload = buildPayload();
+    const { html, text } = buildShareContent(
+      {
+        ...payload,
+        meeting: { ...payload.meeting, joinUrl: "google.com" },
+      },
+      { channel: "email" },
+    );
+    expect(html).toContain('href="https://google.com"');
+    expect(html).not.toContain('href="google.com"');
+    expect(text).toContain("Join the meeting: https://google.com");
   });
 
   it("escapes user-controlled fields", () => {

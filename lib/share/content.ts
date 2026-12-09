@@ -34,6 +34,37 @@ export function escapeHtml(value: string): string {
     .replace(/\u0027/g, AMP + "#39;");
 }
 
+/**
+ * Every link in the message leaves it in a new tab.
+ *
+ * The preview is an iframe, so an unadorned link would navigate the frame
+ * itself (and in a mail client, replace the message). Mail clients ignore the
+ * attributes when pasting, and browsers that honour them open a new tab.
+ */
+const NEW_TAB = ' target="_blank" rel="noopener noreferrer"';
+
+/**
+ * Make a stored link actually clickable.
+ *
+ * Meeting links are typed by hand, so a bare host ("google.com") is common. An
+ * `href` with no scheme is resolved by the browser as a RELATIVE path — inside
+ * the preview iframe that turned "google.com" into
+ * `http://localhost:3000/communications/google.com`. Give a bare host an https
+ * scheme, and leave anything already absolute (or a same-origin path) alone.
+ */
+export function normalizeExternalUrl(
+  value: string | null | undefined,
+): string {
+  const trimmed = String(value ?? "").trim();
+  if (!trimmed) return "";
+  if (/^(https?:|mailto:|tel:|sms:)/i.test(trimmed)) return trimmed;
+  // Protocol-relative: the host is absolute, only the scheme is missing.
+  if (trimmed.startsWith("//")) return `https:${trimmed}`;
+  // Same-origin paths and in-page anchors are valid hrefs already.
+  if (trimmed.startsWith("/") || trimmed.startsWith("#")) return trimmed;
+  return `https://${trimmed}`;
+}
+
 /** Accept only a simple hex colour, so a stored value cannot inject CSS. */
 export function normalizeHexColor(
   value: string | null | undefined,
@@ -127,7 +158,12 @@ export function selectResources(
 
 /** The join/registration link, when the meeting is virtual. */
 function joinUrlOf(payload: MeetingSharePayload): string {
-  return (payload.meeting.joinUrl || "").trim();
+  return normalizeExternalUrl(payload.meeting.joinUrl);
+}
+
+/** The plan's resources page, as a clickable absolute URL. */
+function portalUrlOf(payload: MeetingSharePayload): string {
+  return normalizeExternalUrl(payload.portalResourcesUrl);
 }
 
 function whereLabel(payload: MeetingSharePayload): string {
@@ -174,7 +210,7 @@ function buildResourceRows(
 ): string[] {
   return resources.map((resource) => {
     const title = escapeHtml(resource.title);
-    const url = escapeHtml(resource.url);
+    const url = escapeHtml(normalizeExternalUrl(resource.url));
     const description = resource.description?.trim()
       ? `<div style="margin-top:3px;font-size:13px;line-height:19px;color:#5b6573;">${escapeHtml(
           resource.description,
@@ -184,7 +220,7 @@ function buildResourceRows(
       `<tr><td style="padding:0 0 14px;">` +
       `<div style="font-size:14px;line-height:20px;color:#1f2937;font-weight:bold;">${title}</div>` +
       description +
-      `<div style="margin-top:4px;"><a href="${url}" style="color:${brand};font-size:13px;line-height:19px;text-decoration:underline;">${escapeHtml(
+      `<div style="margin-top:4px;"><a href="${url}"${NEW_TAB} style="color:${brand};font-size:13px;line-height:19px;text-decoration:underline;">${escapeHtml(
         resource.ctaLabel,
       )} &rarr;</a></div>` +
       `</td></tr>`
@@ -212,6 +248,7 @@ function buildMinimalEmailHtml(
 ): string {
   const { meeting, branding } = payload;
   const joinUrl = joinUrlOf(payload);
+  const portalUrl = portalUrlOf(payload);
   const wordmarkInk = inkOnLight(brand);
   const org = (branding.organizationName || "").trim() || branding.companyName;
 
@@ -252,7 +289,7 @@ function buildMinimalEmailHtml(
     paragraphs.push(
       `<p style="margin:0 0 16px;">Join the meeting: <a href="${escapeHtml(
         joinUrl,
-      )}" style="color:${brand};">Join the meeting</a></p>`,
+      )}"${NEW_TAB} style="color:${brand};">Join the meeting</a></p>`,
     );
   }
 
@@ -265,8 +302,8 @@ function buildMinimalEmailHtml(
             )}</span>`
           : "";
         return `<p style="margin:0 0 8px;"><a href="${escapeHtml(
-          resource.url,
-        )}" style="color:${brand};text-decoration:underline;">${escapeHtml(
+          normalizeExternalUrl(resource.url),
+        )}"${NEW_TAB} style="color:${brand};text-decoration:underline;">${escapeHtml(
           resource.title,
         )}</a>${description}</p>`;
       })
@@ -278,8 +315,8 @@ function buildMinimalEmailHtml(
 
   paragraphs.push(
     `<p style="margin:16px 0 0;font-size:13px;"><a href="${escapeHtml(
-      payload.portalResourcesUrl,
-    )}" style="color:${brand};">View all meeting resources</a></p>`,
+      portalUrl,
+    )}"${NEW_TAB} style="color:${brand};">View all meeting resources</a></p>`,
     `<p style="margin:20px 0 0;font-size:12px;line-height:18px;color:#6b7280;">${escapeHtml(
       FOOTER_DISCLAIMER,
     )}</p>`,
@@ -311,6 +348,7 @@ function buildHtml(
   const { meeting, branding } = payload;
   const org = (branding.organizationName || "").trim();
   const joinUrl = joinUrlOf(payload);
+  const portalUrl = portalUrlOf(payload);
 
   // Header ink on a LIGHT band. If a mail client drops the foreground colour the
   // default black is still readable; if it drops the background the black-on-white
@@ -386,11 +424,11 @@ function buildHtml(
       `<tr><td style="padding:18px 28px 0;">` +
         `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>` +
         `<td bgcolor="${bandTint}" style="background-color:${bandTint};border:1px solid ${brand};border-radius:6px;padding:9px 17px;">` +
-        `<a href="${escapeHtml(joinUrl)}" style="display:inline-block;font-size:13px;line-height:18px;font-weight:bold;color:${buttonInk};text-decoration:none;"><font color="${buttonInk}" style="color:${buttonInk};">Join the meeting</font></a>` +
+        `<a href="${escapeHtml(joinUrl)}"${NEW_TAB} style="display:inline-block;font-size:13px;line-height:18px;font-weight:bold;color:${buttonInk};text-decoration:none;"><font color="${buttonInk}" style="color:${buttonInk};">Join the meeting</font></a>` +
         `</td></tr></table>` +
         `<div style="margin-top:8px;font-size:12px;line-height:18px;color:#8a94a3;">If the button does not work, copy this link: <a href="${escapeHtml(
           joinUrl,
-        )}" style="color:${brand};text-decoration:underline;">${escapeHtml(joinUrl)}</a></div>` +
+        )}"${NEW_TAB} style="color:${brand};text-decoration:underline;">${escapeHtml(joinUrl)}</a></div>` +
         `</td></tr>`,
     );
   }
@@ -415,9 +453,9 @@ function buildHtml(
       `<div style="border-top:1px solid #e6eaf0;padding-top:16px;">` +
       `<div style="font-size:11px;line-height:17px;color:#8a94a3;">${escapeHtml(FOOTER_DISCLAIMER)}</div>` +
       `<div style="margin-top:8px;font-size:11px;line-height:17px;color:#8a94a3;">View all meeting resources: <a href="${escapeHtml(
-        payload.portalResourcesUrl,
-      )}" style="color:${brand};text-decoration:underline;">${escapeHtml(
-        payload.portalResourcesUrl,
+        portalUrl,
+      )}"${NEW_TAB} style="color:${brand};text-decoration:underline;">${escapeHtml(
+        portalUrl,
       )}</a></div>` +
       `<div style="margin-top:8px;font-size:11px;line-height:17px;color:#b3bcc8;">Powered by PlanTelligence</div>` +
       `</div></td></tr>`,
@@ -487,12 +525,14 @@ function buildText(
       if (resource.description?.trim()) {
         lines.push(`  ${resource.description.trim()}`);
       }
-      lines.push(`  ${resource.ctaLabel}: ${resource.url}`);
+      lines.push(
+        `  ${resource.ctaLabel}: ${normalizeExternalUrl(resource.url)}`,
+      );
     }
     lines.push("");
   }
 
-  lines.push(`View all meeting resources: ${payload.portalResourcesUrl}`);
+  lines.push(`View all meeting resources: ${portalUrlOf(payload)}`);
   lines.push("");
   lines.push(FOOTER_DISCLAIMER);
   lines.push("Powered by PlanTelligence");
@@ -543,7 +583,7 @@ export function buildComposeText(payload: MeetingSharePayload): string {
   }
 
   lines.push("");
-  lines.push(`Open the portal: ${payload.portalResourcesUrl}`);
+  lines.push(`Open the portal: ${portalUrlOf(payload)}`);
   return lines.join("\n");
 }
 
@@ -587,7 +627,7 @@ function buildPlainEmailText(
   }
 
   lines.push("");
-  lines.push(`Open the portal: ${payload.portalResourcesUrl}`);
+  lines.push(`Open the portal: ${portalUrlOf(payload)}`);
   lines.push("");
   lines.push(FOOTER_DISCLAIMER);
   lines.push("Powered by PlanTelligence");

@@ -341,6 +341,41 @@ export function ShareMeetingDialog({
     }
   }, []);
 
+  /**
+   * Make the preview's links behave like the real thing.
+   *
+   * The frame is sandboxed without scripts, so its own `target="_blank"` cannot
+   * be trusted — a sandboxed frame's popup is routinely swallowed, which is why
+   * a click appeared to do nothing while "Open in new tab" worked. The frame IS
+   * same-origin (the sandbox keeps `allow-same-origin` for the height read), so
+   * the click can be caught here and the URL handed to the top window, where a
+   * user-initiated `window.open` is allowed.
+   */
+  const wirePreviewLinks = useCallback(() => {
+    try {
+      const doc = previewRef.current?.contentDocument;
+      if (!doc?.body) return;
+      // The document is replaced on every preview change, so this only guards
+      // against a second `load` for the same document.
+      if (doc.body.dataset.shareLinks === "wired") return;
+      doc.body.dataset.shareLinks = "wired";
+      doc.addEventListener(
+        "click",
+        (event) => {
+          const anchor = (event.target as HTMLElement | null)?.closest?.(
+            "a[href]",
+          ) as HTMLAnchorElement | null;
+          if (!anchor) return;
+          event.preventDefault();
+          window.open(anchor.href, "_blank", "noopener,noreferrer");
+        },
+        true,
+      );
+    } catch {
+      // A blocked document keeps the frame as it is.
+    }
+  }, []);
+
   const toggleContact = (id: string) => {
     const next = new Set(selectedContactSet);
     if (next.has(id)) next.delete(id);
@@ -793,9 +828,14 @@ export function ShareMeetingDialog({
                     srcDoc={content.html}
                     // `allow-same-origin` lets the parent read the document's
                     // height; scripts stay blocked because `allow-scripts` is
-                    // omitted.
-                    sandbox="allow-same-origin"
-                    onLoad={measurePreview}
+                    // omitted. The popup tokens let a link in the email (Join the
+                    // meeting, a resource) open in a NEW TAB instead of navigating
+                    // this frame to a relative URL.
+                    sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+                    onLoad={() => {
+                      measurePreview();
+                      wirePreviewLinks();
+                    }}
                     className="w-full border-0 bg-white"
                     // Never shorter than the original 520px frame; a longer
                     // email grows it so the modal scrolls instead of the frame.

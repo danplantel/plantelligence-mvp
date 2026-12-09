@@ -1,5 +1,6 @@
 import { parseDurationPickers } from "@/lib/meetings/meeting-schedule-shared";
 
+import { normalizeExternalUrl } from "./content";
 import type { MeetingSharePayload } from "./types";
 
 const CRLF = "\r\n";
@@ -125,7 +126,9 @@ export function buildMeetingIcs(
     meeting.location?.trim() || meeting.platform?.trim() || "";
   if (location) lines.push(`LOCATION:${escapeIcsText(location)}`);
 
-  const joinUrl = meeting.joinUrl?.trim();
+  // A hand-typed link can arrive without a scheme ("google.com"), which makes the
+  // calendar entry's URL relative — give it the same treatment the email uses.
+  const joinUrl = normalizeExternalUrl(meeting.joinUrl);
   lines.push(`URL:${joinUrl || payload.portalResourcesUrl}`);
 
   lines.push("END:VEVENT", "END:VCALENDAR");
