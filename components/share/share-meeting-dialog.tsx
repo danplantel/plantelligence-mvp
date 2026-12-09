@@ -17,7 +17,9 @@ import {
   Mails,
   RefreshCw,
   Share2,
+  Upload,
   Video,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -50,6 +52,7 @@ import {
   copyRichTextToClipboard,
   parseRecipients,
   type MeetingSharePayload,
+  type ShareResource,
   type ShareResourceKind,
 } from "@/lib/share";
 
@@ -60,6 +63,15 @@ const PREVIEW_WIDTH = 600;
  * is shorter, so the dialog keeps its original proportions.
  */
 const PREVIEW_FALLBACK_HEIGHT = 520;
+
+/**
+ * How many resources one email may carry, counted across every segment.
+ *
+ * A pasted email with a long outbound link list reads like bulk mail to the
+ * filters, and the design's own mock shows a handful — so the cap is enforced
+ * here, and the draft route enforces it again for anything that skips the UI.
+ */
+const MAX_RESOURCES = 5;
 
 interface ShareResponse {
   success?: boolean;
@@ -101,6 +113,32 @@ const RESOURCE_TABS: { value: ShareResourceKind; label: string }[] = [
 ];
 
 type CopyState = "idle" | "copied" | "failed";
+
+/** One file uploaded from the dialog, as `/share/attachments` returns it. */
+interface UploadedShareFile {
+  /** The R2 key — stable and unique per upload. */
+  id: string;
+  name: string;
+  url: string;
+  size: number;
+  /** Which segment uploaded it — Files and Videos are both uploaders now. */
+  kind: "document" | "video";
+}
+
+/** "2.4 MB" — the size line under an uploaded file's name. */
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const rounded =
+    unit === 0 || value >= 10 ? Math.round(value) : Math.round(value * 10) / 10;
+  return `${rounded} ${units[unit]}`;
+}
 
 export interface ShareMeetingDialogProps {
   open: boolean;
@@ -147,6 +185,14 @@ export function ShareMeetingDialog({
   const [flyerPreviewLoading, setFlyerPreviewLoading] = useState(false);
   const [flyerPreviewProps, setFlyerPreviewProps] =
     useState<FlyerPreviewProps | null>(null);
+  /**
+   * Files added from the Files segment. The plan's benefit documents are no
+   * longer listed there, so these are the only `document` resources a share has.
+   */
+  const [uploadedFiles, setUploadedFiles] = useState<UploadedShareFile[]>([]);
+  /** The file currently being uploaded, shown on the upload button. */
+  const [uploadingFileName, setUploadingFileName] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const previewRef = useRef<HTMLIFrameElement | null>(null);
   /**
    * The preview is a real document, so its own `scrollHeight` is the only way to
@@ -185,6 +231,8 @@ export function ShareMeetingDialog({
     setCreatingDraft(null);
     setFlyerPreviewOpen(false);
     setFlyerPreviewProps(null);
+    setUploadedFiles([]);
+    setUploadingFileName(null);
   }, [meetingId]);
 
   // Let the "Copied" state fall back to the normal label on its own.
@@ -194,7 +242,40 @@ export function ShareMeetingDialog({
     return () => clearTimeout(timer);
   }, [copyState]);
 
-  const resources = data?.resources ?? [];
+  /** Uploads are the share's only `document` and `video` resources. */
+  const uploadedResources = useMemo<ShareResource[]>(
+    () =>
+      uploadedFiles.map((file) => ({
+        id: `upload:${file.id}`,
+        kind: file.kind,
+        title: file.name,
+        url: file.url,
+        ctaLabel: file.kind === "video" ? "Watch video" : "View file",
+      })),
+    [uploadedFiles],
+  );
+
+  /**
+   * The payload the message is built from.
+   *
+   * Files and Videos are uploaders now, so the plan's own documents and videos
+   * are dropped and the uploads made in this dialog take their place.
+   */
+  const shareData = useMemo<MeetingSharePayload | null>(() => {
+    if (!data) return null;
+    return {
+      ...data,
+      resources: [
+        ...data.resources.filter(
+          (resource) =>
+            resource.kind !== "document" && resource.kind !== "video",
+        ),
+        ...uploadedResources,
+      ],
+    };
+  }, [data, uploadedResources]);
+
+  const resources = shareData?.resources ?? [];
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const resourceCounts = useMemo(() => {
     const counts: Record<ShareResourceKind, number> = {
@@ -212,9 +293,20 @@ export function ShareMeetingDialog({
   const activeTabLabel =
     RESOURCE_TABS.find((tab) => tab.value === resourceTab)?.label.toLowerCase() ??
     "resources";
-  const allVisibleSelected =
-    visibleResources.length > 0 &&
-    visibleResources.every((resource) => selectedSet.has(resource.id));
+  /** The uploader's own wording — Files and Videos share one control. */
+  const isUploadTab = resourceTab === "document" || resourceTab === "video";
+  const uploadLabel =
+    resourceTab === "video" ? "Upload video" : "Upload file / document";
+  const uploadHint =
+    resourceTab === "video"
+      ? "Videos you upload here are linked in the email. They are not added to the plan's videos."
+      : "Files you upload here are linked in the email. They are not added to the plan's documents.";
+  /** The email may carry a limited number of resources, counted across segments. */
+  const selectionFull = selectedIds.length >= MAX_RESOURCES;
+  /** The uploads belonging to the segment on screen. */
+  const uploadedForTab = uploadedFiles.filter(
+    (file) => file.kind === resourceTab,
+  );
 
   /** Addresses typed into "Send to", reused by the compose links and draft. */
   const parsedRecipients = useMemo(
@@ -259,34 +351,37 @@ export function ShareMeetingDialog({
   }, [selectedContacts, parsedRecipients]);
 
   const content = useMemo(() => {
-    if (!data) return null;
-    return buildShareContent(data, {
+    if (!shareData) return null;
+    return buildShareContent(shareData, {
       channel: "email",
       resourceIds: selectedIds,
     });
-  }, [data, selectedIds]);
+  }, [shareData, selectedIds]);
 
   // Opening Outlook is the primary action. Mail compose links cannot carry HTML,
   // so the draft is the plain-text content — which is also the most deliverable
   // shape. The Copy actions below still produce the selected rich format.
   const plainContent = useMemo(() => {
-    if (!data) return null;
-    return buildShareContent(data, {
+    if (!shareData) return null;
+    return buildShareContent(shareData, {
       channel: "plain",
       resourceIds: selectedIds,
     });
-  }, [data, selectedIds]);
+  }, [shareData, selectedIds]);
 
   // A compact text summary rides in the link so the draft is never empty. It is
   // capped well under the ~2 KB compose-URL limit. The designed HTML is copied
   // at click time; Ctrl+A / Ctrl+V swaps it in.
   const composeBody = useMemo(() => {
-    if (!data) return "";
-    return clampComposeBody(buildComposeText(data), data.portalResourcesUrl);
-  }, [data]);
+    if (!shareData) return "";
+    return clampComposeBody(
+      buildComposeText(shareData),
+      shareData.portalResourcesUrl,
+    );
+  }, [shareData]);
 
   const composeSubject = plainContent?.subject ?? "";
-  const outlookWebUrl = data
+  const outlookWebUrl = shareData
     ? buildOutlookWebComposeUrl({
         to: composeRecipients,
         subject: composeSubject,
@@ -385,19 +480,83 @@ export function ShareMeetingDialog({
 
   const toggleResource = (id: string) => {
     const next = new Set(selectedIds);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
+    if (next.has(id)) {
+      next.delete(id);
+    } else {
+      if (next.size >= MAX_RESOURCES) {
+        toast.error(`One email can include up to ${MAX_RESOURCES} resources.`, {
+          description: "Untick one to add another.",
+        });
+        return;
+      }
+      next.add(id);
+    }
     setSelectedIds(Array.from(next));
   };
 
-  /** Select-all only touches the library currently on screen. */
-  const toggleAll = () => {
-    const next = new Set(selectedSet);
-    for (const resource of visibleResources) {
-      if (allVisibleSelected) next.delete(resource.id);
-      else next.add(resource.id);
-    }
-    setSelectedIds(Array.from(next));
+  /**
+   * Upload one file for this share.
+   *
+   * The bytes are relayed through `/share/attachments`, which stores them in R2
+   * and answers with a presigned link — a recipient has no session, so a
+   * same-origin API path would not open for them. A successful upload is ticked
+   * straight away: the advisor added it in order to include it.
+   */
+  const handleFileUpload = useCallback(
+    async (
+      event: React.ChangeEvent<HTMLInputElement>,
+      kind: "document" | "video",
+    ) => {
+      const input = event.target;
+      const file = input.files?.[0];
+      // Clear the input so re-picking the same file still fires a change.
+      input.value = "";
+      if (!file || !meetingId) return;
+      // Nothing is uploaded that could not be included anyway — the cap counts
+      // every segment, so an upload would otherwise sit unticked.
+      if (selectedIds.length >= MAX_RESOURCES) {
+        toast.error(`One email can include up to ${MAX_RESOURCES} resources.`, {
+          description: "Untick one to upload another.",
+        });
+        return;
+      }
+
+      setUploadingFileName(file.name);
+      try {
+        const form = new FormData();
+        form.append("file", file);
+        const response = await fetch(
+          `/api/meetings/${meetingId}/share/attachments`,
+          { method: "POST", body: form },
+        );
+        const body = (await response.json().catch(() => ({}))) as {
+          file?: UploadedShareFile;
+          error?: string;
+        };
+        if (!response.ok || !body.file) {
+          toast.error(body.error || "Couldn't upload this file");
+          return;
+        }
+        const uploaded = { ...body.file, kind };
+        setUploadedFiles((prev) => [...prev, uploaded]);
+        setSelectedIds((prev) =>
+          prev.includes(`upload:${uploaded.id}`)
+            ? prev
+            : [...prev, `upload:${uploaded.id}`],
+        );
+      } catch {
+        toast.error("Couldn't upload this file");
+      } finally {
+        setUploadingFileName(null);
+      }
+    },
+    [meetingId, selectedIds.length],
+  );
+
+  /** Drop an uploaded file from this share (the stored object is left alone). */
+  const removeUploadedFile = (fileId: string) => {
+    setUploadedFiles((prev) => prev.filter((file) => file.id !== fileId));
+    setSelectedIds((prev) => prev.filter((id) => id !== `upload:${fileId}`));
   };
 
   const handleCopy = useCallback(async () => {
@@ -458,6 +617,13 @@ export function ShareMeetingDialog({
               recipients: composeRecipients,
               channel: "email",
               resourceIds: selectedIds,
+              // Uploads live in the browser, so the draft route has to be told
+              // about them — it builds the same HTML this preview shows.
+              files: uploadedFiles.map((file) => ({
+                name: file.name,
+                url: file.url,
+                kind: file.kind,
+              })),
             }),
           },
         );
@@ -487,7 +653,7 @@ export function ShareMeetingDialog({
         setCreatingDraft(null);
       }
     },
-    [meetingId, data, composeRecipients, selectedIds],
+    [meetingId, data, composeRecipients, selectedIds, uploadedFiles],
   );
 
   const renderMailboxAction = (provider: "google" | "microsoft") => {
@@ -552,9 +718,10 @@ export function ShareMeetingDialog({
             <DialogTitle>Share Meeting & Resources</DialogTitle>
           </div>
           <DialogDescription>
-            Pick the plan contacts and the flyers, files and videos to include,
-            check the branded email in the preview, then copy it or create a draft
-            in Gmail or Outlook. Nothing is sent automatically.
+            Pick the plan contacts, choose the flyers and upload the files or
+            videos to include (up to {MAX_RESOURCES} resources), check the branded
+            email in the preview, then copy it or create a draft in Gmail or
+            Outlook. Nothing is sent automatically.
           </DialogDescription>
         </DialogHeader>
 
@@ -691,18 +858,38 @@ export function ShareMeetingDialog({
                   </p>
                 )}
 
-                <Textarea
-                  data-testid="share-recipients"
-                  value={recipientsText}
-                  onChange={(event) => setRecipientsText(event.target.value)}
-                  rows={2}
-                  placeholder="Extra addresses, e.g. client@company.com"
-                  aria-label="Additional recipients"
-                />
-                <p className="text-[11px] leading-relaxed text-muted-foreground">
-                  Ticked contacts and any extra addresses pre-fill the To field in
-                  Outlook and Gmail.
-                </p>
+                <div className="space-y-1">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <Label
+                      htmlFor="share-extra-recipients"
+                      className="text-xs font-medium text-foreground"
+                    >
+                      Extra addresses
+                    </Label>
+                    {/* The rule belongs next to the field, not only in the
+                        placeholder — a placeholder disappears on first keystroke. */}
+                    <span className="shrink-0 text-[10px] font-medium text-muted-foreground">
+                      Separate each address with a comma
+                    </span>
+                  </div>
+                  <Textarea
+                    id="share-extra-recipients"
+                    data-testid="share-recipients"
+                    value={recipientsText}
+                    onChange={(event) => setRecipientsText(event.target.value)}
+                    rows={2}
+                    placeholder="client@company.com, hr@company.com"
+                    aria-label="Additional recipients"
+                  />
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    Put a comma between addresses, e.g.{" "}
+                    <span className="font-medium text-foreground/80">
+                      a@company.com, b@company.com
+                    </span>
+                    . Ticked contacts and these addresses pre-fill the To field in
+                    Outlook and Gmail.
+                  </p>
+                </div>
               </div>
 
             {/* Include resources — one segment per library */}
@@ -711,15 +898,15 @@ export function ShareMeetingDialog({
                 <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                   Include resources
                 </p>
-                {visibleResources.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={toggleAll}
-                    className="text-xs font-medium text-accent-blue hover:underline"
-                  >
-                    {allVisibleSelected ? "Clear all" : "Select all"}
-                  </button>
-                )}
+                <span
+                  className={cn(
+                    "text-[11px] font-medium",
+                    selectionFull ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground",
+                  )}
+                  data-testid="share-resource-count"
+                >
+                  {selectedIds.length} of {MAX_RESOURCES} selected
+                </span>
               </div>
 
               <Tabs
@@ -745,7 +932,103 @@ export function ShareMeetingDialog({
                 </TabsList>
               </Tabs>
 
-              {visibleResources.length === 0 ? (
+              {isUploadTab ? (
+                /* Files and Videos are uploaders, not the plan's own lists: the
+                   advisor attaches exactly what this email should carry. */
+                <div className="space-y-2">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    className="hidden"
+                    data-testid="share-upload-input"
+                    onChange={(event) =>
+                      void handleFileUpload(
+                        event,
+                        resourceTab === "video" ? "video" : "document",
+                      )
+                    }
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={uploadingFileName !== null || selectionFull}
+                    data-testid="share-upload-button"
+                    className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-border/70 bg-muted/20 px-3 py-3 text-xs font-medium text-muted-foreground transition-colors hover:border-accent-blue/40 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {uploadingFileName ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Upload className="h-4 w-4" />
+                    )}
+                    {uploadingFileName
+                      ? `Uploading ${uploadingFileName}…`
+                      : uploadLabel}
+                  </button>
+
+                  {uploadedForTab.length === 0 ? (
+                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                      {uploadHint}
+                    </p>
+                  ) : (
+                    <ul className="space-y-1.5">
+                      {uploadedForTab.map((file) => {
+                          const resourceId = `upload:${file.id}`;
+                          const checked = selectedSet.has(resourceId);
+                          const Icon = file.kind === "video" ? Video : FileText;
+                          return (
+                            <li key={file.id}>
+                              <div className="flex items-start gap-1.5">
+                                <label
+                                  htmlFor={`share-resource-${resourceId}`}
+                                  className={cn(
+                                    "flex flex-1 cursor-pointer items-start gap-3 rounded-lg border p-2.5 transition-colors",
+                                    checked
+                                      ? "border-accent-blue/40 bg-accent-blue/5"
+                                      : "border-border/60 hover:border-accent-blue/30",
+                                  )}
+                                >
+                                  <Checkbox
+                                    id={`share-resource-${resourceId}`}
+                                    data-testid={`share-resource-${resourceId}`}
+                                    checked={checked}
+                                    disabled={selectionFull && !checked}
+                                    onCheckedChange={() =>
+                                      toggleResource(resourceId)
+                                    }
+                                    className="mt-0.5"
+                                  />
+                                  <span className="flex min-w-0 flex-1 items-start gap-2">
+                                    <Icon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                                    <span className="min-w-0">
+                                      <span className="block truncate text-sm font-medium text-foreground">
+                                        {file.name}
+                                      </span>
+                                      {formatFileSize(file.size) && (
+                                        <span className="mt-0.5 block text-xs text-muted-foreground">
+                                          {formatFileSize(file.size)}
+                                        </span>
+                                      )}
+                                    </span>
+                                  </span>
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() => removeUploadedFile(file.id)}
+                                  data-testid={`share-upload-remove-${file.id}`}
+                                  title="Remove this file"
+                                  aria-label={`Remove ${file.name}`}
+                                  className="mt-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border/60 text-muted-foreground transition-colors hover:border-destructive/40 hover:text-destructive"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </li>
+                          );
+                        })}
+                    </ul>
+                  )}
+                </div>
+              ) : visibleResources.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-border/70 bg-muted/20 px-3 py-4 text-xs text-muted-foreground">
                   No {activeTabLabel} to share yet. The email will still include
                   the meeting details and a link to the portal.
@@ -771,6 +1054,7 @@ export function ShareMeetingDialog({
                             id={`share-resource-${resource.id}`}
                             data-testid={`share-resource-${resource.id}`}
                             checked={checked}
+                            disabled={selectionFull && !checked}
                             onCheckedChange={() => toggleResource(resource.id)}
                             className="mt-0.5"
                           />

@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/components/ui/dialog", () => ({
@@ -115,11 +116,31 @@ const flyerPreviewPayload = {
   flyerTemplate: "MeetingTemplate1",
 };
 
+const uploadedFile = {
+  id: "org/acme/plans/acme/share/meeting-1/1700-enrollment-guide.pdf",
+  name: "Enrollment Guide.pdf",
+  url: "https://r2.example/signed-file",
+  size: 2048,
+};
+
+/** Each upload gets its own key, like the route's timestamped names. */
+let uploadSequence = 0;
+
 const fetchMock = vi.fn(async (url?: string) => {
   if (typeof url === "string" && url.includes("/flyer-preview")) {
     return {
       ok: true,
       json: async () => ({ success: true, data: flyerPreviewPayload }),
+    };
+  }
+  if (typeof url === "string" && url.includes("/share/attachments")) {
+    uploadSequence += 1;
+    return {
+      ok: true,
+      json: async () => ({
+        success: true,
+        file: { ...uploadedFile, id: `${uploadedFile.id}-${uploadSequence}` },
+      }),
     };
   }
   return { ok: true, json: async () => ({ success: true, data: payload }) };
@@ -134,6 +155,9 @@ function renderDialog() {
 describe("ShareMeetingDialog", () => {
   beforeEach(() => {
     vi.stubGlobal("fetch", fetchMock);
+    uploadSequence = 0;
+    vi.mocked(toast.error).mockClear();
+    vi.mocked(toast.success).mockClear();
     clipboardMocks.copyRichTextToClipboard.mockResolvedValue(true);
     clipboardMocks.copyRichTextSynchronously.mockReturnValue(true);
     clipboardMocks.copyPlainTextToClipboard.mockReturnValue(true);
@@ -180,8 +204,9 @@ describe("ShareMeetingDialog", () => {
       "share-resource-flyer:flyer-1",
     ) as HTMLElement;
     expect(flyer).toHaveAttribute("data-state", "unchecked");
-    // Nothing ticked yet, so the copy offers "Select all", not "Clear all".
-    expect(screen.getByText("Select all")).toBeInTheDocument();
+    // The section has no select-all control.
+    expect(screen.queryByText("Select all")).not.toBeInTheDocument();
+    expect(screen.queryByText("Clear all")).not.toBeInTheDocument();
 
     const preview = screen.getByTestId("share-preview") as HTMLIFrameElement;
     expect(preview.srcdoc).not.toContain("Open Enrollment Flyer");
@@ -210,15 +235,25 @@ describe("ShareMeetingDialog", () => {
     ).not.toBeInTheDocument();
 
     await user.click(screen.getByTestId("share-resource-tab-document"));
+    // Files is an uploader now — the plan's benefit documents are not listed.
+    expect(screen.getByTestId("share-upload-button")).toHaveTextContent(
+      /upload file/i,
+    );
     expect(
-      screen.getByTestId("share-resource-document:doc-1"),
-    ).toBeInTheDocument();
+      screen.queryByTestId("share-resource-document:doc-1"),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByTestId("share-resource-flyer:flyer-1"),
     ).not.toBeInTheDocument();
 
     await user.click(screen.getByTestId("share-resource-tab-video"));
-    expect(screen.getByTestId("share-resource-video:vid-1")).toBeInTheDocument();
+    // Videos is an uploader too — the plan's own videos are not listed.
+    expect(screen.getByTestId("share-upload-button")).toHaveTextContent(
+      /upload video/i,
+    );
+    expect(
+      screen.queryByTestId("share-resource-video:vid-1"),
+    ).not.toBeInTheDocument();
 
     await user.click(screen.getByTestId("share-resource-tab-flyer"));
     const flyer = screen.getByTestId("share-resource-flyer:flyer-1");
@@ -230,22 +265,110 @@ describe("ShareMeetingDialog", () => {
     expect(preview.srcdoc).toContain("2027 Benefits Flyer");
   });
 
-  it("select-all only affects the visible resource segment", async () => {
+  it("uploads a file to share instead of listing the plan's documents", async () => {
     const user = userEvent.setup();
     renderDialog();
 
     await screen.findByText("2027 Open Enrollment Meeting");
-
-    // Flyers is the opening segment, with nothing ticked.
-    await user.click(screen.getByText("Select all"));
-    expect(
-      screen.getByTestId("share-resource-flyer:flyer-1"),
-    ).toHaveAttribute("data-state", "checked");
-
     await user.click(screen.getByTestId("share-resource-tab-document"));
-    expect(
-      screen.getByTestId("share-resource-document:doc-1"),
-    ).toHaveAttribute("data-state", "unchecked");
+
+    const input = screen.getByTestId("share-upload-input") as HTMLInputElement;
+    await user.upload(
+      input,
+      new File(["hello"], "Enrollment Guide.pdf", {
+        type: "application/pdf",
+      }),
+    );
+
+    // The upload is listed, ticked, and lands in the email with its link.
+    expect(await screen.findByText("Enrollment Guide.pdf")).toBeInTheDocument();
+    expect(screen.getByTestId(/^share-resource-upload:/)).toHaveAttribute(
+      "data-state",
+      "checked",
+    );
+
+    const preview = screen.getByTestId("share-preview") as HTMLIFrameElement;
+    await waitFor(() =>
+      expect(preview.srcdoc).toContain("Enrollment Guide.pdf"),
+    );
+    expect(preview.srcdoc).toContain(uploadedFile.url);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/meetings/meeting-1/share/attachments",
+      expect.objectContaining({ method: "POST" }),
+    );
+
+    // Removing the file takes it back out of the email.
+    await user.click(screen.getByTestId(/^share-upload-remove-/));
+    expect(screen.queryByText("Enrollment Guide.pdf")).not.toBeInTheDocument();
+    expect(preview.srcdoc).not.toContain("Enrollment Guide.pdf");
+  });
+
+  it("uploads a video in the Videos segment", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+
+    await screen.findByText("2027 Open Enrollment Meeting");
+    await user.click(screen.getByTestId("share-resource-tab-video"));
+
+    const input = screen.getByTestId("share-upload-input") as HTMLInputElement;
+    await user.upload(
+      input,
+      new File(["video"], "Kickoff.mp4", { type: "video/mp4" }),
+    );
+
+    expect(await screen.findByText("Enrollment Guide.pdf")).toBeInTheDocument();
+    const preview = screen.getByTestId("share-preview") as HTMLIFrameElement;
+    await waitFor(() =>
+      expect(preview.srcdoc).toContain("Enrollment Guide.pdf"),
+    );
+    // The upload is linked and ticked straight away, like a file upload.
+    expect(preview.srcdoc).toContain(uploadedFile.url);
+    expect(screen.getByTestId(/^share-resource-upload:/)).toHaveAttribute(
+      "data-state",
+      "checked",
+    );
+  });
+
+  it("caps one email at five resources across segments", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+
+    await screen.findByText("2027 Open Enrollment Meeting");
+    await user.click(screen.getByTestId("share-resource-tab-document"));
+
+    const input = screen.getByTestId("share-upload-input") as HTMLInputElement;
+    for (let index = 0; index < 5; index += 1) {
+      await user.upload(
+        input,
+        new File([`file-${index}`], `File ${index}.pdf`, {
+          type: "application/pdf",
+        }),
+      );
+      await waitFor(() =>
+        expect(screen.getAllByTestId(/^share-resource-upload:/)).toHaveLength(
+          index + 1,
+        ),
+      );
+    }
+    expect(screen.getByTestId("share-resource-count")).toHaveTextContent(
+      "5 of 5 selected",
+    );
+
+    // A sixth resource is refused — neither an upload nor a tick gets in.
+    const callsBefore = fetchMock.mock.calls.length;
+    await user.upload(
+      input,
+      new File(["x"], "Too many.pdf", { type: "application/pdf" }),
+    );
+    expect(fetchMock.mock.calls.length).toBe(callsBefore);
+    expect(toast.error).toHaveBeenCalled();
+
+    await user.click(screen.getByTestId("share-resource-tab-flyer"));
+    await user.click(screen.getByTestId("share-resource-flyer:flyer-1"));
+    expect(screen.getByTestId("share-resource-flyer:flyer-1")).toHaveAttribute(
+      "data-state",
+      "unchecked",
+    );
   });
 
   it("previews a flyer from the resource list", async () => {
@@ -305,20 +428,21 @@ describe("ShareMeetingDialog", () => {
     );
   });
 
-  it("adds a ticked resource to the preview and leaves others out", async () => {
+  it("adds a ticked flyer to the preview and leaves the rest out", async () => {
     const user = userEvent.setup();
     renderDialog();
 
     await screen.findByText("2027 Open Enrollment Meeting");
-    await user.click(screen.getByTestId("share-resource-tab-document"));
 
     const preview = screen.getByTestId("share-preview") as HTMLIFrameElement;
-    expect(preview.srcdoc).not.toContain("Open Enrollment Flyer");
-
-    await user.click(screen.getByTestId("share-resource-document:doc-1"));
-    expect(preview.srcdoc).toContain("Open Enrollment Flyer");
-    // The flyer was never ticked, so it stays out.
     expect(preview.srcdoc).not.toContain("2027 Benefits Flyer");
+
+    await user.click(screen.getByTestId("share-resource-flyer:flyer-1"));
+    expect(preview.srcdoc).toContain("2027 Benefits Flyer");
+    // The plan's own documents and videos are uploader-only now, so neither is
+    // ever drawn into the email.
+    expect(preview.srcdoc).not.toContain("Your 401(k) Retirement Plan");
+    expect(preview.srcdoc).not.toContain("Open Enrollment Flyer");
   });
 
   it("ticks the plan's main contact by default", async () => {
@@ -362,9 +486,23 @@ describe("ShareMeetingDialog", () => {
       "2 recipients",
     );
 
-    await user.type(screen.getByTestId("share-recipients"), "a@example.com");
+    // The field says how multiple addresses are separated, both beside the
+    // label and in the placeholder.
+    expect(
+      screen.getByText(/separate each address with a comma/i),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("share-recipients")).toHaveAttribute(
+      "placeholder",
+      "client@company.com, hr@company.com",
+    );
+
+    // Comma-separated entries become separate recipients.
+    await user.type(
+      screen.getByTestId("share-recipients"),
+      "a@example.com, b@example.com",
+    );
     expect(screen.getByTestId("share-recipient-count")).toHaveTextContent(
-      "3 recipients",
+      "4 recipients",
     );
 
     const href =
@@ -372,6 +510,7 @@ describe("ShareMeetingDialog", () => {
     expect(href).toContain("dana%40precision.example");
     expect(href).toContain("sam%40precision.example");
     expect(href).toContain("a%40example.com");
+    expect(href).toContain("b%40example.com");
     expect(screen.queryByTestId("share-send")).not.toBeInTheDocument();
   });
 
