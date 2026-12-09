@@ -796,6 +796,28 @@ export default function ClientViewLayout({
 }: {
   children: React.ReactNode;
 }) {
+  /**
+   * A shared flyer is a PUBLIC marketing asset, not a portal page.
+   *
+   * `/…/flyers/{id}` is the link a meeting email hands to an employee, so it must
+   * render the flyer and nothing else: no portal header, footer, install prompt or
+   * chatbot. More importantly, it must not be gated by the portal bootstrap —
+   * `ClientPortalProvider` replaces its children with "The client portal you are
+   * looking for does not exist…" whenever the plan read fails, which is what a
+   * recipient saw instead of the flyer. The page resolves its own plan server-side,
+   * so skipping the provider here costs it nothing.
+   *
+   * The check lives in this thin wrapper (one hook, always called) rather than
+   * inside the provider subtree, so the hook order never changes for a mounted
+   * layout when the visitor navigates between a flyer and the portal.
+   */
+  const params = useParams<{ flyerId?: string }>();
+  if (params?.flyerId) return <>{children}</>;
+
+  return <ClientViewLayoutChrome>{children}</ClientViewLayoutChrome>;
+}
+
+function ClientViewLayoutChrome({ children }: { children: React.ReactNode }) {
   // Inside another page's frame (the dashboard's Employee Resources preview) the host
   // toolbar owns the floating controls, so the "Ask a question" pill stays out of the
   // replica. A portal in its own tab is never framed, so nothing changes there.

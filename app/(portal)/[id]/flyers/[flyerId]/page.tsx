@@ -4,6 +4,7 @@ import { PublicFlyerPreview } from "@/components/share/public-flyer-preview";
 import { planIdOrSlug } from "@/lib/plan-lookup";
 import prisma from "@/lib/prisma";
 import { getPresignedReadUrl, isR2Configured } from "@/lib/r2";
+import { resolvePortalSlug } from "@/lib/slug-registry";
 
 export const dynamic = "force-dynamic";
 
@@ -29,15 +30,30 @@ export default async function PublicFlyerPage({
   const flyerId = (params.flyerId || "").trim();
   if (!slug || !flyerId) notFound();
 
-  const plan = await prisma.client.findFirst({
+  const planSelect = {
+    id: true,
+    companyName: true,
+    companyLogo: true,
+    userId: true,
+  } as const;
+
+  let plan = await prisma.client.findFirst({
     where: planIdOrSlug(slug),
-    select: {
-      id: true,
-      companyName: true,
-      companyLogo: true,
-      userId: true,
-    },
+    select: planSelect,
   });
+
+  // A retired (alias) slug: the registry still maps it to its plan, so a flyer link
+  // that was emailed months ago keeps working after a slug change. Same fallback the
+  // portal's own API applies.
+  if (!plan) {
+    const resolved = await resolvePortalSlug(slug);
+    if (resolved) {
+      plan = await prisma.client.findUnique({
+        where: { id: resolved.clientId },
+        select: planSelect,
+      });
+    }
+  }
   if (!plan) notFound();
 
   const asset = await prisma.marketingAsset.findFirst({
