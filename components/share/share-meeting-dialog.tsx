@@ -7,7 +7,6 @@ import {
   Calendar,
   Check,
   Copy,
-  ExternalLink,
   Eye,
   FileText,
   Image as ImageIcon,
@@ -44,11 +43,7 @@ import {
 } from "@/components/pages/marketing/flyer-templates";
 import { cn } from "@/lib/utils";
 import {
-  buildComposeText,
-  buildOutlookWebComposeUrl,
   buildShareContent,
-  clampComposeBody,
-  copyRichTextSynchronously,
   copyRichTextToClipboard,
   parseRecipients,
   type MeetingSharePayload,
@@ -201,10 +196,6 @@ export function ShareMeetingDialog({
    * behaves in the Create Plan wizard.
    */
   const [previewHeight, setPreviewHeight] = useState(PREVIEW_FALLBACK_HEIGHT);
-  /** Feedback after a compose action: the design was copied or the browser blocked it. */
-  const [composeCopyState, setComposeCopyState] = useState<
-    "idle" | "copied" | "blocked"
-  >("idle");
   /** Which mailbox is currently receiving a branded draft. */
   const [creatingDraft, setCreatingDraft] = useState<
     "google" | "microsoft" | null
@@ -213,7 +204,7 @@ export function ShareMeetingDialog({
   // Focus revalidation stays ON for this key only. Connect opens the provider's
   // consent screen in a NEW TAB, so the grant is completed while this tab sits in
   // the background; coming back must flip the action from "Connect Gmail" to
-  // "Create Gmail draft" without closing and reopening the dialog.
+  // "Send on Gmail" without closing and reopening the dialog.
   const { data: mailboxStatus } = useSWR<MailboxStatusResponse>(
     open ? "/api/mailbox/status" : null,
     mailboxFetcher,
@@ -231,7 +222,6 @@ export function ShareMeetingDialog({
     setCopyState("idle");
     setRecipientsText("");
     setSelectedContactIds(null);
-    setComposeCopyState("idle");
     setCreatingDraft(null);
     setFlyerPreviewOpen(false);
     setFlyerPreviewProps(null);
@@ -362,36 +352,6 @@ export function ShareMeetingDialog({
     });
   }, [shareData, selectedIds]);
 
-  // Opening Outlook is the primary action. Mail compose links cannot carry HTML,
-  // so the draft is the plain-text content — which is also the most deliverable
-  // shape. The Copy actions below still produce the selected rich format.
-  const plainContent = useMemo(() => {
-    if (!shareData) return null;
-    return buildShareContent(shareData, {
-      channel: "plain",
-      resourceIds: selectedIds,
-    });
-  }, [shareData, selectedIds]);
-
-  // A compact text summary rides in the link so the draft is never empty. It is
-  // capped well under the ~2 KB compose-URL limit. The designed HTML is copied
-  // at click time; Ctrl+A / Ctrl+V swaps it in.
-  const composeBody = useMemo(() => {
-    if (!shareData) return "";
-    return clampComposeBody(
-      buildComposeText(shareData),
-      shareData.portalResourcesUrl,
-    );
-  }, [shareData]);
-
-  const composeSubject = plainContent?.subject ?? "";
-  const outlookWebUrl = shareData
-    ? buildOutlookWebComposeUrl({
-        to: composeRecipients,
-        subject: composeSubject,
-        body: composeBody,
-      })
-    : "#";
   /** Load one saved flyer's template props and show them in a dialog. */
   const openFlyerPreview = useCallback(async (resourceId: string) => {
     const assetId = resourceId.replace(/^flyer:/, "");
@@ -581,30 +541,6 @@ export function ShareMeetingDialog({
     }
   }, [content]);
 
-  /**
-   * Compose links cannot carry HTML, so the formatted content is copied
-   * synchronously as the draft opens (an async write can be rejected once focus
-   * moves to the new tab, which left the clipboard empty). Ctrl+A then Ctrl+V in
-   * the body replaces the text summary with the designed email.
-   */
-  const copyForCompose = useCallback(() => {
-    if (!content) return;
-    const copied = copyRichTextSynchronously({
-      html: content.html,
-      text: content.text,
-    });
-    setComposeCopyState(copied ? "copied" : "blocked");
-    if (copied) {
-      toast.success("Draft opened — press Ctrl+A then Ctrl+V in the body", {
-        description: "The designed email is on your clipboard.",
-      });
-    } else {
-      toast.info("Draft opened with a text summary. Use Copy for the design.", {
-        description: "Your browser blocked clipboard access.",
-      });
-    }
-  }, [content]);
-
   /** Create the branded draft through the provider API (HTML body included). */
   const handleCreateDraft = useCallback(
     async (provider: "google" | "microsoft") => {
@@ -725,7 +661,7 @@ export function ShareMeetingDialog({
           ) : (
             <Mail className="h-3.5 w-3.5" />
           )}
-          Create {label} draft
+          Send on {label}
         </Button>
       );
     }
@@ -768,8 +704,8 @@ export function ShareMeetingDialog({
           <DialogDescription>
             Pick the plan contacts, choose the flyers and upload the files or
             videos to include (up to {MAX_RESOURCES} resources), check the branded
-            email in the preview, then copy it or create a draft in Gmail or
-            Outlook. Nothing is sent automatically.
+            email in the preview, then copy it or hand it to Gmail or Outlook.
+            Nothing is sent automatically.
           </DialogDescription>
         </DialogHeader>
 
@@ -1187,21 +1123,6 @@ export function ShareMeetingDialog({
         {/* Nothing to act on until the meeting has loaded. */}
         {!isLoading && (
         <DialogFooter className="flex-col gap-2 border-t border-border/60 pt-4 sm:flex-row sm:items-center sm:justify-end sm:space-x-0">
-          {composeCopyState !== "idle" && (
-            <p
-              data-testid="share-compose-copy-state"
-              className={cn(
-                "text-[11px] font-medium sm:mr-auto",
-                composeCopyState === "copied"
-                  ? "text-green-600 dark:text-green-400"
-                  : "text-amber-600 dark:text-amber-400",
-              )}
-            >
-              {composeCopyState === "copied"
-                ? "Design copied. Paste it into the open draft with Ctrl+A, Ctrl+V."
-                : "Clipboard blocked. Use Copy email instead."}
-            </p>
-          )}
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 sm:flex-nowrap">
             <Button
               type="button"
@@ -1221,26 +1142,6 @@ export function ShareMeetingDialog({
             </Button>
             {renderMailboxAction("google")}
             {renderMailboxAction("microsoft")}
-            {data && (
-              <Button
-                asChild
-                size="sm"
-                variant="outline"
-                className="w-44 justify-center gap-1.5 whitespace-nowrap"
-              >
-                <a
-                  href={outlookWebUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={copyForCompose}
-                  title="Opens an Outlook draft on the web and copies the designed email"
-                  data-testid="share-open-outlook-web"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  Outlook web draft
-                </a>
-              </Button>
-            )}
           </div>
         </DialogFooter>
         )}

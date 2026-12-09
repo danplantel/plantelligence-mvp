@@ -108,6 +108,8 @@ export interface MailboxTokenResponse {
   refreshToken?: string;
   expiresAt: Date;
   scope?: string;
+  /** OIDC id token — carries the mailbox address without needing Graph /me. */
+  idToken?: string;
 }
 
 function toTokenResponse(payload: {
@@ -115,6 +117,7 @@ function toTokenResponse(payload: {
   refresh_token?: string;
   expires_in?: number;
   scope?: string;
+  id_token?: string;
 }): MailboxTokenResponse | null {
   if (!payload.access_token) return null;
   const expiresIn = Number(payload.expires_in) || 3600;
@@ -123,7 +126,59 @@ function toTokenResponse(payload: {
     ...(payload.refresh_token ? { refreshToken: payload.refresh_token } : {}),
     expiresAt: new Date(Date.now() + expiresIn * 1000),
     ...(payload.scope ? { scope: payload.scope } : {}),
+    ...(payload.id_token ? { idToken: payload.id_token } : {}),
   };
+}
+
+/** Read a JWT payload. Signature verification is the token endpoint's job. */
+export function decodeJwtPayload(
+  token: string | null | undefined,
+): Record<string, unknown> | null {
+  const parts = String(token || "").split(".");
+  if (parts.length < 2) return null;
+  try {
+    const parsed: unknown = JSON.parse(
+      Buffer.from(parts[1], "base64url").toString("utf8"),
+    );
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Claims that name a mailbox, most specific first. */
+const EMAIL_CLAIMS = [
+  "email",
+  "preferred_username",
+  "upn",
+  "unique_name",
+  "otherMails",
+] as const;
+
+/**
+ * The mailbox address carried by an id token, if any.
+ *
+ * `preferred_username` can be a guest UPN (`…#EXT#@tenant…`), which is not an
+ * address any mail UI accepts, so those are skipped and Graph is tried instead.
+ */
+export function mailboxEmailFromIdToken(
+  idToken: string | null | undefined,
+): string | null {
+  const claims = decodeJwtPayload(idToken);
+  if (!claims) return null;
+  for (const key of EMAIL_CLAIMS) {
+    const raw = claims[key];
+    const candidate = Array.isArray(raw)
+      ? raw.find((value) => typeof value === "string" && value.includes("@"))
+      : raw;
+    if (typeof candidate !== "string") continue;
+    const value = candidate.trim();
+    if (!value.includes("@") || value.includes("#EXT#")) continue;
+    return value;
+  }
+  return null;
 }
 
 /** Exchange an authorization code for tokens. */
@@ -183,10 +238,18 @@ export async function refreshMailboxToken(
   return toTokenResponse(await response.json());
 }
 
-/** The mailbox address the provider associates with this token. */
+/**
+ * The mailbox address the provider associates with this token.
+ *
+ * Microsoft: the id token already names the mailbox, and reading it costs no
+ * extra permission. `GET /me` needs `User.Read`, which this app deliberately does
+ * not request — it is only a fallback, and its failures must be logged rather
+ * than swallowed, because "email_unavailable" is otherwise a silent dead end.
+ */
 export async function fetchMailboxEmail(
   provider: MailboxProviderId,
   accessToken: string,
+  idToken?: string,
 ): Promise<string | null> {
   try {
     if (provider === "google") {
@@ -199,16 +262,34 @@ export async function fetchMailboxEmail(
       return payload.email?.trim() || null;
     }
 
+    const fromToken = mailboxEmailFromIdToken(idToken);
+    if (fromToken) return fromToken;
+
     const response = await fetch(
-      "https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName",
+      "https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName,otherMails",
       { headers: { Authorization: `Bearer ${accessToken}` } },
     );
-    if (!response.ok) return null;
+    if (!response.ok) {
+      console.error(
+        "[mailbox] microsoft profile lookup failed:",
+        response.status,
+        await response.text().catch(() => ""),
+      );
+      return null;
+    }
     const payload = (await response.json()) as {
-      mail?: string;
-      userPrincipalName?: string;
+      mail?: string | null;
+      userPrincipalName?: string | null;
+      otherMails?: string[] | null;
     };
-    return (payload.mail || payload.userPrincipalName || "").trim() || null;
+    return (
+      (
+        payload.mail ||
+        payload.userPrincipalName ||
+        payload.otherMails?.[0] ||
+        ""
+      ).trim() || null
+    );
   } catch (error) {
     console.error(`[mailbox] ${provider} profile lookup failed:`, error);
     return null;

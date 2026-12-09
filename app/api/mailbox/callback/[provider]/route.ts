@@ -21,10 +21,14 @@ export async function GET(
   { params }: { params: { provider: string } },
 ) {
   const origin = new URL(request.url).origin;
-  const fail = (code: string) =>
-    NextResponse.redirect(
+  const fail = (code: string) => {
+    // The redirect itself carries the code, but the terminal is where an advisor
+    // (or whoever deploys this) looks first. One line per failure, always.
+    console.warn(`[mailbox] callback failed: ${params.provider} → ${code}`);
+    return NextResponse.redirect(
       new URL(`/communications/meetings?mailbox_error=${code}`, origin),
     );
+  };
 
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) {
@@ -61,7 +65,11 @@ export async function GET(
   });
   if (!tokens) return fail("exchange_failed");
 
-  const email = await fetchMailboxEmail(provider.id, tokens.accessToken);
+  const email = await fetchMailboxEmail(
+    provider.id,
+    tokens.accessToken,
+    tokens.idToken,
+  );
   if (!email) return fail("email_unavailable");
 
   try {

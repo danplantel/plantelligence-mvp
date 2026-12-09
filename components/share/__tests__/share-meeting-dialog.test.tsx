@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from "@testing-library/react";
+import { mutate } from "swr";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -186,7 +187,7 @@ describe("ShareMeetingDialog", () => {
     expect(screen.getByText("Preparing this meeting…")).toBeInTheDocument();
     expect(screen.queryByTestId("share-copy-primary")).not.toBeInTheDocument();
     expect(
-      screen.queryByTestId("share-open-outlook-web"),
+      screen.queryByTestId("share-connect-google"),
     ).not.toBeInTheDocument();
   });
 
@@ -506,17 +507,10 @@ describe("ShareMeetingDialog", () => {
     expect(screen.getByTestId("share-recipient-count")).toHaveTextContent(
       "4 recipients",
     );
-
-    const href =
-      screen.getByTestId("share-open-outlook-web").getAttribute("href") ?? "";
-    expect(href).toContain("dana%40precision.example");
-    expect(href).toContain("sam%40precision.example");
-    expect(href).toContain("a%40example.com");
-    expect(href).toContain("b%40example.com");
     expect(screen.queryByTestId("share-send")).not.toBeInTheDocument();
   });
 
-  it("offers one Gmail action and an Outlook web draft in the footer", async () => {
+  it("offers one connect action per mailbox and no web-draft shortcut", async () => {
     const user = userEvent.setup();
     renderDialog();
 
@@ -530,7 +524,12 @@ describe("ShareMeetingDialog", () => {
     expect(screen.queryByText(/Connect a mailbox once/)).not.toBeInTheDocument();
     expect(screen.queryByTestId("share-open-outlook")).not.toBeInTheDocument();
     expect(screen.queryByTestId("share-open-gmail")).not.toBeInTheDocument();
-    // Gmail is now a single mailbox action: connect once, then create the draft.
+    // The separate Outlook web-draft shortcut was removed: the mailbox action
+    // replaced it, so no third button may reappear in the footer.
+    expect(
+      screen.queryByTestId("share-open-outlook-web"),
+    ).not.toBeInTheDocument();
+    // Gmail is a single mailbox action: connect once, then send.
     const gmail = screen.getByTestId("share-connect-google");
     expect(gmail).toBeInTheDocument();
     // The connect hand-off leaves the app for the provider's consent screen, so it
@@ -539,38 +538,38 @@ describe("ShareMeetingDialog", () => {
     expect(gmail).toHaveAttribute("rel", "noopener noreferrer");
     // Both mailboxes are offered — the Outlook action must not disappear.
     expect(screen.getByTestId("share-connect-microsoft")).toBeInTheDocument();
-
-    const web = screen.getByTestId("share-open-outlook-web");
-    const webHref = web.getAttribute("href") ?? "";
-    expect(webHref).toContain("outlook.office.com/mail/deeplink/compose");
-    // The default-ticked main contact leads the To list.
-    expect(webHref).toContain(
-      "to=dana%40precision.example%2Cclient%40example.com",
-    );
-    // Outlook Web encodes the subject with `+` for spaces.
-    expect(webHref).toContain("subject=2027+Open+Enrollment+Meeting");
-    // A compact text summary rides in the link, so the draft is never empty.
-    expect(decodeURIComponent(webHref)).toContain(
-      "https://portal.example/acme/news-events",
-    );
   });
 
-  it("copies the formatted email synchronously when a compose action is used", async () => {
-    const user = userEvent.setup();
-    renderDialog();
-
-    await screen.findByText("2027 Open Enrollment Meeting");
-    await user.click(screen.getByTestId("share-resource-flyer:flyer-1"));
-    await user.click(screen.getByTestId("share-open-outlook-web"));
-
-    await waitFor(() =>
-      expect(clipboardMocks.copyRichTextSynchronously).toHaveBeenCalledTimes(1),
+  it("renames the mailbox actions to Send on Gmail / Send on Outlook once connected", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url?: string) => {
+        if (typeof url === "string" && url.includes("/api/mailbox/status")) {
+          return {
+            ok: true,
+            json: async () => ({
+              connections: [
+                { provider: "google", email: "advisor@gmail.com" },
+                { provider: "microsoft", email: "advisor@outlook.com" },
+              ],
+              configured: { google: true, microsoft: true },
+            }),
+          };
+        }
+        return fetchMock(url);
+      }),
     );
-    const [content] = clipboardMocks.copyRichTextSynchronously.mock.calls[0] as [
-      { html: string; text: string },
-    ];
-    expect(content.html).toContain("<!DOCTYPE html>");
-    expect(content.text).toContain("2027 Benefits Flyer");
+
+    renderDialog();
+    await screen.findByText("2027 Open Enrollment Meeting");
+    // SWR caches by key across tests in this file, so the connected status has to
+    // be refetched against this test's stub.
+    await mutate("/api/mailbox/status");
+
+    const gmail = await screen.findByTestId("share-create-draft-google");
+    const outlook = await screen.findByTestId("share-create-draft-microsoft");
+    await waitFor(() => expect(gmail).toHaveTextContent("Send on Gmail"));
+    expect(outlook).toHaveTextContent("Send on Outlook");
   });
 
 });

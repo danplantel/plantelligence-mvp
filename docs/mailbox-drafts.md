@@ -55,10 +55,53 @@ https://<app-origin>/api/mailbox/callback/microsoft
 
 ### 4. Azure / Microsoft Entra
 
-1. App registration → **Web** platform, add the Microsoft redirect URI.
-2. API permissions → Microsoft Graph → **Delegated**:
-   `Mail.ReadWrite`, `offline_access`, `openid`, `email`.
-3. Grant admin consent if the tenant requires it.
+One multi-tenant registration is all that is needed — it creates drafts in each
+advisor's own mailbox.
+
+**0. Pin the portal to the right directory.** `https://portal.azure.com` asks
+Microsoft which directory the signed-in account belongs to, and reuses whatever
+it decided last time. That answer can be a school or employer tenant you do not
+control, which redirects every visit to that organisation's login. Open the
+portal with the directory in the URL instead and bookmark it:
+
+```
+https://portal.azure.com/#@<tenant>.onmicrosoft.com/dashboard
+```
+
+A personal Microsoft account's directory is named after the address with `@` and
+`.` stripped: `janedoe@gmail.com` → `janedoegmail.onmicrosoft.com`. The directory
+id is the `issuer` returned by
+`https://login.microsoftonline.com/<tenant>/v2.0/.well-known/openid-configuration`.
+
+**1. Register the app.** *Microsoft Entra ID → App registrations → New
+registration*:
+
+- Name: `PlanTelligence Mailbox` (shown on the consent screen).
+- Supported account types: *Accounts in any organizational directory and
+  personal Microsoft accounts*. Single-tenant would be rejected by every
+  customer's tenant.
+- Redirect URI: platform **Web**, `<app-origin>/api/mailbox/callback/microsoft`
+  — add one per origin (localhost, `www`, dev host); the route derives it from
+  `new URL(request.url).origin`, so `plantel.pro` and `www.plantel.pro` are
+  different entries. A mismatch is `AADSTS50011`, seen here as
+  `?mailbox_error=exchange_failed`.
+- Copy **Application (client) ID**.
+
+**2. Client secret.** *Certificates & secrets → New client secret*. Copy the
+**Value** column, not the Secret ID — it is shown once. Secrets expire; rotation
+means a new value in the env, a redeploy, and advisors reconnect.
+
+**3. Permissions.** *API permissions → Add a permission → Microsoft Graph →
+Delegated* → `Mail.ReadWrite` only. `openid`, `email` and `offline_access` are
+OIDC scopes the app sends at runtime. Grant admin consent if the tenant blocks
+user consent (`AADSTS65001`, again surfacing as `exchange_failed`). `Mail.Send`
+is never requested — drafts only.
+
+**4. Environment and restart.** The three `MICROSOFT_MAIL_*` values are read at
+boot, so the dev server must be restarted, not hot-reloaded.
+
+**5. Verify.** `GET /api/mailbox/status` must report `"microsoft": true`; that
+flag is what enables the Connect button.
 
 ### 5. Database
 
@@ -79,15 +122,44 @@ while a dev server holds the engine; stop the server first.
 3. `GET /api/mailbox/callback/[provider]` verifies the state, exchanges the code,
    looks up the mailbox address, encrypts the tokens with AES-256-GCM and stores
    one row per `(userId, provider)` in `MailboxConnection`.
+   - Gmail: `oauth2/v3/userinfo` (`userinfo.email` is requested).
+   - Microsoft: the address comes from the **id token** (`email`,
+     `preferred_username`, `upn`), because `GET /me` needs `User.Read`, which
+     this app deliberately does not request. `/me` remains a logged fallback —
+     without the id token route it answers 403 and the connect fails as
+     `?mailbox_error=email_unavailable`.
 4. Once connected, the dialog shows **Create draft in Gmail / Outlook**:
    `POST /api/meetings/[id]/share/draft` builds the branded email format and calls
    the provider API.
    - Gmail: raw MIME (`multipart/alternative` with text + HTML) → `drafts.create`,
      then the draft itself opens (see *Deep links* below).
    - Microsoft: Graph message with `body.contentType = "HTML"` → the returned
-     `webLink` opens the draft.
+     `webLink` opens the draft. That link is a **reading view** with an Edit
+     button; no compose-mode variant of it exists (see *Outlook's missing edit
+     deep link* below), so one click on **Edit** is expected.
 5. Access tokens auto-refresh ~1 minute before expiry; a failed refresh returns
    "connect again", and the UI falls back to Connect.
+
+## Outlook's missing edit deep link
+
+Do not re-litigate this: every compose-shaped variant was tried against a real
+draft in a live mailbox, and none opens the editor. Graph's `webLink`
+(`/owa/?ItemID=…&viewmodel=ReadMessageItem`) is a reading view by design.
+
+| Tried | Result |
+| --- | --- |
+| `#drafts?compose=<draftId>` | ignores the API draft id |
+| `viewmodel=ComposeMessage` | reading view |
+| `viewmodel=EditMessageItem` | reading view |
+| `path=/mail/action/compose` | reading view |
+| `/mail/0/deeplink/compose?ItemID=<id>` | blank compose |
+| `/mail/0/drafts/id/<id>` | reading view |
+
+The only editable landing is the compose deep link
+(`https://outlook.office.com/mail/deeplink/compose?to=…&subject=…&body=…`), which
+builds a *new* message rather than opening the saved draft — and for a consumer
+mailbox it also forces a fresh sign-in. Keeping the branded draft plus one **Edit**
+click is the better trade, so that is what the UI does.
 
 ## Deep links
 
@@ -133,11 +205,17 @@ Microsoft's draft already carries its own `webLink`, so no URL is built there.
 
 ## What the UI shows
 
-- **Connected** → *Create draft in Gmail/Outlook* (branded body included).
+- **Connected** → *Send on Gmail* / *Send on Outlook*: the branded draft is
+  created and its deep link opens in a new tab.
 - **Not connected** → *Connect Gmail/Outlook* (one-time OAuth).
 - **Provider not configured** (env missing) → the button is shown disabled, with a
   tooltip saying the app is not configured for that mailbox.
-- The plain-draft links and the Copy options remain as fallbacks, unchanged.
+- *Copy email* stays the fallback for any client and for a blocked clipboard.
+
+The separate **Outlook web draft** shortcut was removed: it duplicated the
+mailbox action (compose deep link plus a synchronous clipboard write) and, for a
+consumer mailbox on `outlook.live.com`, sent the advisor through a fresh sign-in
+on `outlook.office.com`.
 
 ## Security notes
 
