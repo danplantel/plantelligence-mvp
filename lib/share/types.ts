@@ -55,6 +55,11 @@ export interface ShareResource {
   url: string;
   /** Text of the link, e.g. "View PDF" or "Watch Video". */
   ctaLabel: string;
+  /**
+   * Artwork the email may draw above the title — a flyer's own photo, resolved
+   * to something an inbox can load (absolute URL or a presigned link).
+   */
+  imageUrl?: string;
 }
 
 export interface ShareBranding {

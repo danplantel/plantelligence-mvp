@@ -1,11 +1,13 @@
 import { format } from "date-fns";
 
+import { toR2BrandingKey } from "@/lib/branding-image-url";
 import { toScheduleDayKey } from "@/lib/date";
 import {
   getBenefitPortalSegment,
   getBenefitsHubAbsoluteUrl,
 } from "@/lib/marketing/hub-url";
 import { getRequestOrigin } from "@/lib/marketing/host";
+import { getPresignedReadUrl, isR2Configured } from "@/lib/r2";
 import { computeStartAtUtc } from "@/lib/meeting-start-at";
 import {
   formatTime12h,
@@ -53,6 +55,29 @@ function trimOrEmpty(value: string | null | undefined): string {
 function isHttpUrl(value: string | null | undefined): boolean {
   const trimmed = trimOrEmpty(value);
   return /^https?:\/\//i.test(trimmed);
+}
+
+/**
+ * The flyer's artwork, as something an inbox can load.
+ *
+ * The marketing asset stores its photo as an R2 key (or occasionally an
+ * absolute URL), and the email needs a URL a recipient without a session can
+ * fetch — so a stored key is presigned here. A `data:` URL is refused: it would
+ * bloat the message body past every client's clipping limit.
+ */
+async function resolveFlyerImageUrl(raw: unknown): Promise<string> {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (!value || value.startsWith("data:")) return "";
+  if (/^https?:\/\//i.test(value)) return value;
+  const key = toR2BrandingKey(value);
+  if (!key || !isR2Configured()) return "";
+  const signed = await getPresignedReadUrl({
+    key,
+    // A meeting invitation is read well inside a week; the object stays put, so
+    // a re-share mints a fresh link.
+    expiresInSeconds: 60 * 60 * 24 * 7,
+  });
+  return signed ?? "";
 }
 
 /** Absolute plan hub URL, falling back to the request origin in local/dev. */
@@ -217,6 +242,9 @@ export async function loadMeetingSharePayload(input: {
         ? trimOrEmpty(flyerData.flyerSubtitle)
         : "";
     flyerCount += 1;
+    // The email draws the flyer's own photo above its title, so the artwork is
+    // resolved here rather than left as an R2 key the inbox cannot load.
+    const imageUrl = await resolveFlyerImageUrl(flyerData.flyerImage);
     // The public flyer page resolves the plan from the slug and re-renders the
     // saved template for the recipient.
     resources.push({
@@ -225,6 +253,7 @@ export async function loadMeetingSharePayload(input: {
       title: trimOrEmpty(flyer.headline) || subtitle || "Flyer",
       url: `${portalUrl}/flyers/${flyer.id}`,
       ctaLabel: "View Flyer",
+      ...(imageUrl ? { imageUrl } : {}),
     });
   }
 

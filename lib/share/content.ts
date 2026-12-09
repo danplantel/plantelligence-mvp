@@ -4,6 +4,7 @@ import type {
   ShareContent,
   ShareContentOptions,
   ShareResource,
+  ShareResourceKind,
 } from "./types";
 
 const DEFAULT_BRAND = "#1F3A60";
@@ -204,39 +205,133 @@ function buildDetailsRows(payload: MeetingSharePayload): string[] {
   return rows;
 }
 
-function buildResourceRows(
-  resources: ShareResource[],
-  brand: string,
-): string[] {
-  return resources.map((resource) => {
-    const title = escapeHtml(resource.title);
-    const url = escapeHtml(normalizeExternalUrl(resource.url));
-    const description = resource.description?.trim()
-      ? `<div style="margin-top:3px;font-size:13px;line-height:19px;color:#5b6573;">${escapeHtml(
-          resource.description,
-        )}</div>`
-      : "";
-    return (
-      `<tr><td style="padding:0 0 14px;">` +
-      `<div style="font-size:14px;line-height:20px;color:#1f2937;font-weight:bold;">${title}</div>` +
-      description +
-      `<div style="margin-top:4px;"><a href="${url}"${NEW_TAB} style="color:${brand};font-size:13px;line-height:19px;text-decoration:underline;">${escapeHtml(
-        resource.ctaLabel,
-      )} &rarr;</a></div>` +
-      `</td></tr>`
-    );
-  });
+/** The order the three libraries are listed in the email. */
+const RESOURCE_GROUP_ORDER: ShareResourceKind[] = [
+  "flyer",
+  "document",
+  "video",
+];
+
+/** The heading each library gets in the body. */
+const RESOURCE_GROUP_LABELS: Record<ShareResourceKind, string> = {
+  flyer: "Flyers",
+  document: "Files",
+  video: "Videos",
+};
+
+/** The action label a resource's button carries. */
+function actionLabel(resource: ShareResource): string {
+  const explicit = (resource.ctaLabel || "").trim();
+  if (explicit) return explicit;
+  if (resource.kind === "flyer") return "View flyer";
+  if (resource.kind === "video") return "Watch video";
+  return "View file";
 }
 
 /**
- * The email body: deliberately plain.
+ * A link dressed as a button.
+ *
+ * Padding and a border on an `inline-block` anchor is the one button shape that
+ * survives every mail client without a table, and it keeps the message out of
+ * the "newsletter template" category filters punish.
+ */
+function buttonHtml(href: string, label: string, brand: string): string {
+  const ink = inkOnLight(brand);
+  const tint = tintTowardWhite(brand, 0.9);
+  return (
+    `<div style="margin-top:8px;">` +
+    `<a href="${escapeHtml(normalizeExternalUrl(href))}"${NEW_TAB} style="display:inline-block;background-color:${tint};border:1px solid ${brand};border-radius:6px;padding:8px 14px;font-size:13px;line-height:18px;font-weight:bold;color:${ink};text-decoration:none;">` +
+    `<font color="${ink}" style="color:${ink};">${escapeHtml(label)}</font></a>` +
+    `</div>`
+  );
+}
+
+/**
+ * A filled button in the brand's own colour.
+ *
+ * Used for the one action the message is really about (Join the Meeting). The
+ * ink is chosen from the fill's luminance, so a pale brand colour gets dark
+ * lettering instead of unreadable white.
+ */
+function primaryButtonHtml(href: string, label: string, brand: string): string {
+  const ink = readableTextColor(brand);
+  return (
+    `<div style="margin:0 0 18px;">` +
+    `<a href="${escapeHtml(normalizeExternalUrl(href))}"${NEW_TAB} style="display:inline-block;background-color:${brand};border:1px solid ${brand};border-radius:6px;padding:11px 20px;font-size:14px;line-height:20px;font-weight:bold;color:${ink};text-decoration:none;">` +
+    `<font color="${ink}" style="color:${ink};">${escapeHtml(label)}</font></a>` +
+    `</div>`
+  );
+}
+
+/**
+ * The resources, one named section per library (Flyers, Files, Videos).
+ *
+ * A flyer leads with its artwork when the asset has a photo — an inbox that
+ * shows the flyer sells the meeting better than a bare link — and every item
+ * carries a button rather than a text link, so the action is obvious on a
+ * phone. Sections are separated by a rule so the three kinds never read as one
+ * undifferentiated list.
+ */
+function resourceSectionsHtml(
+  resources: ShareResource[],
+  brand: string,
+): string[] {
+  const sections: string[] = [];
+  let first = true;
+  for (const kind of RESOURCE_GROUP_ORDER) {
+    const group = resources.filter((resource) => resource.kind === kind);
+    if (group.length === 0) continue;
+
+    sections.push(
+      `<p style="margin:${first ? "4px" : "0"} 0 12px;padding-top:16px;border-top:1px solid #e6eaf0;font-size:11px;line-height:16px;letter-spacing:1.4px;text-transform:uppercase;color:#8a94a3;font-weight:bold;">${RESOURCE_GROUP_LABELS[kind]}</p>`,
+    );
+    first = false;
+
+    for (const resource of group) {
+      const title = escapeHtml(resource.title);
+      const image = normalizeExternalUrl(resource.imageUrl || "");
+      const description = resource.description?.trim()
+        ? `<p style="margin:4px 0 0;font-size:13px;line-height:19px;color:#6b7280;">${escapeHtml(
+            resource.description.trim(),
+          )}</p>`
+        : "";
+      // Only a flyer's artwork is drawn: it is the poster the recipient is
+      // being invited to open. `alt` repeats the title for image-blocking
+      // clients, which is what most corporate inboxes are.
+      const artwork =
+        kind === "flyer" && image
+          ? `<a href="${escapeHtml(
+              normalizeExternalUrl(resource.url),
+            )}"${NEW_TAB} style="text-decoration:none;"><img src="${escapeHtml(
+              image,
+            )}" alt="${title}" width="552" style="display:block;width:100%;max-width:552px;height:auto;border:0;border-radius:8px;" /></a>`
+          : "";
+      sections.push(
+        `<div style="margin:0 0 18px;">` +
+          artwork +
+          `<p style="margin:${artwork ? "8px" : "0"} 0 0;font-size:14px;line-height:20px;font-weight:bold;color:#111827;">${title}</p>` +
+          description +
+          buttonHtml(resource.url, actionLabel(resource), brand) +
+          `</div>`,
+      );
+    }
+  }
+  return sections;
+}
+
+/**
+ * The email body: a short letter, then the resources.
  *
  * This mirrors what `sendContactFormEmail` does for person-to-person mail — no
- * banner, no background blocks, no button, no images, no tables, no uppercase
- * masthead. Mail providers classify that template shape as bulk/promotional (and
- * frequently as junk when the link domain is young), while a short letter with a
- * few coloured links reads as a real message. The brand still shows: wordmark,
- * title typography, and brand-coloured links.
+ * banner, no background blocks, no table layout, no uppercase masthead. Mail
+ * providers classify that template shape as bulk/promotional (and frequently as
+ * junk when the link domain is young), while a short letter with a few coloured
+ * buttons reads as a real message. The brand still shows: wordmark, title
+ * typography and brand-coloured buttons.
+ *
+ * There is deliberately no "company · date · time" subtitle: the logistics
+ * already appear once, as the When/Where lines, and repeating them under the
+ * wordmark was noise.
  *
  * The calendar invitation keeps the fuller branded layout — invites are judged
  * very differently from inbox mail.
@@ -248,13 +343,8 @@ function buildMinimalEmailHtml(
 ): string {
   const { meeting, branding } = payload;
   const joinUrl = joinUrlOf(payload);
-  const portalUrl = portalUrlOf(payload);
   const wordmarkInk = inkOnLight(brand);
   const org = (branding.organizationName || "").trim() || branding.companyName;
-
-  const meta = [branding.companyName, meeting.dateLabel, meeting.timeLabel]
-    .filter((part) => (part || "").trim())
-    .join(" · ");
 
   const detailLines = [
     `<strong>When:</strong> ${escapeHtml(
@@ -270,54 +360,31 @@ function buildMinimalEmailHtml(
     `<p style="margin:0 0 18px;font-size:11px;line-height:16px;letter-spacing:1.6px;text-transform:uppercase;color:${wordmarkInk};"><font color="${wordmarkInk}">${escapeHtml(
       org,
     )}</font></p>`,
-    `<h1 style="margin:0 0 6px;font-size:19px;line-height:26px;color:#111827;">${escapeHtml(
+    `<h1 style="margin:0 0 14px;font-size:19px;line-height:26px;color:#111827;">${escapeHtml(
       meeting.title,
     )}</h1>`,
-    `<p style="margin:0 0 18px;font-size:13px;line-height:20px;color:#4b5563;">${escapeHtml(
-      meta,
-    )}</p>`,
     `<p style="margin:0 0 16px;">${escapeHtml(
       meeting.description?.trim() || DEFAULT_BODY_COPY,
     )}</p>`,
-    `<p style="margin:0 0 16px;color:#374151;">${detailLines.join("<br />")}</p>`,
+    // The logistics sit in a bordered panel so they read as a fact box rather
+    // than as more prose — and so they are skimmable on a phone.
+    `<div style="margin:0 0 18px;padding:12px 16px;border:1px solid #e6eaf0;border-radius:8px;background-color:#F7F9FB;color:#374151;font-size:14px;line-height:22px;">${detailLines.join(
+      "<br />",
+    )}</div>`,
   ];
 
   if (joinUrl) {
-    // A short link label, not the raw URL: Teams/Zoom links are hundreds of
-    // encoded characters, which reads like a phishing redirect rather than a
-    // personal note.
-    paragraphs.push(
-      `<p style="margin:0 0 16px;">Join the meeting: <a href="${escapeHtml(
-        joinUrl,
-      )}"${NEW_TAB} style="color:${brand};">Join the meeting</a></p>`,
-    );
+    // One filled button in the brand's own colour, not "Join the meeting: link"
+    // — the label alone, on the primary colour, is what reads as an action.
+    paragraphs.push(primaryButtonHtml(joinUrl, "Join the Meeting", brand));
   }
 
-  if (resources.length > 0) {
-    const items = resources
-      .map((resource) => {
-        const description = resource.description?.trim()
-          ? `<span style="color:#6b7280;"> — ${escapeHtml(
-              resource.description.trim(),
-            )}</span>`
-          : "";
-        return `<p style="margin:0 0 8px;"><a href="${escapeHtml(
-          normalizeExternalUrl(resource.url),
-        )}"${NEW_TAB} style="color:${brand};text-decoration:underline;">${escapeHtml(
-          resource.title,
-        )}</a>${description}</p>`;
-      })
-      .join("");
-    paragraphs.push(
-      `<p style="margin:0 0 6px;font-weight:bold;">Meeting resources</p>${items}`,
-    );
-  }
+  // Each library gets its own heading, and each item a button rather than a
+  // text link — the one shape that is obvious to tap on a phone.
+  paragraphs.push(...resourceSectionsHtml(resources, brand));
 
   paragraphs.push(
-    `<p style="margin:16px 0 0;font-size:13px;"><a href="${escapeHtml(
-      portalUrl,
-    )}"${NEW_TAB} style="color:${brand};">View all meeting resources</a></p>`,
-    `<p style="margin:20px 0 0;font-size:12px;line-height:18px;color:#6b7280;">${escapeHtml(
+    `<p style="margin:22px 0 0;padding-top:16px;border-top:1px solid #e6eaf0;font-size:12px;line-height:18px;color:#6b7280;">${escapeHtml(
       FOOTER_DISCLAIMER,
     )}</p>`,
     `<p style="margin:8px 0 0;font-size:12px;color:#9ca3af;">Powered by PlanTelligence</p>`,
@@ -348,7 +415,6 @@ function buildHtml(
   const { meeting, branding } = payload;
   const org = (branding.organizationName || "").trim();
   const joinUrl = joinUrlOf(payload);
-  const portalUrl = portalUrlOf(payload);
 
   // Header ink on a LIGHT band. If a mail client drops the foreground colour the
   // default black is still readable; if it drops the background the black-on-white
@@ -356,11 +422,6 @@ function buildHtml(
   const bandTint = tintTowardWhite(brand, 0.9);
   const wordmarkInk = inkOnLight(brand);
   const buttonInk = inkOnLight(brand);
-
-  const metaLine = [branding.companyName, meeting.dateLabel, meeting.timeLabel]
-    .filter((part) => (part || "").trim())
-    .map((part) => escapeHtml(part))
-    .join(" &middot; ");
 
   const rows: string[] = [];
 
@@ -390,7 +451,6 @@ function buildHtml(
       `<h1 style="margin:6px 0 0;font-size:22px;line-height:28px;color:#111827;font-weight:bold;">${escapeHtml(
         meeting.title,
       )}</h1>` +
-      `<div style="margin-top:8px;font-size:13px;line-height:20px;color:#5b6573;">${metaLine}</div>` +
       `</td></tr>`,
   );
 
@@ -433,17 +493,13 @@ function buildHtml(
     );
   }
 
-  // 5. Resources — always visible text links so a client that blocks images (or
-  //    strips the button) still leaves the advisor something clickable.
+  // 5. Resources — one named section per library, each item with a button.
   if (resources.length > 0) {
     rows.push(
-      `<tr><td style="padding:22px 28px 0;">` +
-        `<div style="font-size:11px;line-height:16px;font-weight:bold;letter-spacing:1.4px;text-transform:uppercase;color:#8a94a3;border-top:1px solid #e6eaf0;padding-top:16px;">Meeting Resources</div>` +
-        `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:12px;border-collapse:collapse;">${buildResourceRows(
-          resources,
-          brand,
-        ).join("")}</table>` +
-        `</td></tr>`,
+      `<tr><td style="padding:22px 28px 0;">${resourceSectionsHtml(
+        resources,
+        brand,
+      ).join("")}</td></tr>`,
     );
   }
 
@@ -452,11 +508,6 @@ function buildHtml(
     `<tr><td style="padding:6px 28px 24px;">` +
       `<div style="border-top:1px solid #e6eaf0;padding-top:16px;">` +
       `<div style="font-size:11px;line-height:17px;color:#8a94a3;">${escapeHtml(FOOTER_DISCLAIMER)}</div>` +
-      `<div style="margin-top:8px;font-size:11px;line-height:17px;color:#8a94a3;">View all meeting resources: <a href="${escapeHtml(
-        portalUrl,
-      )}"${NEW_TAB} style="color:${brand};text-decoration:underline;">${escapeHtml(
-        portalUrl,
-      )}</a></div>` +
       `<div style="margin-top:8px;font-size:11px;line-height:17px;color:#b3bcc8;">Powered by PlanTelligence</div>` +
       `</div></td></tr>`,
   );
@@ -486,14 +537,10 @@ function buildText(
   resources: ShareResource[],
   channel: ShareChannel,
 ): string {
-  const { meeting, branding } = payload;
+  const { meeting } = payload;
   const lines: string[] = [];
 
   lines.push(meeting.title);
-  const meta = [branding.companyName, meeting.dateLabel, meeting.timeLabel]
-    .filter((part) => (part || "").trim())
-    .join(" · ");
-  if (meta) lines.push(meta);
   lines.push("");
 
   if (channel === "calendar") {
@@ -519,21 +566,24 @@ function buildText(
   }
 
   if (resources.length > 0) {
-    lines.push("Meeting Resources");
-    for (const resource of resources) {
-      lines.push(`- ${resource.title}`);
-      if (resource.description?.trim()) {
-        lines.push(`  ${resource.description.trim()}`);
+    // Same order and headings as the HTML: Flyers, Files, Videos.
+    for (const kind of RESOURCE_GROUP_ORDER) {
+      const group = resources.filter((resource) => resource.kind === kind);
+      if (group.length === 0) continue;
+      lines.push(RESOURCE_GROUP_LABELS[kind]);
+      for (const resource of group) {
+        lines.push(`- ${resource.title}`);
+        if (resource.description?.trim()) {
+          lines.push(`  ${resource.description.trim()}`);
+        }
+        lines.push(
+          `  ${actionLabel(resource)}: ${normalizeExternalUrl(resource.url)}`,
+        );
       }
-      lines.push(
-        `  ${resource.ctaLabel}: ${normalizeExternalUrl(resource.url)}`,
-      );
+      lines.push("");
     }
-    lines.push("");
   }
 
-  lines.push(`View all meeting resources: ${portalUrlOf(payload)}`);
-  lines.push("");
   lines.push(FOOTER_DISCLAIMER);
   lines.push("Powered by PlanTelligence");
 
@@ -559,12 +609,8 @@ function shortDescription(text: string, max = 160): string {
  * the branded email.
  */
 export function buildComposeText(payload: MeetingSharePayload): string {
-  const { meeting, branding } = payload;
+  const { meeting } = payload;
   const lines: string[] = [meeting.title];
-  const meta = [branding.companyName, meeting.dateLabel, meeting.timeLabel]
-    .filter((part) => (part || "").trim())
-    .join(" · ");
-  if (meta) lines.push(meta);
 
   lines.push("");
   lines.push(
@@ -588,22 +634,19 @@ export function buildComposeText(payload: MeetingSharePayload): string {
 }
 
 /**
- * Text-only message. Two URLs at most (join + portal); resources are named but
- * not linked, because every extra link to a young domain raises the spam score.
- * This is the shape Gmail and Outlook treat as ordinary person-to-person mail.
+ * Text-only message. Two URLs at most (join + the plan's resources page);
+ * resources are named but not linked, because every extra link to a young
+ * domain raises the spam score. This is the shape Gmail and Outlook treat as
+ * ordinary person-to-person mail.
  */
 function buildPlainEmailText(
   payload: MeetingSharePayload,
   resources: ShareResource[],
 ): string {
-  const { meeting, branding } = payload;
+  const { meeting } = payload;
   const lines: string[] = [];
 
   lines.push(meeting.title);
-  const meta = [branding.companyName, meeting.dateLabel, meeting.timeLabel]
-    .filter((part) => (part || "").trim())
-    .join(" · ");
-  if (meta) lines.push(meta);
   lines.push("");
   lines.push(meeting.description?.trim() || DEFAULT_BODY_COPY);
   lines.push("");
@@ -619,15 +662,17 @@ function buildPlainEmailText(
   }
 
   if (resources.length > 0) {
-    lines.push("");
-    lines.push("Meeting resources (on your benefits portal):");
-    for (const resource of resources) {
-      lines.push(`- ${resource.title}`);
+    for (const kind of RESOURCE_GROUP_ORDER) {
+      const group = resources.filter((resource) => resource.kind === kind);
+      if (group.length === 0) continue;
+      lines.push("");
+      lines.push(`${RESOURCE_GROUP_LABELS[kind]} (on your benefits portal):`);
+      for (const resource of group) {
+        lines.push(`- ${resource.title}`);
+      }
     }
   }
 
-  lines.push("");
-  lines.push(`Open the portal: ${portalUrlOf(payload)}`);
   lines.push("");
   lines.push(FOOTER_DISCLAIMER);
   lines.push("Powered by PlanTelligence");

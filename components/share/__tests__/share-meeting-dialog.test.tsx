@@ -419,7 +419,9 @@ describe("ShareMeetingDialog", () => {
     ];
     expect(content.html).toContain("2027 Benefits Flyer");
     expect(content.html).toContain("<!DOCTYPE html>");
-    expect(content.text).toContain("View all meeting resources");
+    // The "view all resources" link is gone; the flyer heading carries the list.
+    expect(content.text).not.toContain("View all meeting resources");
+    expect(content.html).toContain(">Flyers</p>");
 
     await waitFor(() =>
       expect(screen.getByTestId("share-copy-primary")).toHaveTextContent(

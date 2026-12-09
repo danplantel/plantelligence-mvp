@@ -182,12 +182,19 @@ describe("brand ink", () => {
     expect(html).toContain('<font color="#1F3A60"');
   });
 
-  it("never leaves white text anywhere in either format", () => {
+  it("only ever puts white ink on the brand-filled button", () => {
     for (const channel of ["email", "calendar"] as const) {
       const { html } = buildShareContent(buildPayload(), { channel });
-      expect(html).not.toContain('<font color="#FFFFFF"');
-      // `background-color:#FFFFFF` is fine; white TEXT colour is not.
-      expect(html).not.toContain(";color:#FFFFFF");
+      // Strip the brand-filled Join button: white lettering on that fill has
+      // real contrast. Everything else must avoid white text on a light band.
+      const withoutJoinButton = html.replace(
+        /<a [^>]*background-color:#1F3A60[^>]*>[\s\S]*?<\/a>/g,
+        "",
+      );
+      // `background-color:#FFFFFF` is the page canvas and is fine; white TEXT
+      // anywhere else is what must never happen.
+      expect(withoutJoinButton).not.toContain('<font color="#FFFFFF"');
+      expect(withoutJoinButton).not.toContain(";color:#FFFFFF");
     }
   });
 });
@@ -224,7 +231,7 @@ describe("buildShareContent — email", () => {
     expect(text).toContain("Please join us for our upcoming benefits education meeting.");
   });
 
-  it("links each resource by name and points at the portal", () => {
+  it("links each resource by name with a button", () => {
     const { html } = buildShareContent(buildPayload(), { channel: "email" });
 
     expect(html).toContain("Open Enrollment Flyer");
@@ -232,7 +239,66 @@ describe("buildShareContent — email", () => {
     expect(html).toContain(
       'href="https://portal.example/acme/api/documents/doc-1/view?clientSlug=acme"',
     );
-    expect(html).toContain("https://portal.example/acme/news-events");
+    // The "view everything on the portal" link is gone from the message.
+    expect(html).not.toContain("View all meeting resources");
+    expect(html).not.toContain("https://portal.example/acme/news-events");
+  });
+
+  it("groups the resources under their own headings", () => {
+    const payload = buildPayload({
+      resources: [
+        ...resources,
+        {
+          id: "flyer:flyer-1",
+          kind: "flyer",
+          title: "2027 Benefits Flyer",
+          url: "https://portal.example/acme/flyers/flyer-1",
+          ctaLabel: "View Flyer",
+          imageUrl: "https://cdn.example/flyer.jpg",
+        },
+      ],
+    });
+    const { html, text } = buildShareContent(payload, { channel: "email" });
+
+    expect(html).toContain(">Flyers</p>");
+    expect(html).toContain(">Files</p>");
+    expect(html).toContain(">Videos</p>");
+    // The flyer's artwork leads its section; the title doubles as the alt text
+    // for clients that block images.
+    expect(html).toContain(
+      '<img src="https://cdn.example/flyer.jpg" alt="2027 Benefits Flyer"',
+    );
+    // Files and videos are drawn as buttons, not underlined text links.
+    expect(html).toContain("border-radius:6px;padding:8px 14px");
+    expect(text).toContain("Flyers");
+    expect(text).toContain("Files");
+    expect(text).toContain("Videos");
+  });
+
+  it("draws no artwork for a flyer that has no photo", () => {
+    const payload = buildPayload({
+      resources: [
+        {
+          id: "flyer:flyer-1",
+          kind: "flyer",
+          title: "2027 Benefits Flyer",
+          url: "https://portal.example/acme/flyers/flyer-1",
+          ctaLabel: "View Flyer",
+        },
+      ],
+    });
+    const { html } = buildShareContent(payload, { channel: "email" });
+
+    expect(html).not.toContain("<img");
+    expect(html).toContain(">Flyers</p>");
+  });
+
+  it("drops the company/date/time subtitle", () => {
+    const { html } = buildShareContent(buildPayload(), { channel: "email" });
+
+    expect(html).not.toContain("Precision Optical · Thursday");
+    // The logistics appear once, in the When line.
+    expect(html.match(/Thursday, December 10, 2026/g)).toHaveLength(1);
   });
 
   it("drops unticked resources and hides the section when none remain", () => {
@@ -251,11 +317,27 @@ describe("buildShareContent — email", () => {
     expect(none.text).not.toContain("Meeting Resources");
   });
 
-  it("adds a join link for virtual meetings and escapes it", () => {
+  it("draws the join action as one filled brand button", () => {
     const { html } = buildShareContent(buildPayload(), { channel: "email" });
+
     expect(html).toContain('href="https://teams.example/join/123"');
-    // Short label, not the raw URL — Teams links are too long to display.
-    expect(html).toContain(">Join the meeting</a>");
+    // One button, labelled on its own — no "Join the meeting: <link>" sentence.
+    expect(html).toContain("Join the Meeting</font></a>");
+    expect(html).not.toContain("Join the meeting: <a");
+    // Filled with the brand's primary colour.
+    expect(html).toContain(
+      "background-color:#1F3A60;border:1px solid #1F3A60",
+    );
+  });
+
+  it("puts the logistics in a bordered panel under the description", () => {
+    const { html } = buildShareContent(buildPayload(), { channel: "email" });
+
+    expect(html).toContain("border:1px solid #e6eaf0;border-radius:8px");
+    expect(html).toContain("background-color:#F7F9FB");
+    expect(html).toContain("<strong>When:</strong>");
+    expect(html).toContain("<strong>Where:</strong>");
+    expect(html).toContain("<strong>Duration:</strong>");
   });
 
   it("opens the join link in a new tab", () => {
@@ -301,12 +383,13 @@ describe("buildShareContent — email", () => {
     const { text } = buildShareContent(buildPayload(), { channel: "email" });
 
     expect(text).toContain("2027 Open Enrollment Meeting");
-    expect(text).toContain("Precision Optical · Thursday, December 10, 2026");
     expect(text).toContain("- Open Enrollment Flyer");
     expect(text).toContain(
       "View PDF: https://portal.example/acme/api/documents/doc-1/view?clientSlug=acme",
     );
-    expect(text).toContain("View all meeting resources:");
+    // No subtitle, and no "view all" link in the text twin either.
+    expect(text).not.toContain("Precision Optical");
+    expect(text).not.toContain("View all meeting resources");
     expect(text).toContain("Powered by PlanTelligence");
     expect(text).not.toContain("<");
   });
@@ -339,7 +422,7 @@ describe("buildComposeText", () => {
 });
 
 describe("buildShareContent — plain text", () => {
-  it("keeps only the join and portal URLs and names the resources", () => {
+  it("keeps only the join URL and groups the resources by library", () => {
     const { subject, html, text } = buildShareContent(buildPayload(), {
       channel: "plain",
     });
@@ -348,15 +431,16 @@ describe("buildShareContent — plain text", () => {
     expect(text).toContain("When: Thursday, December 10, 2026");
     expect(text).toContain("Where: Microsoft Teams");
     expect(text).toContain("Join the meeting: https://teams.example/join/123");
+    expect(text).toContain("Files (on your benefits portal):");
+    expect(text).toContain("Videos (on your benefits portal):");
     expect(text).toContain("- Open Enrollment Flyer");
-    expect(text).toContain(
-      "Open the portal: https://portal.example/acme/news-events",
-    );
+    // No "view everything on the portal" link any more.
+    expect(text).not.toContain("Open the portal");
     // Text-only mode deliberately omits per-resource links.
     expect(text).not.toContain("/api/documents/");
     expect(text).not.toContain("<");
     // The preview is escaped text, not a second HTML email.
-    expect(html).toContain("Open the portal");
+    expect(html).toContain("Files (on your benefits portal)");
     expect(html).not.toContain("<table");
     expect(html).not.toContain("<img");
   });
