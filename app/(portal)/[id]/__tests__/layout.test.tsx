@@ -28,6 +28,8 @@ import { TYPOGRAPHY_THEMES } from "@/lib/typography-themes";
 const mocks = vi.hoisted(() => ({
   clientData: null as Record<string, unknown> | null,
   session: null as Record<string, unknown> | null,
+  /** Dynamic route params — a `flyerId` means the public flyer page. */
+  params: { id: "plan-1" } as Record<string, string>,
   pathname: "/plan-1",
   fetch: vi.fn(),
   surfaces: [] as unknown[],
@@ -41,7 +43,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({
-  useParams: () => ({ id: "plan-1" }),
+  useParams: () => mocks.params,
   usePathname: () => mocks.pathname,
 }));
 
@@ -150,6 +152,7 @@ function lastSurface() {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(console, "warn").mockImplementation(() => {});
+  mocks.params = { id: "plan-1" };
   mocks.replica = {
     scaled: false,
     scale: 1,
@@ -184,6 +187,26 @@ describe("portal layout composition", () => {
     // The floating "Ask a question" action is chrome of its own, mounted beside
     // the install prompt and outside the comments zoom.
     expect(screen.getByTestId("portal-chatbot")).toBeInTheDocument();
+  });
+
+  it("renders a shared flyer on its own, without the portal chrome", () => {
+    // A flyer link arrives in a meeting email and must render the flyer alone.
+    // The portal bootstrap used to wrap it, and its "portal does not exist" gate
+    // replaced the flyer whenever the plan read failed.
+    mocks.params = { id: "plan-1", flyerId: "flyer-1" };
+    render(
+      <ClientViewLayout>
+        <div>flyer body</div>
+      </ClientViewLayout>,
+    );
+
+    expect(screen.getByText("flyer body")).toBeInTheDocument();
+    expect(screen.queryByTestId("portal-provider")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("comments-rail-wrapper"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("install-app")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("portal-chatbot")).not.toBeInTheDocument();
   });
 
   it("draws the published pop-up outside the scaled replica", () => {
