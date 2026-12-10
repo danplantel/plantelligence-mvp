@@ -132,6 +132,14 @@ vi.mock("@/components/pages/settings/profile-settings-section", () => ({
         <span data-testid="profile-name">{values.name}</span>
         <span data-testid="profile-email">{values.email}</span>
         <span data-testid="profile-org-email">{values.organizationEmail}</span>
+        {/* The real section marks this field with `data-field`, which is what the
+            email-provider panel's "Change email" button scrolls to and focuses. */}
+        <input
+          data-field="organizationEmail"
+          data-testid="profile-org-email-field"
+          readOnly
+          value={values.organizationEmail ?? ""}
+        />
         <span data-testid="profile-phone">{values.phone}</span>
         <span data-testid="profile-title">{values.title}</span>
         <span data-testid="profile-designations">
@@ -2414,5 +2422,27 @@ describe("Unsaved-changes edge cases", () => {
     );
     expect(screen.getByText("Unsaved Changes")).toBeInTheDocument();
     expect(screen.getByTestId("org-team-size")).toBeInTheDocument();
+  });
+
+  it("names the Organization Email on the email-provider panel and jumps to that field", async () => {
+    // jsdom has no layout engine, so scrollIntoView has to be provided.
+    const scrollIntoView = vi.fn();
+    window.HTMLElement.prototype.scrollIntoView = scrollIntoView;
+
+    await renderLoaded();
+
+    // The panel sits on Profile and says which address the providers use.
+    expect(screen.getByTestId("settings-email-providers")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("settings-email-providers-address"),
+    ).toHaveTextContent("firm@acme.com");
+
+    await userEvent.click(
+      screen.getByTestId("settings-email-providers-change"),
+    );
+
+    // "Change email" scrolls the Organization Email field into view and focuses it.
+    expect(scrollIntoView).toHaveBeenCalled();
+    expect(screen.getByTestId("profile-org-email-field")).toHaveFocus();
   });
 });

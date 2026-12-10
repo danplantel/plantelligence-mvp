@@ -34,6 +34,7 @@ import {
   OwnershipSuccessorDialog,
   type OwnershipSuccessorOption,
 } from "@/components/settings/ownership-successor-dialog";
+import { EmailProvidersSection } from "@/components/settings/email-providers-section";
 import { BrandingSettingsSection } from "@/components/pages/settings/branding-settings-section";
 import { OrganizationSettingsSection } from "@/components/pages/settings/organization-settings-section";
 import { TeamAndDisclaimersSection } from "@/components/pages/settings/team-and-disclaimers-section";
@@ -63,6 +64,7 @@ import {
   CheckCircle2,
   UserPlus,
   CreditCard,
+  Pencil,
   type LucideIcon,
 } from "lucide-react";
 
@@ -492,6 +494,27 @@ export default function SettingsPage() {
       // Ignore — the save itself already succeeded.
     }
   }, [mutateProfile]);
+
+  /**
+   * Jump to the Organization Email input at the top of this tab.
+   *
+   * The email-provider panel reports which address drafts are built from, and
+   * that address is edited in `UserSetupSection` — this scrolls the field into
+   * view and focuses it rather than duplicating the input beside the toggles.
+   * `data-field="organizationEmail"` is the hook that section already exposes.
+   */
+  const scrollToOrganizationEmailField = useCallback(() => {
+    const field = document.querySelector<HTMLElement>(
+      '[data-field="organizationEmail"] input, [data-field="organizationEmail"]',
+    );
+    if (!field) return;
+    field.scrollIntoView({ behavior: "smooth", block: "center" });
+    const textInput =
+      field instanceof HTMLInputElement
+        ? field
+        : field.querySelector("input");
+    textInput?.focus({ preventScroll: true });
+  }, []);
 
   // ── Header subtitle: "Settings / {Organization Name}" ───────────────────
   // The header renders `title / subtitle` with the subtitle in accent-blue, so
@@ -1329,6 +1352,11 @@ export default function SettingsPage() {
   const watchedBranding = brandingForm.watch();
   const watchedOrg = organizationForm.watch();
 
+  /** The address the email providers build drafts from — see the Profile field. */
+  const organizationEmailForProviders = (
+    (watchedUserSetup as { organizationEmail?: string }).organizationEmail ?? ""
+  ).trim();
+
   // ── Computed dirty state per tab (reactive via watch()) ─────────────────
   const tabDirty = {
     profile: initialUserSetup
@@ -1697,6 +1725,83 @@ export default function SettingsPage() {
               // so the Designations row is omitted from their Profile.
               hideDesignations={isCollaborator}
             />
+
+            {/* ── Email providers ──
+                Connected per ADVISOR, not per organization: the OAuth grant belongs to
+                the signed-in mailbox, so this belongs on Profile rather than Branding.
+                The same section renders in the Share Meeting dialog, so a mailbox is
+                connected or dropped in exactly one way from either surface. */}
+            <Card className="dark:bg-gray-800" data-testid="settings-email-providers">
+              <CardContent className="p-6">
+                <div className="mb-4 space-y-1.5">
+                  <h3 className="text-base font-semibold text-foreground">
+                    Email providers
+                  </h3>
+                  <p className="text-sm text-muted-foreground">
+                    Connecting Gmail or Outlook lets PlanTelligence build a
+                    ready-to-send draft of a meeting invitation — branded with
+                    your plan&rsquo;s colours, flyers, files and videos — directly
+                    in your own mailbox. It powers the{" "}
+                    <span className="font-medium text-foreground/80">
+                      Share Meeting & Resources
+                    </span>{" "}
+                    dialog under{" "}
+                    <span className="font-medium text-foreground/80">
+                      Communications &rarr; Meetings
+                    </span>
+                    , where every connected mailbox adds its{" "}
+                    <span className="font-medium text-foreground/80">
+                      Send on Gmail
+                    </span>{" "}
+                    /{" "}
+                    <span className="font-medium text-foreground/80">
+                      Send on Outlook
+                    </span>{" "}
+                    button. Nothing is ever sent automatically: a draft is
+                    created and you press send yourself.
+                  </p>
+                </div>
+                <EmailProvidersSection
+                  testIdPrefix="settings-provider"
+                  returnTo="/settings?tab=profile"
+                  showHint={false}
+                />
+
+                {/* Drafts carry the Organization Email, so name it here and offer a
+                    one-click way to change it — the field itself is the first input
+                    on this tab, above the panel. */}
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/20 px-3 py-2.5">
+                  <p className="text-xs text-muted-foreground">
+                    Your{" "}
+                    <span className="font-medium text-foreground/80">
+                      Organization Email
+                    </span>{" "}
+                    —{" "}
+                    <span
+                      className="font-medium text-foreground/80"
+                      data-testid="settings-email-providers-address"
+                    >
+                      {organizationEmailForProviders || "not set yet"}
+                    </span>{" "}
+                    — travels with every share: it is the address on your
+                    advisor contact card, and it is filtered out of the recipient
+                    list so an invitation never lands in your own inbox. Change it
+                    here if it is out of date.
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="gap-1.5"
+                    onClick={scrollToOrganizationEmailField}
+                    data-testid="settings-email-providers-change"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Change email
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
 
             {/* ── Push notifications ──
                 Per BROWSER, not per account: the OS permission and the subscription both belong to

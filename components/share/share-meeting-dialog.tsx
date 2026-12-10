@@ -10,7 +10,6 @@ import {
   Eye,
   FileText,
   Image as ImageIcon,
-  Link as LinkIcon,
   Loader2,
   Mail,
   Mails,
@@ -41,6 +40,8 @@ import {
   FlyerPreview,
   type FlyerPreviewProps,
 } from "@/components/pages/marketing/flyer-templates";
+import { EmailProvidersSection } from "@/components/settings/email-providers-section";
+import { useMailboxStatus } from "@/hooks/useMailboxStatus";
 import { cn } from "@/lib/utils";
 import {
   buildShareContent,
@@ -73,17 +74,6 @@ interface ShareResponse {
   data?: MeetingSharePayload;
   error?: string;
 }
-
-interface MailboxStatusResponse {
-  connections?: { provider: "google" | "microsoft"; email: string }[];
-  configured?: { google?: boolean; microsoft?: boolean };
-}
-
-const mailboxFetcher = (url: string): Promise<MailboxStatusResponse> =>
-  fetch(url, { credentials: "same-origin" }).then(async (response) => {
-    if (!response.ok) return {};
-    return (await response.json()) as MailboxStatusResponse;
-  });
 
 const fetcher = async (url: string): Promise<MeetingSharePayload> => {
   const response = await fetch(url, { credentials: "same-origin" });
@@ -200,20 +190,11 @@ export function ShareMeetingDialog({
   const [creatingDraft, setCreatingDraft] = useState<
     "google" | "microsoft" | null
   >(null);
-
-  // Focus revalidation stays ON for this key only. Connect opens the provider's
-  // consent screen in a NEW TAB, so the grant is completed while this tab sits in
-  // the background; coming back must flip the action from "Connect Gmail" to
-  // "Send on Gmail" without closing and reopening the dialog.
-  const { data: mailboxStatus } = useSWR<MailboxStatusResponse>(
-    open ? "/api/mailbox/status" : null,
-    mailboxFetcher,
-    { revalidateOnFocus: true, shouldRetryOnError: false },
-  );
-  const connectedProviders = useMemo(
-    () => new Set((mailboxStatus?.connections ?? []).map((row) => row.provider)),
-    [mailboxStatus],
-  );
+  // Which mailboxes are connected — decides which Send actions the footer shows.
+  // The shared hook keeps focus revalidation on: Connect opens the provider's
+  // consent screen in a NEW TAB, so coming back must flip the footer without a
+  // reload. Connecting itself lives in <EmailProvidersSection /> below.
+  const { connectedProviders } = useMailboxStatus(open);
 
   // A different meeting starts fresh: email format, all resources, no stale toast.
   useEffect(() => {
@@ -611,80 +592,32 @@ export function ShareMeetingDialog({
     [meetingId, data, composeRecipients, selectedIds, uploadedFiles],
   );
 
-  const renderMailboxAction = (provider: "google" | "microsoft") => {
+  /**
+   * The footer's send action. Only rendered for a CONNECTED mailbox — connecting
+   * and disconnecting live in the *Connect email providers* panel, so the footer
+   * never carries a Connect button.
+   */
+  const renderSendAction = (provider: "google" | "microsoft") => {
     const label = provider === "google" ? "Gmail" : "Outlook";
-    const configured = mailboxStatus?.configured;
-    /**
-     * A provider whose OAuth credentials are missing used to be dropped from the
-     * row entirely, which read as "the Outlook button is gone". It is offered
-     * anyway, disabled and explained, so the row always shows both mailboxes and
-     * the reason is discoverable instead of invisible.
-     */
-    const unavailable = configured?.[provider] === false;
-    const connected = connectedProviders.has(provider);
     const busy = creatingDraft === provider;
-
-    if (unavailable) {
-      return (
-        <Button
-          key={provider}
-          type="button"
-          size="sm"
-          variant="outline"
-          className="w-44 justify-center gap-1.5 whitespace-nowrap"
-          disabled
-          title={`${label} mailbox integration is not configured on this deployment.`}
-          data-testid={`share-connect-${provider}`}
-          data-unavailable="true"
-        >
-          <LinkIcon className="h-3.5 w-3.5" />
-          Connect {label}
-        </Button>
-      );
-    }
-
-    if (connected) {
-      return (
-        <Button
-          key={provider}
-          type="button"
-          size="sm"
-          className="w-44 justify-center gap-1.5 whitespace-nowrap"
-          onClick={() => void handleCreateDraft(provider)}
-          disabled={busy}
-          data-testid={`share-create-draft-${provider}`}
-        >
-          {busy ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : provider === "google" ? (
-            <Mails className="h-3.5 w-3.5" />
-          ) : (
-            <Mail className="h-3.5 w-3.5" />
-          )}
-          Send on {label}
-        </Button>
-      );
-    }
-
     return (
       <Button
         key={provider}
-        asChild
+        type="button"
         size="sm"
-        variant="outline"
         className="w-44 justify-center gap-1.5 whitespace-nowrap"
+        onClick={() => void handleCreateDraft(provider)}
+        disabled={busy}
+        data-testid={`share-create-draft-${provider}`}
       >
-        <a
-          href={`/api/mailbox/connect/${provider}?returnTo=/communications/meetings`}
-          // The connect route hands off to the provider's OAuth consent screen, so
-          // it leaves the app — open it in a new tab and keep this dialog intact.
-          target="_blank"
-          rel="noopener noreferrer"
-          data-testid={`share-connect-${provider}`}
-        >
-          <LinkIcon className="h-3.5 w-3.5" />
-          Connect {label}
-        </a>
+        {busy ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : provider === "google" ? (
+          <Mails className="h-3.5 w-3.5" />
+        ) : (
+          <Mail className="h-3.5 w-3.5" />
+        )}
+        Send on {label}
       </Button>
     );
   };
@@ -1076,6 +1009,14 @@ export function ShareMeetingDialog({
               )}
             </div>
 
+            {/* Connect email providers — one toggle per supported mailbox. The
+                same component renders in Settings → Profile, so a mailbox is
+                connected in exactly one way from either surface. */}
+            <EmailProvidersSection
+              testIdPrefix="share-provider"
+              returnTo="/communications/meetings"
+            />
+
             </div>
 
             {/* Preview column */}
@@ -1127,6 +1068,17 @@ export function ShareMeetingDialog({
             <Button
               type="button"
               size="sm"
+              variant="ghost"
+              className="w-24 justify-center gap-1.5 whitespace-nowrap"
+              onClick={() => onOpenChange(false)}
+              data-testid="share-close"
+            >
+              <X className="h-3.5 w-3.5" />
+              Close
+            </Button>
+            <Button
+              type="button"
+              size="sm"
               variant="outline"
               className="w-44 justify-center gap-1.5 whitespace-nowrap"
               onClick={() => void handleCopy()}
@@ -1140,8 +1092,8 @@ export function ShareMeetingDialog({
               )}
               {copyState === "copied" ? "Copied" : primaryLabel}
             </Button>
-            {renderMailboxAction("google")}
-            {renderMailboxAction("microsoft")}
+            {connectedProviders.has("google") && renderSendAction("google")}
+            {connectedProviders.has("microsoft") && renderSendAction("microsoft")}
           </div>
         </DialogFooter>
         )}

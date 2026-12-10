@@ -205,11 +205,36 @@ Microsoft's draft already carries its own `webLink`, so no URL is built there.
 
 ## What the UI shows
 
-- **Connected** → *Send on Gmail* / *Send on Outlook*: the branded draft is
-  created and its deep link opens in a new tab.
-- **Not connected** → *Connect Gmail/Outlook* (one-time OAuth).
-- **Provider not configured** (env missing) → the button is shown disabled, with a
-  tooltip saying the app is not configured for that mailbox.
+- **Connect email providers** → one toggle per provider, Outlook first, each with
+  its brand mark: **off** = not connected (a click starts OAuth in a new tab),
+  **on** = connected (the toggle shows the mailbox address, and a click forgets
+  the connection with `DELETE /api/mailbox/{provider}`). A provider with no OAuth
+  credentials renders as *Not available*. This panel is the ONLY place a
+  connection is started or dropped.
+
+  It is one component — `components/settings/email-providers-section.tsx`, fed by
+  `hooks/useMailboxStatus.ts` — rendered in two places:
+
+  - the **Share Meeting dialog**, under *Include resources*, returning to
+    `/communications/meetings`, with the "on to connect, off to disconnect"
+    caption (`showHint`, on by default);
+  - **Settings → Profile**, in its own card, returning to `/settings?tab=profile`
+    so the advisor lands back where they started — and with `showHint={false}`,
+    because that card explains the panel itself.
+
+  The Settings card explains what the connection is for — the *Share Meeting &
+  Resources* dialog under *Communications → Meetings*, whose footer gains a
+  *Send on Gmail* / *Send on Outlook* per connected mailbox — and quotes the
+  **Organization Email** the provider panel works with, with a **Change email**
+  button that scrolls to and focuses that field on the same tab. Organization
+  Email is genuinely part of the share: it is the address on the advisor's
+  contact card and it is filtered out of the recipient list, so an invitation
+  never lands in the sender's own inbox.
+- **Footer** → *Close* (a ghost button that closes the dialog), *Copy email*, plus
+  *Send on Gmail* / *Send on Outlook* for each **connected** mailbox: the branded
+  draft is created and its deep link opens in a new tab. No Connect button lives
+  in the footer, so an unconnected advisor sees *Close* and *Copy email* there and
+  connects from the panel instead.
 - *Copy email* stays the fallback for any client and for a blocked clipboard.
 
 The separate **Outlook web draft** shortcut was removed: it duplicated the

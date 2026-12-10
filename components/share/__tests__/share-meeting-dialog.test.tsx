@@ -187,7 +187,7 @@ describe("ShareMeetingDialog", () => {
     expect(screen.getByText("Preparing this meeting…")).toBeInTheDocument();
     expect(screen.queryByTestId("share-copy-primary")).not.toBeInTheDocument();
     expect(
-      screen.queryByTestId("share-connect-google"),
+      screen.queryByTestId("share-provider-microsoft"),
     ).not.toBeInTheDocument();
   });
 
@@ -510,7 +510,7 @@ describe("ShareMeetingDialog", () => {
     expect(screen.queryByTestId("share-send")).not.toBeInTheDocument();
   });
 
-  it("offers one connect action per mailbox and no web-draft shortcut", async () => {
+  it("keeps connect actions out of the footer, leaving only Copy email", async () => {
     const user = userEvent.setup();
     renderDialog();
 
@@ -529,15 +529,21 @@ describe("ShareMeetingDialog", () => {
     expect(
       screen.queryByTestId("share-open-outlook-web"),
     ).not.toBeInTheDocument();
-    // Gmail is a single mailbox action: connect once, then send.
-    const gmail = screen.getByTestId("share-connect-google");
-    expect(gmail).toBeInTheDocument();
-    // The connect hand-off leaves the app for the provider's consent screen, so it
-    // opens in a new tab instead of navigating this one away.
-    expect(gmail).toHaveAttribute("target", "_blank");
-    expect(gmail).toHaveAttribute("rel", "noopener noreferrer");
-    // Both mailboxes are offered — the Outlook action must not disappear.
-    expect(screen.getByTestId("share-connect-microsoft")).toBeInTheDocument();
+    // Connecting moved to the "Connect email providers" panel, so the footer only
+    // carries Copy email until a mailbox is connected — no Connect buttons there.
+    expect(screen.queryByTestId("share-connect-google")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("share-connect-microsoft"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("share-create-draft-google"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("share-create-draft-microsoft"),
+    ).not.toBeInTheDocument();
+    // The two toggles are where the connection is managed.
+    expect(screen.getByTestId("share-provider-microsoft")).toBeInTheDocument();
+    expect(screen.getByTestId("share-provider-google")).toBeInTheDocument();
   });
 
   it("renames the mailbox actions to Send on Gmail / Send on Outlook once connected", async () => {
@@ -570,6 +576,103 @@ describe("ShareMeetingDialog", () => {
     const outlook = await screen.findByTestId("share-create-draft-microsoft");
     await waitFor(() => expect(gmail).toHaveTextContent("Send on Gmail"));
     expect(outlook).toHaveTextContent("Send on Outlook");
+  });
+
+  it("offers Outlook then Gmail provider toggles under Include resources", async () => {
+    const user = userEvent.setup();
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+    renderDialog();
+
+    await screen.findByText("2027 Open Enrollment Meeting");
+    // The status cache is shared across tests in this file; refetch it so this
+    // test starts from the default (nothing connected) payload.
+    await mutate("/api/mailbox/status");
+
+    const outlook = await screen.findByTestId("share-provider-microsoft");
+    const gmail = screen.getByTestId("share-provider-google");
+    // Outlook leads the row.
+    expect(
+      outlook.compareDocumentPosition(gmail) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    // Both start off, with their logo drawn and the count reading zero.
+    expect(outlook).toHaveAttribute("data-state", "off");
+    expect(gmail).toHaveAttribute("data-state", "off");
+    expect(outlook).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("share-provider-count")).toHaveTextContent(
+      "0 of 2 connected",
+    );
+    expect(outlook.querySelector("svg")).not.toBeNull();
+    expect(gmail.querySelector("svg")).not.toBeNull();
+
+    // Off → a click starts the provider's OAuth hand-off in a new tab.
+    await user.click(outlook);
+    expect(openSpy).toHaveBeenCalledWith(
+      expect.stringContaining("/api/mailbox/connect/microsoft"),
+      "_blank",
+      "noopener,noreferrer",
+    );
+
+    openSpy.mockRestore();
+  });
+
+  it("shows a connected mailbox as on and disconnects it when toggled off", async () => {
+    const user = userEvent.setup();
+    const fetchSpy = vi.fn(
+      async (url?: string, _init?: RequestInit): Promise<unknown> => {
+        if (typeof url === "string" && url.includes("/api/mailbox/status")) {
+          return {
+            ok: true,
+            json: async () => ({
+              connections: [
+                { provider: "microsoft", email: "advisor@outlook.com" },
+              ],
+              configured: { google: true, microsoft: true },
+            }),
+          };
+        }
+        return fetchMock(url);
+      },
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+
+    renderDialog();
+    await screen.findByText("2027 Open Enrollment Meeting");
+    // SWR caches by key across tests in this file, so the connected status has to
+    // be refetched against this test's stub.
+    await mutate("/api/mailbox/status");
+
+    const outlook = await screen.findByTestId("share-provider-microsoft");
+    await waitFor(() => expect(outlook).toHaveAttribute("data-state", "on"));
+    expect(outlook).toHaveAttribute("aria-pressed", "true");
+    expect(outlook).toHaveTextContent("advisor@outlook.com");
+    expect(screen.getByTestId("share-provider-count")).toHaveTextContent(
+      "1 of 2 connected",
+    );
+
+    // On → the toggle forgets the stored connection.
+    await user.click(outlook);
+    await waitFor(() =>
+      expect(fetchSpy).toHaveBeenCalledWith("/api/mailbox/microsoft", {
+        method: "DELETE",
+      }),
+    );
+  });
+
+  it("closes the dialog from the footer's Close button", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    render(
+      <ShareMeetingDialog
+        open
+        onOpenChange={onOpenChange}
+        meetingId="meeting-1"
+      />,
+    );
+
+    await screen.findByText("2027 Open Enrollment Meeting");
+    await user.click(screen.getByTestId("share-close"));
+
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
 });
