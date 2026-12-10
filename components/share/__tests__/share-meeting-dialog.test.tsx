@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as emailProviders from "@/components/settings/email-providers-section";
+
 vi.mock("@/components/ui/dialog", () => ({
   Dialog: ({ open, children }: any) => (open ? <div>{children}</div> : null),
   DialogContent: ({ children, ...props }: any) => <div {...props}>{children}</div>,
@@ -580,7 +582,9 @@ describe("ShareMeetingDialog", () => {
 
   it("offers Outlook then Gmail provider toggles under Include resources", async () => {
     const user = userEvent.setup();
-    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+    const navigateSpy = vi
+      .spyOn(emailProviders.emailProviderNavigator, "go")
+      .mockImplementation(() => {});
     renderDialog();
 
     await screen.findByText("2027 Open Enrollment Meeting");
@@ -604,15 +608,66 @@ describe("ShareMeetingDialog", () => {
     expect(outlook.querySelector("svg")).not.toBeNull();
     expect(gmail.querySelector("svg")).not.toBeNull();
 
-    // Off → a click starts the provider's OAuth hand-off in a new tab.
+    // Off → a click starts the provider's OAuth hand-off in THIS tab, so the
+    // callback returns here and the panel can report the outcome.
     await user.click(outlook);
-    expect(openSpy).toHaveBeenCalledWith(
+    expect(navigateSpy).toHaveBeenCalledWith(
       expect.stringContaining("/api/mailbox/connect/microsoft"),
-      "_blank",
-      "noopener,noreferrer",
     );
 
-    openSpy.mockRestore();
+    navigateSpy.mockRestore();
+  });
+
+  it("returns to the same tab without a success tag, clearing the callback parameters", async () => {
+    // The OAuth callback appends these to the page it returns to.
+    window.history.replaceState(
+      {},
+      "",
+      "/communications/meetings?mailbox=microsoft&mailbox_provider=microsoft",
+    );
+    const fetchSpy = vi.fn(
+      async (url?: string, _init?: RequestInit): Promise<unknown> => {
+        if (typeof url === "string" && url.includes("/api/mailbox/status")) {
+          return {
+            ok: true,
+            json: async () => ({
+              connections: [
+                { provider: "microsoft", email: "advisor@outlook.com" },
+              ],
+              configured: { google: true, microsoft: true },
+            }),
+          };
+        }
+        return fetchMock(url);
+      },
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+
+    try {
+      renderDialog();
+      await screen.findByText("2027 Open Enrollment Meeting");
+      // The status cache is shared across tests in this file; refetch it so this
+      // test reads its own connected payload.
+      await mutate("/api/mailbox/status");
+
+      // The toggle itself is the confirmation — a connected, addressed Outlook.
+      const outlook = await screen.findByTestId("share-provider-microsoft");
+      await waitFor(() => expect(outlook).toHaveAttribute("data-state", "on"));
+      expect(outlook).toHaveTextContent("advisor@outlook.com");
+
+      // No success banner under either provider.
+      expect(
+        screen.queryByTestId("share-provider-microsoft-notice"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId("share-provider-google-notice"),
+      ).not.toBeInTheDocument();
+
+      // The return parameters are consumed so a refresh cannot replay anything.
+      expect(window.location.search).toBe("");
+    } finally {
+      window.history.replaceState({}, "", "/");
+    }
   });
 
   it("shows a connected mailbox as on and disconnects it when toggled off", async () => {

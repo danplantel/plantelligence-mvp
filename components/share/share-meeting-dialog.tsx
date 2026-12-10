@@ -554,13 +554,12 @@ export function ShareMeetingDialog({
           code?: string;
         };
         if (response.status === 409 && body.code === "mailbox_not_connected") {
-          // Same reasoning as the Connect button: a browser hand-off belongs in a
-          // new tab, so the dialog, the ticked resources and the typed addresses
-          // are not discarded by a same-tab navigation.
-          window.open(
-            `/api/mailbox/connect/${provider}?returnTo=/communications/meetings`,
-            "_blank",
-            "noopener,noreferrer",
+          // Same hand-off as the provider toggle: connect in THIS tab, so the
+          // OAuth callback returns here and the panel reports the result.
+          window.location.assign(
+            `/api/mailbox/connect/${provider}?returnTo=${encodeURIComponent(
+              "/communications/meetings",
+            )}`,
           );
           return;
         }

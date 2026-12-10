@@ -21,13 +21,21 @@ export async function GET(
   { params }: { params: { provider: string } },
 ) {
   const origin = new URL(request.url).origin;
+  /** Where the connect flow was started — Settings or the meetings page. */
+  const returnFromCookie = () =>
+    safeReturnTo(
+      (request.cookies.get("mailbox_oauth_state")?.value || "").split("|")[2],
+    );
   const fail = (code: string) => {
     // The redirect itself carries the code, but the terminal is where an advisor
     // (or whoever deploys this) looks first. One line per failure, always.
     console.warn(`[mailbox] callback failed: ${params.provider} → ${code}`);
-    return NextResponse.redirect(
-      new URL(`/communications/meetings?mailbox_error=${code}`, origin),
-    );
+    // Failures return to the page that started the grant too, naming the provider
+    // so that page can show the error under the right toggle instead of a toast.
+    const destination = new URL(returnFromCookie(), origin);
+    destination.searchParams.set("mailbox_error", code);
+    destination.searchParams.set("mailbox_provider", params.provider);
+    return NextResponse.redirect(destination);
   };
 
   const session = await getServerSession(authOptions);
@@ -88,6 +96,7 @@ export async function GET(
 
   const destination = new URL(safeReturnTo(returnTo), origin);
   destination.searchParams.set("mailbox", provider.id);
+  destination.searchParams.set("mailbox_provider", provider.id);
   const response = NextResponse.redirect(destination);
   response.cookies.set("mailbox_oauth_state", "", {
     path: "/api/mailbox",

@@ -1733,46 +1733,29 @@ export default function SettingsPage() {
                 connected or dropped in exactly one way from either surface. */}
             <Card className="dark:bg-gray-800" data-testid="settings-email-providers">
               <CardContent className="p-6">
-                <div className="mb-4 space-y-1.5">
+                <div className="mb-4 space-y-2">
                   <h3 className="text-base font-semibold text-foreground">
                     Email providers
                   </h3>
+                  {/* One paragraph: what the connection is for, and which address
+                      travels with it. The Change email button jumps to the field,
+                      which is the first input on this tab. */}
                   <p className="text-sm text-muted-foreground">
-                    Connecting Gmail or Outlook lets PlanTelligence build a
-                    ready-to-send draft of a meeting invitation — branded with
-                    your plan&rsquo;s colours, flyers, files and videos — directly
-                    in your own mailbox. It powers the{" "}
+                    Connect Gmail or Outlook to draft a branded meeting invitation
+                    — colours, flyers, files and videos included — in your own
+                    mailbox. It powers{" "}
                     <span className="font-medium text-foreground/80">
                       Share Meeting & Resources
                     </span>{" "}
-                    dialog under{" "}
+                    under{" "}
                     <span className="font-medium text-foreground/80">
                       Communications &rarr; Meetings
                     </span>
-                    , where every connected mailbox adds its{" "}
+                    , where each connected mailbox adds{" "}
                     <span className="font-medium text-foreground/80">
-                      Send on Gmail
-                    </span>{" "}
-                    /{" "}
-                    <span className="font-medium text-foreground/80">
-                      Send on Outlook
-                    </span>{" "}
-                    button. Nothing is ever sent automatically: a draft is
-                    created and you press send yourself.
-                  </p>
-                </div>
-                <EmailProvidersSection
-                  testIdPrefix="settings-provider"
-                  returnTo="/settings?tab=profile"
-                  showHint={false}
-                />
-
-                {/* Drafts carry the Organization Email, so name it here and offer a
-                    one-click way to change it — the field itself is the first input
-                    on this tab, above the panel. */}
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/20 px-3 py-2.5">
-                  <p className="text-xs text-muted-foreground">
-                    Your{" "}
+                      Send on Gmail / Send on Outlook
+                    </span>
+                    . Nothing sends automatically. Your{" "}
                     <span className="font-medium text-foreground/80">
                       Organization Email
                     </span>{" "}
@@ -1783,10 +1766,8 @@ export default function SettingsPage() {
                     >
                       {organizationEmailForProviders || "not set yet"}
                     </span>{" "}
-                    — travels with every share: it is the address on your
-                    advisor contact card, and it is filtered out of the recipient
-                    list so an invitation never lands in your own inbox. Change it
-                    here if it is out of date.
+                    — is the address on your contact card and stays out of the
+                    recipient list, so you never invite yourself.
                   </p>
                   <Button
                     type="button"
@@ -1797,9 +1778,14 @@ export default function SettingsPage() {
                     data-testid="settings-email-providers-change"
                   >
                     <Pencil className="h-3.5 w-3.5" />
-                    Change email
+                    Change Organization Email
                   </Button>
                 </div>
+                <EmailProvidersSection
+                  testIdPrefix="settings-provider"
+                  returnTo="/settings?tab=profile"
+                  showHint={false}
+                />
               </CardContent>
             </Card>
 

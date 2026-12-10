@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { AlertTriangle, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -16,14 +16,15 @@ import { cn } from "@/lib/utils";
  *
  * Shared by the Share Meeting dialog (under *Include resources*) and Settings →
  * Profile, so a mailbox is connected or disconnected in exactly one way from
- * either surface: **off** starts the provider's OAuth grant in a new tab,
- * **on** forgets the stored connection with `DELETE /api/mailbox/{provider}`.
- * Sending is a separate action wherever the branded email lives.
+ * either surface: **off** starts the provider's OAuth grant **in this tab** (the
+ * advisor comes straight back here), **on** forgets the stored connection with
+ * `DELETE /api/mailbox/{provider}`.
  */
 export interface EmailProvidersSectionProps {
   /**
    * Test id stem — the section renders `${prefix}-microsoft`,
-   * `${prefix}-google` and `${prefix}-count`.
+   * `${prefix}-google`, `${prefix}-count` and a `${prefix}-<provider>-notice`
+   * confirmation line.
    */
   testIdPrefix?: string;
   /**
@@ -42,6 +43,71 @@ export interface EmailProvidersSectionProps {
 
 const PROVIDERS: MailboxProviderKey[] = ["microsoft", "google"];
 
+/**
+ * Where an OAuth hand-off goes.
+ *
+ * A property rather than a bare function so tests can observe the navigation by
+ * spying on `go` — jsdom refuses to redefine `window.location`, and a module
+ * local function would be captured by the component and never intercepted.
+ */
+export const emailProviderNavigator = {
+  go(url: string): void {
+    window.location.assign(url);
+  },
+};
+
+/**
+ * A failed hand-off, read from the OAuth return URL.
+ *
+ * Successful connections deliberately show no message: the toggle itself turns
+ * on and names the mailbox, which is the confirmation. Only a failure needs
+ * words, because nothing else on the panel would say what went wrong.
+ */
+interface ConnectNotice {
+  provider: MailboxProviderKey;
+  /** The `mailbox_error` code, humanised for the message. */
+  code: string;
+}
+
+function providerFromValue(value: string | null): MailboxProviderKey | null {
+  return value === "google" || value === "microsoft" ? value : null;
+}
+
+/**
+ * Read `?mailbox=<provider>` / `?mailbox_error=<code>&mailbox_provider=<provider>`
+ * — the parameters the OAuth callback appends — then strip them, so a refresh
+ * cannot replay a confirmation that already happened.
+ *
+ * Runs once per mount, in a `useState` initialiser: the section mounts on the
+ * page the callback redirected to, which is exactly when the notice is due.
+ */
+function readConnectNotice(): ConnectNotice | null {
+  if (typeof window === "undefined") return null;
+  const params = new URLSearchParams(window.location.search);
+  const connected = params.get("mailbox");
+  const error = params.get("mailbox_error");
+  if (!connected && !error) return null;
+
+  const provider =
+    providerFromValue(params.get("mailbox_provider")) ??
+    providerFromValue(connected);
+
+  params.delete("mailbox");
+  params.delete("mailbox_error");
+  params.delete("mailbox_provider");
+  const query = params.toString();
+  window.history.replaceState(
+    {},
+    "",
+    `${window.location.pathname}${query ? `?${query}` : ""}${
+      window.location.hash
+    }`,
+  );
+
+  if (!provider || !error) return null;
+  return { provider, code: error };
+}
+
 export function EmailProvidersSection({
   testIdPrefix = "mailbox-provider",
   returnTo = "/communications/meetings",
@@ -53,6 +119,8 @@ export function EmailProvidersSection({
   const [disconnecting, setDisconnecting] = useState<MailboxProviderKey | null>(
     null,
   );
+  /** The confirmation from the OAuth return, shown under the provider it names. */
+  const [notice, setNotice] = useState<ConnectNotice | null>(readConnectNotice);
 
   /**
    * Forget a stored mailbox connection.
@@ -73,6 +141,7 @@ export function EmailProvidersSection({
           toast.error(`Couldn't disconnect ${label}`);
           return;
         }
+        setNotice(null);
         await mutateMailboxStatus();
         toast.success(`${label} disconnected`, {
           description: "You can reconnect it from this panel at any time.",
@@ -85,6 +154,41 @@ export function EmailProvidersSection({
     },
     [mutateMailboxStatus],
   );
+
+  /**
+   * Start the provider's OAuth grant in THIS tab.
+   *
+   * The callback redirects back to `returnTo`, so the advisor lands on the page
+   * they started from and this section reports the result underneath the
+   * provider — rather than a second Plantelligence tab appearing beside it.
+   */
+  const connectProvider = useCallback(
+    (provider: MailboxProviderKey) => {
+      const url = `/api/mailbox/connect/${provider}?returnTo=${encodeURIComponent(
+        returnTo,
+      )}`;
+      emailProviderNavigator.go(url);
+    },
+    [returnTo],
+  );
+
+  const renderNotice = (provider: MailboxProviderKey) => {
+    if (!notice || notice.provider !== provider) return null;
+    const label = provider === "microsoft" ? "Outlook" : "Gmail";
+    return (
+      <p
+        role="status"
+        data-testid={`${testIdPrefix}-${provider}-notice`}
+        className="flex items-start gap-1.5 rounded-lg bg-red-50 px-2.5 py-1.5 text-[11px] font-medium text-red-700 dark:bg-red-950/30 dark:text-red-300"
+      >
+        <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
+        <span>
+          Couldn&rsquo;t connect {label}:{" "}
+          {notice.code.replace(/_/g, " ")}.
+        </span>
+      </p>
+    );
+  };
 
   const renderToggle = (provider: MailboxProviderKey) => {
     const label = provider === "microsoft" ? "Outlook" : "Gmail";
@@ -134,18 +238,10 @@ export function EmailProvidersSection({
         title={
           connected
             ? `Disconnect ${email ?? label}`
-            : `Connect ${label} — opens in a new tab`
+            : `Connect ${label} — you will come straight back here`
         }
         onClick={() =>
-          connected
-            ? void handleDisconnect(provider)
-            : window.open(
-                `/api/mailbox/connect/${provider}?returnTo=${encodeURIComponent(
-                  returnTo,
-                )}`,
-                "_blank",
-                "noopener,noreferrer",
-              )
+          connected ? void handleDisconnect(provider) : connectProvider(provider)
         }
         className={cn(
           shell,
@@ -199,8 +295,13 @@ export function EmailProvidersSection({
           {connectedProviders.size} of 2 connected
         </span>
       </div>
-      <div className="grid gap-2 sm:grid-cols-2">
-        {PROVIDERS.map(renderToggle)}
+      <div className="grid gap-2 sm:grid-cols-2" data-testid={`${testIdPrefix}-toggles`}>
+        {PROVIDERS.map((provider) => (
+          <div key={provider} className="space-y-1.5">
+            {renderToggle(provider)}
+            {renderNotice(provider)}
+          </div>
+        ))}
       </div>
       {showHint && (
         <p className="text-[11px] leading-relaxed text-muted-foreground">

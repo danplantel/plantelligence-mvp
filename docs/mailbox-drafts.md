@@ -206,11 +206,19 @@ Microsoft's draft already carries its own `webLink`, so no URL is built there.
 ## What the UI shows
 
 - **Connect email providers** → one toggle per provider, Outlook first, each with
-  its brand mark: **off** = not connected (a click starts OAuth in a new tab),
-  **on** = connected (the toggle shows the mailbox address, and a click forgets
-  the connection with `DELETE /api/mailbox/{provider}`). A provider with no OAuth
+  its brand mark: **off** = not connected (a click starts OAuth **in the current
+  tab**, so the callback returns the advisor to the page they started from), **on**
+  = connected (the toggle shows the mailbox address, and a click forgets the
+  connection with `DELETE /api/mailbox/{provider}`). A provider with no OAuth
   credentials renders as *Not available*. This panel is the ONLY place a
   connection is started or dropped.
+
+  The callback appends `mailbox` / `mailbox_error` and `mailbox_provider` to
+  `returnTo`; the section reads them once on mount and strips them with
+  `history.replaceState`, so a refresh cannot replay anything. A **successful**
+  connection adds no banner — the toggle turning on with the mailbox address is
+  the confirmation — while a **failure** shows its code under the provider that
+  failed, since nothing else on the panel would explain it.
 
   It is one component — `components/settings/email-providers-section.tsx`, fed by
   `hooks/useMailboxStatus.ts` — rendered in two places:
@@ -224,12 +232,12 @@ Microsoft's draft already carries its own `webLink`, so no URL is built there.
 
   The Settings card explains what the connection is for — the *Share Meeting &
   Resources* dialog under *Communications → Meetings*, whose footer gains a
-  *Send on Gmail* / *Send on Outlook* per connected mailbox — and quotes the
-  **Organization Email** the provider panel works with, with a **Change email**
-  button that scrolls to and focuses that field on the same tab. Organization
-  Email is genuinely part of the share: it is the address on the advisor's
-  contact card and it is filtered out of the recipient list, so an invitation
-  never lands in the sender's own inbox.
+  *Send on Gmail* / *Send on Outlook* per connected mailbox — and, **in the same
+  paragraph**, quotes the **Organization Email** the provider panel works with,
+  with a **Change email** button that scrolls to and focuses that field on the
+  same tab. Organization Email is genuinely part of the share: it is the address
+  on the advisor's contact card and it is filtered out of the recipient list, so
+  an invitation never lands in the sender's own inbox.
 - **Footer** → *Close* (a ghost button that closes the dialog), *Copy email*, plus
   *Send on Gmail* / *Send on Outlook* for each **connected** mailbox: the branded
   draft is created and its deep link opens in a new tab. No Connect button lives
