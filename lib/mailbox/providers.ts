@@ -88,11 +88,25 @@ export function isMailboxProviderConfigured(
   return Boolean(config && config.clientId && config.clientSecret);
 }
 
+/**
+ * The callback URL sent to the provider.
+ *
+ * It must match a redirect URI registered on the provider's app registration
+ * byte for byte, so `MAILBOX_REDIRECT_ORIGIN` can pin it when the deployment is
+ * browsed on a host that differs from the registered one (a `www.` alias, a
+ * proxy, a preview URL). Without it the request origin is used, which is right
+ * whenever the two are the same — the normal case.
+ *
+ * Note: pinning only helps when both hosts share the OAuth state cookie. Prefer
+ * browsing (and registering) the exact same origin.
+ */
 export function mailboxRedirectUri(
   provider: MailboxProviderId,
   origin: string,
 ): string {
-  return `${origin.replace(/\/$/, "")}/api/mailbox/callback/${provider}`;
+  const pinned = (process.env.MAILBOX_REDIRECT_ORIGIN || "").trim();
+  const base = (pinned || origin).replace(/\/+$/, "");
+  return `${base}/api/mailbox/callback/${provider}`;
 }
 
 /** Same-origin path only, so the OAuth return cannot become an open redirect. */

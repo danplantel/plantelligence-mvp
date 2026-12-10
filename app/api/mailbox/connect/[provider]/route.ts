@@ -48,12 +48,13 @@ export async function GET(
 
   const origin = new URL(request.url).origin;
   const state = crypto.randomUUID();
+  const redirectUri = mailboxRedirectUri(provider.id, origin);
+  // One line, so a provider-side "redirect_uri is not valid" is one glance away
+  // from the value this deployment actually sends.
+  console.info(`[mailbox] ${provider.id} redirect_uri: ${redirectUri}`);
   const authorize = new URL(provider.authorizeUrl);
   authorize.searchParams.set("client_id", provider.clientId);
-  authorize.searchParams.set(
-    "redirect_uri",
-    mailboxRedirectUri(provider.id, origin),
-  );
+  authorize.searchParams.set("redirect_uri", redirectUri);
   authorize.searchParams.set("response_type", "code");
   authorize.searchParams.set("scope", provider.scopes.join(" "));
   authorize.searchParams.set("state", state);

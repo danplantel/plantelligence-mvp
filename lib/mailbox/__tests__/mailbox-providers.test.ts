@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   decodeJwtPayload,
@@ -43,6 +43,19 @@ describe("mailboxRedirectUri", () => {
     expect(mailboxRedirectUri("google", "https://app.example.com/")).toBe(
       "https://app.example.com/api/mailbox/callback/google",
     );
+  });
+
+  it("can be pinned to the origin registered with the provider", () => {
+    // A deployment browsed on a `www.` alias still has to send the ONE callback
+    // URL its app registration lists.
+    vi.stubEnv("MAILBOX_REDIRECT_ORIGIN", "https://dev.plantel.pro/");
+    try {
+      expect(mailboxRedirectUri("microsoft", "https://www.dev.plantel.pro")).toBe(
+        "https://dev.plantel.pro/api/mailbox/callback/microsoft",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

@@ -32,6 +32,11 @@ GOOGLE_MAIL_CLIENT_SECRET=
 MICROSOFT_MAIL_CLIENT_ID=
 MICROSOFT_MAIL_CLIENT_SECRET=
 MICROSOFT_MAIL_TENANT=common
+
+# Optional: pin the OAuth callback to the origin registered with the provider,
+# for deployments browsed on a different host (a www alias, a proxy, a preview
+# URL). Leave unset when the browsed origin is the registered one.
+MAILBOX_REDIRECT_ORIGIN=
 ```
 
 ### 2. Redirect URIs
@@ -85,6 +90,22 @@ registration*:
   `new URL(request.url).origin`, so `plantel.pro` and `www.plantel.pro` are
   different entries. A mismatch is `AADSTS50011`, seen here as
   `?mailbox_error=exchange_failed`.
+
+  Register **exactly** the host you browse. A stray `www.` is the usual cause of
+  Microsoft's `invalid_request: The provided value for the input parameter
+  'redirect_uri' is not valid` — `https://dev.plantel.pro/...` and
+  `https://www.dev.plantel.pro/...` are two different registrations. To see what
+  this deployment sends, the connect route logs one line per hand-off:
+
+  ```
+  [mailbox] microsoft redirect_uri: https://dev.plantel.pro/api/mailbox/callback/microsoft
+  ```
+
+  If a deployment genuinely must run on a host other than the registered one, set
+  `MAILBOX_REDIRECT_ORIGIN=https://<registered-origin>`; it replaces the request
+  origin in both the authorize call and the code exchange, so the two always
+  agree. (The OAuth state cookie is still set on the browsed host, so both hosts
+  must share cookies for the hand-off to complete.)
 - Copy **Application (client) ID**.
 
 **2. Client secret.** *Certificates & secrets → New client secret*. Copy the
