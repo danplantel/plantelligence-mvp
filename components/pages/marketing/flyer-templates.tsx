@@ -60,6 +60,14 @@ export interface FlyerPreviewProps {
   flyerSubtitle?: string;
   flyerTemplate: FlyerTemplateId;
   flyerLanguage?: "en" | "es";
+  /**
+   * Prints a help-line badge in the footer offering the OTHER language — an
+   * "Ayuda en español" bubble on an English flyer, "Listen in English" on a
+   * Spanish one — so the flyer can name a second language without switching
+   * its own copy (that is `flyerLanguage`). Only the designs whose footer is
+   * `DarkFooter2` have room for it — see {@link FLYER_TEMPLATES_WITH_HELP_LINE}.
+   */
+  showHelpLine?: boolean;
   /** Focal point (percentage) for the custom header image — centered by default. */
   flyerImagePosition?: FlyerImagePosition;
   /** Natural width of the custom flyer image (px). Required for accurate positioning. */
@@ -73,6 +81,17 @@ export interface FlyerPreviewProps {
   /** Override the default SVG className (e.g. strip border/shadow for thumbnails). */
   className?: string;
 }
+
+/**
+ * Templates whose footer (`DarkFooter2`) can print the help-line badge.
+ * The others end in the compact `DarkFooter`, which has no room for it, so the
+ * editor only offers the checkbox for these designs.
+ */
+export const FLYER_TEMPLATES_WITH_HELP_LINE: readonly FlyerTemplateId[] = [
+  "TopicalTemplate1",
+  "MeetingTemplate2",
+  "MeetingTemplate3",
+];
 
 /** Default benefits category for each flyer template. All current templates map to "Retirement". */
 export const FLYER_TEMPLATE_BENEFITS_CATEGORY: Record<FlyerTemplateId, string> = {
@@ -589,6 +608,7 @@ function DarkFooter2({
   showRule = true,
   headingFontFamily,
   urlLine,
+  showHelpLine = false,
 }: {
   footerY: number;
   totalHeight: number;
@@ -596,6 +616,8 @@ function DarkFooter2({
   flyerQrDataUrl?: string;
   bgColor: string;
   flyerLanguage?: "en" | "es";
+  /** Prints the help-line badge (the other language) on the contact row. */
+  showHelpLine?: boolean;
   scanLine1?: string;
   scanLine2?: string;
   contactLine?: string;
@@ -663,6 +685,17 @@ function DarkFooter2({
   const contactY = footerY + (rich ? 153 : hasCompactUrl ? 88 : 72);
   const pillY = footerY + (rich ? 172 : hasCompactUrl ? 102 : 82);
   const pillW = pillLabel ? 42 + pillLabel.length * 7.6 + 14 : 0;
+
+  // The help-line badge offers the language the flyer is NOT in, so a reader of
+  // the other language still knows help is available. A coloured capsule with a
+  // chat bubble reads as an offer of help rather than another footer line.
+  const helpLabel = isSpanish ? "Listen in English" : "Ayuda en español";
+  const helpTextW = Math.round(helpLabel.length * 6.1);
+  const helpPillW = helpTextW + 46;
+  const helpPillX = 592 - helpPillW;
+  const helpPillY = contactY - 15;
+  // Navy on gold in both footers: the light band's own fill is too pale to read.
+  const helpInk = "#05091f";
 
   return (
     <>
@@ -734,6 +767,36 @@ function DarkFooter2({
         <text x="232" y={contactY} fontSize="13" fill={mutedColor}>
           {contact}
         </text>
+      )}
+      {/* Help-line badge — right-aligned on the contact row so it costs no extra
+          height in the compact footers. The band's copy block always starts at
+          x=232, so it can never collide with the QR card. */}
+      {showHelpLine && (
+        <g>
+          <rect
+            x={helpPillX}
+            y={helpPillY}
+            width={helpPillW}
+            height="22"
+            rx="11"
+            fill={accentColor}
+          />
+          {/* Chat bubble: a rounded body with a tail, matching the badge's height. */}
+          <path
+            d={`M${helpPillX + 12} ${helpPillY + 7} h9 a2 2 0 0 1 2 2 v4 a2 2 0 0 1 -2 2 h-5 l-3 2.4 v-2.4 h-1 a2 2 0 0 1 -2 -2 v-4 a2 2 0 0 1 2 -2 z`}
+            fill={helpInk}
+          />
+          <text
+            x={helpPillX + 34}
+            y={helpPillY + 15.5}
+            fontSize="11"
+            fontWeight="700"
+            letterSpacing="0.2"
+            fill={helpInk}
+          >
+            {helpLabel}
+          </text>
+        </g>
       )}
       {pillLabel && (
         <g>
@@ -1089,7 +1152,7 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
     headline, body, bgColor, startDate, planName, planLogo,
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl, flyerSubtitle,
     contactPhone, disclaimerText, flyerLanguage, additionalLogos,
-    benefitsCategory, sid = "", svgCls,
+    showHelpLine, benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
     benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.TopicalTemplate1;
@@ -1280,6 +1343,7 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
         bgColor={bgColor}
         flyerLanguage={flyerLanguage}
         contactPhone={contactPhone}
+        showHelpLine={showHelpLine}
       />
 
       {/* Disclaimer on the cream band below the footer */}
@@ -1831,7 +1895,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl,
     meetingTime, meetingLocation, meetingType, meetingSessions,
     contactPhone, organizationLogo, additionalLogos, disclaimerText, flyerLanguage,
-    benefitsCategory, sid = "", svgCls,
+    showHelpLine, benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
     benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.MeetingTemplate2;
@@ -2312,6 +2376,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
         urlLine={footerUrlLine}
         showUrl={false}
         showRule={false}
+        showHelpLine={showHelpLine}
       />
 
       {/* Disclaimer on the white band below the footer */}
@@ -2347,7 +2412,7 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl,
     meetingTime, meetingLocation, meetingSessions,
     contactPhone, organizationLogo, additionalLogos, disclaimerText, flyerLanguage,
-    benefitsCategory, sid = "", svgCls,
+    showHelpLine, benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
     benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.MeetingTemplate3;
@@ -2703,6 +2768,7 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
         urlLine={footerUrlLine}
         showUrl={false}
         showRule={false}
+        showHelpLine={showHelpLine}
       />
 
       {/* Disclaimer on the white band below the footer */}

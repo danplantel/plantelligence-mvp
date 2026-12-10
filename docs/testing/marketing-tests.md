@@ -65,8 +65,8 @@ The remaining live journeys worth adding once fixtures exist: create → preview
 | 5 | `lib/__tests__/marketing-flyer-ai.test.ts` | 7 | Deterministic fallback, OpenAI success/errors, model selection |
 | 6 | `lib/__tests__/marketing-render-flyer.test.ts` | 4 | Server-side PDF/PNG rendering, brand colors, QR size, wrapping |
 | 7 | `lib/__tests__/marketing-flyer-pdf.test.ts` | 10 | SVG builder, logo/color fallbacks, QR inlining and failure paths |
-| 8 | `components/pages/marketing/__tests__/marketing-asset-modal.test.tsx` | 12 | Flyer step jump, portal-notice picker/element, validation, top-banner update, preview-only actions |
-| 9 | `components/pages/marketing/__tests__/flyer-templates.test.tsx` | 34 | Shared text/body helpers, thumbnails, router, Topical/Meeting templates, QR and logo paths |
+| 8 | `components/pages/marketing/__tests__/marketing-asset-modal.test.tsx` | 33 | Flyer step jump, language row + help-line checkbox, portal-notice picker/element, validation, top-banner update, preview-only actions |
+| 9 | `components/pages/marketing/__tests__/flyer-templates.test.tsx` | 66 | Shared text/body helpers, thumbnails, router, Topical/Meeting templates, QR and logo paths, the help-line badge |
 | 10 | `components/pages/marketing/__tests__/flyer-image-position-editor.test.tsx` | 11 | Placeholder/reset, drag math, clamping, pointer lifecycle, aspect-ratio canvas |
 
 ## Unit test inventory
@@ -197,6 +197,9 @@ Real `NextRequest` objects, mocked `next-auth`, `@/lib/prisma`, `resolvePlanAcce
 - validates a top-banner headline.
 - updates an existing top banner and PATCHes the expected payload.
 - calls `onEditFromPreview` in preview mode.
+- starts the Language row at the left edge of the editor step, with the help-line checkbox at its end.
+- offers the help line only for the templates whose footer can print it.
+- prints **Ayuda en español** once ticked, and flips to **Listen in English** / "Add English help line" when the flyer's own copy is Spanish.
 
 ### `components/pages/marketing/__tests__/flyer-templates.test.tsx`
 
@@ -209,6 +212,8 @@ Real `NextRequest` objects, mocked `next-auth`, `@/lib/prisma`, `resolvePlanAcce
 **`TopicalTemplate1`** — uppercase/truncated headline, default body copy, custom hero image, user bullets, inline QR data URL, QR-service fallback, dashed QR placeholder, footer logo preference, Spanish labels, custom disclosure.
 
 **`MeetingTemplate1`** — date/time/location formatting, TBD fallbacks, default vs custom hero image.
+
+**Help-line badge** — only the `DarkFooter2` templates list it; the badge prints "Ayuda en español" on an English flyer and "Listen in English" on a Spanish one, without switching the flyer's own copy; a compact `DarkFooter` template never prints it.
 
 ### `components/pages/marketing/__tests__/flyer-image-position-editor.test.tsx`
 

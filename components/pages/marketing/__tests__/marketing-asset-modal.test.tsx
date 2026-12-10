@@ -52,7 +52,18 @@ vi.mock("../flyer-image-position-editor", () => ({
 }));
 
 vi.mock("../flyer-templates", () => ({
-  FlyerPreview: () => <div data-testid="flyer-preview" />,
+  // Reports the help-line flag (and the flyer's language) so the tests can see
+  // what the editor hands the preview; the real footer treatment is pinned by
+  // flyer-templates.test.tsx.
+  FlyerPreview: ({ showHelpLine, flyerLanguage }: any) => (
+    <div data-testid="flyer-preview" data-language={flyerLanguage}>
+      {showHelpLine
+        ? flyerLanguage === "es"
+          ? "Listen in English"
+          : "Ayuda en español"
+        : null}
+    </div>
+  ),
   TemplateThumbnail: () => <div data-testid="template-thumbnail" />,
   TopicalTemplate2: () => <div />,
   TopicalTemplate3: () => <div />,
@@ -74,6 +85,11 @@ vi.mock("../flyer-templates", () => ({
     MeetingTemplate2: { headline: 44, subtitle: 38, body: 180, disclaimer: 425 },
     MeetingTemplate3: { headline: 48, subtitle: 38, body: 150, disclaimer: 425 },
   },
+  FLYER_TEMPLATES_WITH_HELP_LINE: [
+    "TopicalTemplate1",
+    "MeetingTemplate2",
+    "MeetingTemplate3",
+  ],
 }));
 
 vi.mock("@/components/ui/dialog", () => ({
@@ -389,6 +405,101 @@ describe("MarketingAssetModal", () => {
     // Step 4 keeps the status select and save action.
     expect(screen.getByDisplayValue("Draft")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Save Flyer/ })).toBeInTheDocument();
+  });
+
+  it("starts the Language row at the left edge of the editor step", () => {
+    renderModal({ initialFlyerStep: 3 });
+
+    // The label leads the row and the toggle follows it — the step's other
+    // fields all start at the left edge, so this must too.
+    const label = screen.getByText("Language:");
+    const row = label.parentElement!.parentElement as HTMLElement;
+    expect(row).toHaveClass("justify-between");
+    expect(row).not.toHaveClass("justify-end");
+    expect(within(row).getByRole("button", { name: "English" })).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "Español" })).toBeInTheDocument();
+  });
+
+  it("offers the Spanish help line only for templates whose footer can print it", () => {
+    // MeetingTemplate1 ends in the compact footer, which has no room for it.
+    renderModal({ initialFlyerStep: 3 });
+
+    expect(
+      screen.queryByLabelText("Add Spanish help line"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers English help instead once the flyer is set to Spanish", async () => {
+    const user = userEvent.setup();
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-3",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Headline",
+        body: "Body",
+        data: {
+          flyerTemplate: "MeetingTemplate2",
+          flyerCategory: "Retirement",
+          flyerSubtitle: "Subtitle",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+
+    // The language toggle flips which language the badge offers.
+    await user.click(screen.getByRole("button", { name: "Español" }));
+
+    expect(
+      screen.queryByLabelText("Add Spanish help line"),
+    ).not.toBeInTheDocument();
+    const toggle = screen.getByLabelText("Add English help line");
+    await user.click(toggle);
+
+    expect(toggle).toBeChecked();
+    await waitFor(
+      () => expect(screen.getByText("Listen in English")).toBeInTheDocument(),
+      { timeout: 2_000 },
+    );
+  });
+
+  it("prints Ayuda en español in the footer once the help line is ticked", async () => {
+    const user = userEvent.setup();
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-2",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Headline",
+        body: "Body",
+        data: {
+          flyerTemplate: "MeetingTemplate2",
+          flyerCategory: "Retirement",
+          flyerSubtitle: "Subtitle",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+
+    const toggle = screen.getByLabelText("Add Spanish help line");
+    expect(toggle).not.toBeChecked();
+    // The preview starts behind a short image-loading skeleton.
+    await waitFor(
+      () => expect(screen.queryByText("Ayuda en español")).not.toBeInTheDocument(),
+      { timeout: 2_000 },
+    );
+
+    await user.click(toggle);
+
+    expect(toggle).toBeChecked();
+    await waitFor(
+      () => expect(screen.getByText("Ayuda en español")).toBeInTheDocument(),
+      { timeout: 2_000 },
+    );
   });
 
   it("renders preview-only flyers without form actions", () => {

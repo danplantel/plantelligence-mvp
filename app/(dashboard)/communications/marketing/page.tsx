@@ -537,6 +537,10 @@ function MarketingAssetListAccordionItem({
                               flyerSubtitle,
                               flyerTemplate: flyerTemplate as FlyerPreviewProps["flyerTemplate"],
                               flyerLanguage,
+                              // Saved with the flyer; the footer only prints it on
+                              // the templates whose band is `DarkFooter2`, and it
+                              // offers whichever language the flyer is NOT in.
+                              showHelpLine: Boolean(d.flyerSpanishHelp),
                               flyerImagePosition,
                               flyerImageWidth,
                               flyerImageHeight,

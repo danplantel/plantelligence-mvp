@@ -9,6 +9,7 @@ vi.mock("@/hooks/useBrandingImageUrl", () => ({
 import {
   FLYER_TEMPLATE_BENEFITS_CATEGORY,
   FLYER_TEMPLATE_CHAR_LIMITS,
+  FLYER_TEMPLATES_WITH_HELP_LINE,
   FlyerPreview,
   MeetingTemplate1,
   MeetingTemplate2,
@@ -51,6 +52,94 @@ function renderFormatted(line: string) {
   unmount();
   return { html, content };
 }
+
+describe("help-line badge", () => {
+  it("lists only the templates whose footer can print it", () => {
+    expect(FLYER_TEMPLATES_WITH_HELP_LINE).toEqual([
+      "TopicalTemplate1",
+      "MeetingTemplate2",
+      "MeetingTemplate3",
+    ]);
+  });
+
+  it("offers Spanish in the dark footer only when asked", () => {
+    const off = render(
+      <MeetingTemplate2 {...baseProps} flyerTemplate="MeetingTemplate2" />,
+    );
+    expect(screen.queryByText("Ayuda en español")).not.toBeInTheDocument();
+    off.unmount();
+
+    render(
+      <MeetingTemplate2
+        {...baseProps}
+        flyerTemplate="MeetingTemplate2"
+        showHelpLine
+      />,
+    );
+    expect(screen.getByText("Ayuda en español")).toBeInTheDocument();
+  });
+
+  it("adds the badge without switching the flyer's own copy", () => {
+    const { container } = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        showHelpLine
+      />,
+    );
+
+    // English copy stays put; only the help badge is added.
+    expect(container.textContent).toContain("Scan to explore");
+    expect(container.textContent).toContain("Ayuda en español");
+  });
+
+  it("mirrors the offer on a Spanish flyer: Listen in English", () => {
+    const { container } = render(
+      <MeetingTemplate2
+        {...baseProps}
+        flyerTemplate="MeetingTemplate2"
+        flyerLanguage="es"
+        showHelpLine
+      />,
+    );
+
+    expect(container.textContent).toContain("Listen in English");
+    expect(container.textContent).not.toContain("Ayuda en español");
+  });
+
+  it("paints the offer as a bubble badge over a footer-sized capsule", () => {
+    const { container } = render(
+      <MeetingTemplate3
+        {...baseProps}
+        flyerTemplate="MeetingTemplate3"
+        showHelpLine
+      />,
+    );
+
+    const label = screen.getByText("Ayuda en español");
+    const badge = label.parentElement as unknown as Element;
+    // A gold capsule, a chat bubble, and the label — the three parts of the design.
+    const rect = badge.querySelector("rect");
+    const bubble = badge.querySelector("path");
+    expect(rect).not.toBeNull();
+    expect(rect).toHaveAttribute("fill", "#ce8c2b");
+    expect(Number(rect!.getAttribute("height"))).toBeLessThan(30);
+    expect(bubble).not.toBeNull();
+    expect(container.querySelectorAll("g").length).toBeGreaterThan(0);
+  });
+
+  it("has no room for it in the compact DarkFooter templates", () => {
+    const { container } = render(
+      <MeetingTemplate1
+        {...baseProps}
+        flyerTemplate="MeetingTemplate1"
+        showHelpLine
+      />,
+    );
+
+    expect(container.textContent).not.toContain("Ayuda en español");
+  });
+});
 
 describe("flyer template shared helpers", () => {
   it("returns short text untouched and truncates long text with an ellipsis", () => {

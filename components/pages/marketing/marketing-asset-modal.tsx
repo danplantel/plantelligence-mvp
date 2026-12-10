@@ -46,6 +46,7 @@ import {
   FlyerPreview,
   FLYER_TEMPLATE_BENEFITS_CATEGORY,
   FLYER_TEMPLATE_CHAR_LIMITS,
+  FLYER_TEMPLATES_WITH_HELP_LINE,
   TopicalTemplate1,
   TopicalTemplate2,
   TopicalTemplate3,
@@ -439,6 +440,12 @@ export default function MarketingAssetModal({
   const [flyerCategory, setFlyerCategory] = useState("");
   const [flyerTemplate, setFlyerTemplate] = useState<string>("MeetingTemplate1");
   const [flyerLanguage, setFlyerLanguage] = useState<"en" | "es">("en");
+  /**
+   * Prints "Ayuda en español" in the footer (`DarkFooter2`) without switching
+   * the flyer's own copy — `flyerLanguage` does that. Offered only for the
+   * templates whose footer has room for the line.
+   */
+  const [flyerSpanishHelp, setFlyerSpanishHelp] = useState(false);
   const DEFAULT_DISCLAIMER = useMemo(
     () =>
       organizationName
@@ -599,6 +606,12 @@ export default function MarketingAssetModal({
   const isMeetingFlyer = resolvedType === "flyer" && flyerMode === "meeting";
   const atMeetingTemplateStep = isMeetingFlyer && flyerStep === 2;
   const atEditorStep = resolvedType === "flyer" && flyerStep === 3;
+  /** The chosen template's footer (`DarkFooter2`) can carry the help-line badge. */
+  const supportsHelpLine = FLYER_TEMPLATES_WITH_HELP_LINE.includes(
+    flyerTemplate as FlyerTemplateId,
+  );
+  /** The flyer's own copy is Spanish, so the badge offers English instead. */
+  const isFlyerSpanish = flyerLanguage === "es";
 
   // Per-template copy limits (TopicalTemplate1 starts with 30/30/125).
   const flyerCharLimits =
@@ -803,6 +816,8 @@ export default function MarketingAssetModal({
         setFlyerMode(savedTemplate.startsWith("Topical") ? "topical" : "meeting");
         setFlyerSubtitle((editingAsset.flyerSubtitle as string) || (d.flyerSubtitle as string) || "");
         setFlyerTemplate(savedTemplate);
+        setFlyerLanguage((d.flyerLanguage as "en" | "es") || "en");
+        setFlyerSpanishHelp(Boolean(d.flyerSpanishHelp));
         setFlyerCategory((d.flyerCategory as string) || "");
         setMeetingTime((d.meetingTime as string) || "");
         setMeetingLocation((d.meetingLocation as string) || "");
@@ -856,6 +871,8 @@ export default function MarketingAssetModal({
       setQrResult(null);
       setFlyerCategory("");
       setFlyerTemplate("MeetingTemplate1");
+      setFlyerLanguage("en");
+      setFlyerSpanishHelp(false);
       setDisclaimerText(DEFAULT_DISCLAIMER);
       setShowEveryVisit(false);
       setPopupPages(["all"]);
@@ -891,6 +908,7 @@ export default function MarketingAssetModal({
         flyerTemplate,
         flyerCategory,
         flyerLanguage,
+        flyerSpanishHelp,
         headline,
         body,
         flyerSubtitle,
@@ -932,6 +950,7 @@ export default function MarketingAssetModal({
       flyerTemplate,
       flyerCategory,
       flyerLanguage,
+      flyerSpanishHelp,
       headline,
       body,
       flyerSubtitle,
@@ -1413,6 +1432,11 @@ export default function MarketingAssetModal({
       data.flyerQrIoId = resolvedQrResult?.qrIoId || null;
       data.flyerCategory = flyerCategory || null;
       data.flyerTemplate = flyerTemplate;
+      // The whole flyer's copy language (EN/ES) and the optional Spanish help
+      // line — both are read back by the editor, the list's PDF export and the
+      // portal preview.
+      data.flyerLanguage = flyerLanguage;
+      data.flyerSpanishHelp = flyerSpanishHelp;
       data.disclaimerText = disclaimerText
         ? disclaimerText.slice(0, flyerDisclaimerMax)
         : null;
@@ -1829,6 +1853,7 @@ export default function MarketingAssetModal({
                             contactPhone={contactPhone}
                             flyerTemplate={name as FlyerTemplateId}
                             flyerLanguage={flyerLanguage}
+                            showHelpLine={flyerSpanishHelp}
                             idSuffix={name}
                             className="w-full h-auto"
                           />
@@ -1879,6 +1904,7 @@ export default function MarketingAssetModal({
                       flyerSubtitle: defaults ? processText(defaults.subtitle) : "",
                       flyerTemplate: templateId as FlyerTemplateId,
                       flyerLanguage,
+                      showHelpLine: flyerSpanishHelp,
                       sid: templateId,
                       svgCls: "w-full h-auto",
                     };
@@ -2148,9 +2174,12 @@ export default function MarketingAssetModal({
         </div>
       )}
 
-      {/* Flyer: Language toggle */}
+      {/* Flyer: Language + the optional Spanish help line. The toggle leads the
+          row (matching the step's other fields); the help line sits at the end,
+          because it is an extra, not part of choosing the flyer's language. */}
       {atEditorStep && !noFlyerTemplates && (
-        <div className="flex items-center justify-end gap-2">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
           <span className="text-xs text-muted-foreground font-medium">Language:</span>
           <div className="flex rounded-lg border border-gray-300 dark:border-gray-600 overflow-hidden">
             <button
@@ -2178,6 +2207,30 @@ export default function MarketingAssetModal({
               Español
             </button>
           </div>
+          </div>
+          {/* Only the templates whose footer is `DarkFooter2` can print it, so
+              the checkbox is offered only for those. It always offers the OTHER
+              language: a Spanish flyer gets an English help line and vice versa. */}
+          {supportsHelpLine && (
+            <label
+              className="flex items-center gap-2 cursor-pointer select-none"
+              title={
+                isFlyerSpanish
+                  ? "Prints “Listen in English” in the flyer footer, so English-speaking employees know help is available."
+                  : "Prints “Ayuda en español” in the flyer footer, so Spanish-speaking employees know help is available."
+              }
+            >
+              <input
+                type="checkbox"
+                checked={flyerSpanishHelp}
+                onChange={(e) => setFlyerSpanishHelp(e.target.checked)}
+                className="rounded border-gray-300 text-gray-900 focus:ring-gray-900"
+              />
+              <span className="text-xs font-medium text-muted-foreground">
+                {isFlyerSpanish ? "Add English help line" : "Add Spanish help line"}
+              </span>
+            </label>
+          )}
         </div>
       )}
 
@@ -3074,6 +3127,7 @@ export default function MarketingAssetModal({
                         flyerSubtitle={flyerSubtitle}
                         flyerTemplate={flyerTemplate}
                         flyerLanguage={flyerLanguage}
+                        showHelpLine={flyerSpanishHelp}
                         contactPhone={contactPhone}
                         noticeType={noticeType}
                         countdownTarget={countdownTarget}
@@ -3117,6 +3171,7 @@ export default function MarketingAssetModal({
                   flyerSubtitle={flyerSubtitle}
                   flyerTemplate={flyerTemplate}
                   flyerLanguage={flyerLanguage}
+                  showHelpLine={flyerSpanishHelp}
                   contactPhone={contactPhone}
                   noticeType={noticeType}
                   countdownTarget={countdownTarget}
@@ -3690,6 +3745,7 @@ function PreviewPane({
   flyerSubtitle,
   flyerTemplate,
   flyerLanguage,
+  showHelpLine,
   contactPhone,
   noticeType,
   countdownTarget,
@@ -3726,6 +3782,8 @@ function PreviewPane({
   flyerSubtitle?: string;
   flyerTemplate?: string;
   flyerLanguage?: "en" | "es";
+  /** Prints the help-line badge (the other language) in supported footers. */
+  showHelpLine?: boolean;
   /** Footer contact phone; an empty string hides the footer's contact line. */
   contactPhone?: string;
   noticeType?: "text" | "countdown";
@@ -3853,6 +3911,7 @@ function PreviewPane({
           flyerSubtitle={flyerSubtitle}
           flyerTemplate={flyerTemplate as FlyerTemplateId}
           flyerLanguage={flyerLanguage}
+          showHelpLine={showHelpLine}
           contactPhone={contactPhone}
         />
       );
