@@ -576,6 +576,28 @@ describe("EditClientPage save bar", () => {
     expect(screen.queryByTestId("save-button")).not.toBeInTheDocument();
   });
 
+  it("offers the explicit Save after an automatic write was refused", async () => {
+    // The hook latches rather than retrying a failing endpoint, so the footer
+    // has to hand the decision back — the same escape hatch the paused states get.
+    mocks.editClient.handleSave = vi.fn(async () => false);
+    const view = renderPage();
+
+    expect(screen.queryByTestId("save-button")).not.toBeInTheDocument();
+
+    // An edit goes out automatically and comes back rejected.
+    mocks.editClient.companyData = {
+      ...mocks.editClient.companyData,
+      companyName: "Acme Edited",
+    };
+    view.rerender(<EditClientPage />);
+
+    await waitFor(
+      () => expect(screen.getByTestId("save-button")).toBeInTheDocument(),
+      { timeout: 3_000 },
+    );
+    expect(mocks.editClient.handleSave).toHaveBeenCalledWith({ silent: true });
+  });
+
   it("saves from that explicit Save, then refreshes the portal slug list", async () => {
     const user = userEvent.setup();
     mocks.editClient.clientStatus = "Active";

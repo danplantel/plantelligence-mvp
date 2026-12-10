@@ -48,8 +48,8 @@ pnpm test:e2e
 
 | #   | Suite                                                                               | Tests | Focus                                                                                                           |
 | --- | ----------------------------------------------------------------------------------- | ----: | --------------------------------------------------------------------------------------------------------------- |
-| 1   | `app/(dashboard)/new-client/__tests__/page.test.tsx`                                |    51 | Page orchestration: init/resume (server-loaded, server-draft discovery), Complete, autosave + header status pill, leave guard, step wiring |
-| 2   | `components/wizard/__tests__/new-client-wizard.test.tsx`                            |    17 | Footer bar, step-3 gates, validation error UX, duplicate-name dialog, comment surface                           |
+| 1   | `app/(dashboard)/new-client/__tests__/page.test.tsx`                                |    54 | Page orchestration: init/resume (server-loaded, server-draft discovery), Complete, autosave + header status pill, the retry / save-draft escape hatches, leave guard, step wiring |
+| 2   | `components/wizard/__tests__/new-client-wizard.test.tsx`                            |    18 | Footer bar (including the page-supplied save action), step-3 gates, validation error UX, duplicate-name dialog, comment surface |
 | 3   | `components/wizard/new-client-steps/__tests__/step-1-company-basics.test.tsx`       |     7 | Plan type, company-name → portal slug, manual-edit latch, website normalisation, pre-Next flush                 |
 | 4   | `components/wizard/new-client-steps/__tests__/step-3-key-contacts.test.tsx`         |    11 | Slide routing (prompt → form → categories → preview), persisted transitions, backward-only dots, invite refresh |
 | 5   | `components/wizard/new-client-steps/__tests__/step-4-compliance-documents.test.tsx` |    10 | Server document load, Skip for now, upload→list switch, the List tab's count, delete confirmation, category persistence |
@@ -62,10 +62,11 @@ pnpm test:e2e
 | 12  | `app/api/new-client-wizard/__tests__/session-lifecycle.test.ts`                     |    29 | Session GET/POST/PUT, `load-draft` transforms, `list-drafts`, `delete-draft`, `cleanup`                         |
 | 13  | `app/api/new-client-wizard/complete-v2/__tests__/route.test.ts`                     |     5 | Publish guards: auth, missing session/data, session reopen after a failed publish                               |
 | 14  | `e2e/new-client.spec.ts`                                                            |     4 | Step-1 shell, portal-slug derivation, opt-in autosave → All Plans, resume dialog                                |
+| 15  | `hooks/__tests__/use-autosave.test.tsx`                                             |     5 | Quiet period, failure latch, manual `saveNow` retry, in-flight serialisation, clean-draft no-op                |
 
 ## Unit test inventory
 
-### 1. Page orchestration (51)
+### 1. Page orchestration (54)
 
 - **Shell / initialization:** title, loading spinner, session gate, foreign-snapshot discard, fresh-session path, local-typing preservation, init errors
 - **Draft detection:** hand-off pointer `missing`/`exists`/`unknown`, snapshot `exists`/`missing`/`unknown`
@@ -74,9 +75,10 @@ pnpm test:e2e
 - **Server-draft discovery:** with no usable browser pointer, initialization offers the user's most recently updated Draft, so a cleared/evicted snapshot no longer strands the plan
 - **Complete Setup:** publish toast + navigation, **Saving Your Plan** overlay, failure handling
 - **Autosave:** shared `useAutosave` quiet-period payload, `clientId` capture, transition skip, duplicate/error/throw handling, resumed-draft baseline, and the header status pill (paused / saved / failed / name-clash)
+- **Escape hatches:** no button while the draft saves itself; **Retry save** only after a refused write (re-posts and clears the failure); **Save draft** only on a plan-name clash (routes through the wizard's duplicate-name dialog)
 - **Leave guard:** clean/dirty, saved snapshot, Save-and-exit, Discard delete + reset, failed discard, 404 tolerance
 
-### 2. Wizard chrome (17)
+### 2. Wizard chrome (18)
 
 - Previous disabled on the first step; the footer offers only Previous / Next / Complete (saving is automatic)
 - Next runs validation → `nextStep` → `clearErrorFields` → `onNext`; step-1 pre-save marker and background save
@@ -272,6 +274,9 @@ Prepare these before running the manual checklist:
 - [ ] Refreshing while a saved draft exists offers to resume it, and Continue restores every saved input (loading the row from the server even if the browser snapshot is missing or partial).
 - [ ] With browser storage cleared, opening Create Plan still offers the newest server Draft rather than silently starting a new plan.
 - [ ] Autosave never stacks a request on top of a Next/Complete save.
+- [ ] A refused automatic write leaves the pill red and adds **Retry save** beside Next; clicking it writes immediately (no editing needed first) and the button disappears once it lands.
+- [ ] A plan-name clash leaves the pill paused with "Plan name already in use…" and adds **Save draft**; clicking it opens the duplicate-plan dialog (Overwrite / Save as new).
+- [ ] In every other state the footer shows no save button at all — Previous / Next only.
 
 ### 9. Leave guard
 

@@ -14,6 +14,8 @@ import { useAutosave } from "@/hooks/useAutosave";
 import type { SaveStatus } from "@/components/layout/save-status-badge";
 import { HeaderSaveStatus } from "@/components/layout/header-save-status";
 import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { isDuplicatePlanNameError } from "@/lib/duplicate-plan-name-error";
 import {
   NewClientStep1,
   NewClientStep2,
@@ -518,11 +520,13 @@ export default function NewClientPage() {
       ? "Add a company name to save a draft"
       : null;
 
-  // A new edit is a new attempt: the previous failure or name clash no longer applies.
+  // A new edit is a new attempt: the previous failure or name clash no longer
+  // applies. A completed save clears them too, whoever started it — the
+  // autosave, the retry button, or the wizard's own duplicate-name resolution.
   useEffect(() => {
     setAutosaveFailed(false);
     setAutosaveNameConflict(false);
-  }, [draftSignature]);
+  }, [draftSignature, draftSaveCount]);
 
   // Re-baseline the leave guard once initialization finishes (so a resumed/rehydrated
   // draft counts as "saved"), and again after every successful save — the store bumps
@@ -697,11 +701,78 @@ export default function NewClientPage() {
     return draftSignature !== savedSignature;
   }, [hasUnsavedStoreWork, savedSignature, draftSignature]);
 
-  useAutosave({
+  const { saveNow } = useAutosave({
     isDirty: hasUnsavedChanges && !autosavePauseReason,
     version: draftSignature,
     save: autosaveDraft,
   });
+
+  // ── The two manual escape hatches ──────────────────────────────────────
+  // The automatic write is the model here; these exist ONLY for the states it
+  // cannot resolve by itself:
+  //
+  //   1. a refused write — the hook latches rather than hammering a failing
+  //      endpoint, so without a retry the advisor's only way out is to edit
+  //      something again, and
+  //   2. a plan-name clash — the paused label already tells them to "save a
+  //      draft", which needs the wizard's duplicate-name decision.
+  //
+  // Every other state has no button at all, so the footer stays Previous / Next.
+  const [isManualSaving, setIsManualSaving] = useState(false);
+
+  const handleRetrySave = useCallback(async () => {
+    setIsManualSaving(true);
+    try {
+      const saved = await saveNow();
+      if (saved) setAutosaveFailed(false);
+      else toast.error("Still couldn’t save — your changes are kept");
+    } finally {
+      setIsManualSaving(false);
+    }
+  }, [saveNow]);
+
+  const handleResolveNameClash = useCallback(async () => {
+    setIsManualSaving(true);
+    try {
+      // Raises the wizard's duplicate-plan dialog (overwrite / save as new)
+      // rather than deciding for the advisor.
+      await saveAsDraft();
+      setAutosaveNameConflict(false);
+    } catch (error) {
+      // The clash is expected: the store has already opened its dialog.
+      if (!isDuplicatePlanNameError(error)) {
+        toast.error("Couldn’t save the draft", {
+          description: error instanceof Error ? error.message : undefined,
+        });
+      }
+    } finally {
+      setIsManualSaving(false);
+    }
+  }, [saveAsDraft]);
+
+  const saveDraftAction = autosaveNameConflict ? (
+    <Button
+      type="button"
+      variant="outline"
+      size="lg"
+      onClick={() => void handleResolveNameClash()}
+      disabled={isManualSaving || isLoading}
+      className="dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
+    >
+      Save draft
+    </Button>
+  ) : autosaveFailed ? (
+    <Button
+      type="button"
+      variant="outline"
+      size="lg"
+      onClick={() => void handleRetrySave()}
+      disabled={isManualSaving || isLoading}
+      className="dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
+    >
+      Retry save
+    </Button>
+  ) : null;
 
   // The same status mapping Edit Client uses, so the header pill means the same
   // thing in both flows. The paused label stays generic (the header has room for
@@ -796,6 +867,7 @@ export default function NewClientPage() {
             isFirstStep={isFirstStep}
             isLastStep={isLastStep}
             isLoading={isLoading}
+            saveAction={saveDraftAction}
           >
             {renderStep()}
           </NewClientWizard>

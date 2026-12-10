@@ -35,6 +35,13 @@ interface NewClientWizardProps {
   isLastStep: boolean;
   children: React.ReactNode;
   isLoading?: boolean;
+  /**
+   * A save affordance for the states the automatic write cannot resolve by
+   * itself (a refused write, a blocked-on-a-decision write). The page supplies
+   * it, and only then — `null` in every ordinary state, so the footer keeps
+   * Previous / Next as its only actions while the draft saves itself.
+   */
+  saveAction?: React.ReactNode;
 }
 
 export function NewClientWizard({
@@ -48,6 +55,7 @@ export function NewClientWizard({
   isLastStep,
   children,
   isLoading = false,
+  saveAction = null,
 }: NewClientWizardProps) {
   const [needsScroll, setNeedsScroll] = useState(false);
   const [isPulsating, setIsPulsating] = useState(false);
@@ -639,9 +647,11 @@ export function NewClientWizard({
                 </LoadingButton>
 
                 <div className="flex gap-3">
-                  {/* Next/Complete button. Saving happens automatically (the
-                      header status pill reports it), so there is no Save Draft
-                      button here. */}
+                  {/* Saving happens automatically (the header status pill
+                      reports it), so there is no Save Draft button here — only
+                      the page-supplied action for a write the automatic loop
+                      cannot finish on its own. */}
+                  {saveAction}
                   {isLastStep ? (
                     <LoadingButton
                       size="lg"

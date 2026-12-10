@@ -38,6 +38,24 @@ export interface UseAutosaveOptions {
   delayMs?: number;
 }
 
+/** What the surface may do to the automatic loop from the outside. */
+export interface UseAutosaveResult {
+  /**
+   * Write the draft now, ignoring the quiet period.
+   *
+   * The manual escape hatch, and deliberately narrow: the automatic loop never
+   * retries a draft it failed to write (see `save`), so without this the only
+   * way out of the `error` state is to edit again. It clears the latch and
+   * joins the single-write queue, so it can never race a write in flight.
+   * Resolves `true` when the server took the draft.
+   *
+   * Surfaces must expose it ONLY for the states the automatic write cannot
+   * resolve by itself (a refused write, a blocked-on-a-decision write) —
+   * a permanent "Save" next to an autosaving form is two models for one truth.
+   */
+  saveNow: () => Promise<boolean>;
+}
+
 /**
  * Write a draft by itself, a beat after the last edit.
  *
@@ -48,7 +66,8 @@ export interface UseAutosaveOptions {
  *  - one write per quiet period, not per keystroke;
  *  - one write at a time — a save that is still in flight makes the next one
  *    wait, and run straight after, so two requests can never race each other;
- *  - a failure stops the loop until the advisor edits again (see `save`);
+ *  - a failure stops the loop until the advisor edits again (see `save`), or
+ *    asks for it explicitly through `saveNow`;
  *  - leaving the surface does not lose the last edit: unmount flushes a pending
  *    draft instead of waiting for a timer that no longer exists.
  *
@@ -61,7 +80,7 @@ export function useAutosave({
   version,
   save,
   delayMs = AUTOSAVE_DELAY,
-}: UseAutosaveOptions) {
+}: UseAutosaveOptions): UseAutosaveResult {
   // The latest values for the timer callback, which must not close over a stale
   // render (a keystroke and the timer firing can land in the same tick).
   const dirtyRef = useRef(isDirty);
@@ -69,51 +88,67 @@ export function useAutosave({
   const saveRef = useRef(save);
   saveRef.current = save;
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** A write is in flight. */
-  const runningRef = useRef(false);
-  /** An edit arrived while that write was in flight. */
+  /**
+   * The write loop currently running, if any. Holding the promise (rather than
+   * a bare boolean) is what lets a queued or manual save await the same outcome
+   * instead of guessing at it.
+   */
+  const runRef = useRef<Promise<boolean> | null>(null);
+  /** An edit — or a manual save — arrived while that write was in flight. */
   const queuedRef = useRef(false);
   /** The last write failed; do not retry the same draft. */
   const latchedRef = useRef(false);
 
-  const clearTimer = () => {
+  const clearTimer = useCallback(() => {
     if (timerRef.current) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
     }
-  };
+  }, []);
 
-  const flush = useCallback(async () => {
-    if (runningRef.current) {
-      // Serialise: the in-flight write finishes first, then this edit goes.
+  const flush = useCallback((): Promise<boolean> => {
+    // Serialise: the in-flight write finishes first, and this request folds
+    // into its next pass rather than starting a second request.
+    const running = runRef.current;
+    if (running) {
       queuedRef.current = true;
-      return;
-    }
-    if (!dirtyRef.current) return;
-
-    runningRef.current = true;
-    let accepted = false;
-    try {
-      accepted = await saveRef.current();
-    } catch {
-      // The caller reports its own failure; swallowing it here only keeps the
-      // timer loop alive.
-      accepted = false;
-    } finally {
-      runningRef.current = false;
+      return running;
     }
 
-    if (!accepted) {
-      latchedRef.current = true;
-      return;
-    }
+    const run = (async (): Promise<boolean> => {
+      let accepted = true;
+      try {
+        for (;;) {
+          // Nothing to write — either the caller already saved it, or the
+          // surface reset while this waited.
+          if (!dirtyRef.current) break;
 
-    if (queuedRef.current) {
-      queuedRef.current = false;
-      // The advisor typed while the request was in flight: that draft is still
-      // dirty (the caller only moved its baseline to what it sent), so write it.
-      if (dirtyRef.current) await flush();
-    }
+          queuedRef.current = false;
+          try {
+            accepted = await saveRef.current();
+          } catch {
+            // The caller reports its own failure; swallowing it here only keeps
+            // the timer loop alive.
+            accepted = false;
+          }
+
+          if (!accepted) {
+            latchedRef.current = true;
+            break;
+          }
+
+          // The advisor typed (or asked for another write) while this one was
+          // in flight: that draft is still dirty, so write it too.
+          if (!queuedRef.current) break;
+        }
+        return accepted;
+      } finally {
+        runRef.current = null;
+      }
+    })();
+
+    runRef.current = run;
+    return run;
   }, []);
 
   // (Re)start the quiet period on every edit.
@@ -129,7 +164,7 @@ export function useAutosave({
     }, delayMs);
 
     return clearTimer;
-  }, [version, isDirty, delayMs, flush]);
+  }, [version, isDirty, delayMs, flush, clearTimer]);
 
   // Leaving with a pending draft writes it rather than dropping it.
   useEffect(
@@ -137,6 +172,17 @@ export function useAutosave({
       clearTimer();
       if (dirtyRef.current && !latchedRef.current) void flush();
     },
-    [flush],
+    [flush, clearTimer],
   );
+
+  const saveNow = useCallback(async (): Promise<boolean> => {
+    // The click replaces the pending timer, not joins it.
+    clearTimer();
+    // A manual save is a fresh attempt, so the latch — which exists to stop the
+    // automatic loop hammering a failing endpoint — does not apply to it.
+    latchedRef.current = false;
+    return flush();
+  }, [clearTimer, flush]);
+
+  return { saveNow };
 }

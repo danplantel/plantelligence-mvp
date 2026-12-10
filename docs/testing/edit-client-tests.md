@@ -56,7 +56,7 @@ pnpm test:e2e             # Playwright E2E
 
 | #   | Suite                                                                | Tests | Focus                                                                                         |
 | --- | -------------------------------------------------------------------- | ----: | --------------------------------------------------------------------------------------------- |
-| 1   | `app/(dashboard)/edit-client/[id]/__tests__/page.test.tsx`           |    14 | Loading/error/preview branches, header + title, tab bar/deep links, comment surface, save bar |
+| 1   | `app/(dashboard)/edit-client/[id]/__tests__/page.test.tsx`           |    16 | Loading/error/preview branches, header + title, tab bar/deep links, comment surface, save bar (paused and refused-write states) |
 | 2   | `components/pages/edit-client/__tests__/edit-client-header.test.tsx` |    16 | Badges, status select, Open Portal, delete-plan gate and DELETE flow                          |
 | 3   | `components/pages/edit-client/__tests__/save-button.test.tsx`        |     8 | `canSave` matrix, invalid hint, busy label                                                    |
 | 4   | `hooks/__tests__/useEditClient.test.tsx`                             |    31 | Load mapping, validation, PUT payload, form helpers                                           |
@@ -94,6 +94,7 @@ pnpm test:e2e             # Playwright E2E
 - Cancel pushes `/clients`
 - the Save button receives `clientStatus`, `saving` and `isFormValid`
 - a successful save refreshes `/api/clients/:id/slugs` (mount + after save)
+- an untouched plan shows no Save at all; one whose automatic write was refused gets the Save back, so the advisor is never stuck behind the hook's failure latch
 - a failed save does not refresh the slug list
 
 **`components/pages/edit-client/__tests__/edit-client-header.test.tsx`**
@@ -283,6 +284,7 @@ Prepare these before running the manual checklist or the E2E suite:
 - [ ] Save is disabled or explains why for an invalid Active plan.
 - [ ] Save shows a busy state, toasts on success, and refreshes the slug list.
 - [ ] A failed save keeps the page open and reports the API error.
+- [ ] Saving works every time the autosave cannot finish alone — a pending rename, an unconfirmed upload or disclosure, an invalid Active plan — and also after a refused automatic write (the button returns instead of leaving the red pill as a dead end).
 
 ### 9. Comments
 

@@ -124,6 +124,7 @@ vi.mock("@/components/wizard/new-client-wizard", () => ({
     isFirstStep,
     isLastStep,
     isLoading,
+    saveAction,
   }: any) => (
     <div data-testid="wizard">
       <span data-testid="wizard-step">{currentStep}</span>
@@ -140,6 +141,7 @@ vi.mock("@/components/wizard/new-client-wizard", () => ({
       <button type="button" onClick={() => void onComplete?.()}>
         Wizard Complete
       </button>
+      {saveAction}
       {children}
     </div>
   ),
@@ -1021,6 +1023,76 @@ describe("NewClientPage autosave", () => {
       "title",
       "Plan name already in use — save a draft to resolve",
     );
+    warnSpy.mockRestore();
+  });
+
+  it("offers no save button while the draft is saving itself", async () => {
+    await renderReady();
+
+    // Autosave is the model; the footer carries no competing Save.
+    expect(
+      screen.queryByRole("button", { name: "Save draft" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Retry save" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers a retry after a refused write, and the retry re-posts it", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const view = await renderReady();
+    mocks.fetch.mockResolvedValue(
+      jsonResponse({ success: false, error: "quota exceeded" }),
+    );
+    vi.useFakeTimers();
+    setCompanyName("Acme");
+
+    view.rerender(<NewClientPage />);
+    await advanceAutosave();
+
+    // The hook latches rather than hammering the endpoint, so the page hands
+    // the decision back instead of leaving the advisor stuck.
+    const retry = screen.getByRole("button", { name: "Retry save" });
+    expect(saveDraftCalls()).toHaveLength(1);
+
+    mocks.fetch.mockResolvedValue(
+      jsonResponse({ success: true, clientId: "draft-7" }),
+    );
+    await act(async () => {
+      retry.click();
+    });
+    await act(async () => {});
+
+    expect(saveDraftCalls()).toHaveLength(2);
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    // A write that landed clears the failure, so the button goes away.
+    expect(
+      screen.queryByRole("button", { name: "Retry save" }),
+    ).not.toBeInTheDocument();
+    warnSpy.mockRestore();
+  });
+
+  it("resolves a plan-name clash through the wizard's own save", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const view = await renderReady();
+    mocks.fetch.mockResolvedValue(
+      jsonResponse({ success: false, code: "DUPLICATE_PLAN_NAME" }),
+    );
+    vi.useFakeTimers();
+    setCompanyName("Acme");
+
+    view.rerender(<NewClientPage />);
+    await advanceAutosave();
+
+    // The paused label says "save a draft to resolve" — this is that save.
+    const saveDraft = screen.getByRole("button", { name: "Save draft" });
+    await act(async () => {
+      saveDraft.click();
+    });
+    await act(async () => {});
+
+    expect(mocks.state.saveAsDraft).toHaveBeenCalledTimes(1);
+    expect(mocks.toastError).not.toHaveBeenCalled();
     warnSpy.mockRestore();
   });
 });

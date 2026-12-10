@@ -5990,10 +5990,11 @@ export default function EditClientPage() {
           >
             Cancel
           </Button>
-          {/* The Save button survives only for what the autosave cannot decide
-              alone: a rename, unconfirmed uploads, an edited disclosure, or an
-              Active plan that is not valid yet. */}
-          {autosavePauseReason ? (
+          {/* The Save button survives only for what the autosave cannot finish
+              alone: a rename, unconfirmed uploads, an edited disclosure, an
+              Active plan that is not valid yet — or a write that was refused,
+              which the hook latches instead of retrying. */}
+          {autosavePauseReason || autosaveFailed ? (
             <SaveButton
               onSave={handleSaveClick}
               onInvalidClick={handleShowStep1Errors}

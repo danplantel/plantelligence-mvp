@@ -11,6 +11,8 @@ import baseConfig from "./vitest.config.mts";
 const newClientTests = [
   // Page orchestration
   "app/(dashboard)/new-client/__tests__/page.test.tsx",
+  // The automatic write's own rules (quiet period, latch, manual saveNow)
+  "hooks/__tests__/use-autosave.test.tsx",
   // Resume / ownership helpers
   "lib/__tests__/new-client-wizard-resume.test.ts",
   // Draft persistence API

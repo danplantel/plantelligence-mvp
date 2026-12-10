@@ -171,6 +171,25 @@ describe("NewClientWizard chrome", () => {
     expect(screen.getByRole("button", { name: /Previous/ })).toBeDisabled();
   });
 
+  it("keeps the footer to Previous/Next unless the page supplies a save action", () => {
+    const first = renderWizard();
+    // The draft saves itself, so the footer owns no Save of its own.
+    expect(screen.queryByTestId("save-action")).not.toBeInTheDocument();
+    first.unmount();
+
+    renderWizard({
+      saveAction: (
+        <button type="button" data-testid="save-action">
+          Retry save
+        </button>
+      ),
+    });
+
+    // The page's escape hatch sits beside the step actions, not instead of them.
+    expect(screen.getByTestId("save-action")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Next/ })).toBeInTheDocument();
+  });
+
   it("delegates Previous", async () => {
     const user = userEvent.setup();
     const { props } = renderWizard({ currentStep: 3 });
