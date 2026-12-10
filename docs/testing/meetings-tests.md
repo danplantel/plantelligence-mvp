@@ -57,7 +57,7 @@ The live journeys still worth adding: create → reload persistence, edit/status
 
 | # | Suite | Tests | Focus |
 | - | ----- | ----: | ----- |
-| 1 | `app/(dashboard)/communications/meetings/__tests__/page.test.tsx` | 65 | Plan picker and sticky selection, URL deep links, plan-change loading (including the 6s cap), meeting cards, filters/sorting, calendar + drawer, preview, schedule/edit validation and submission, drafts, delete, the two-step duplicate workflow (choose what to change → fill only those in) from BOTH the post-save prompt and a card's ⋯ / drawer Duplicate, the taken-slot refusal at Create, the Online format wording, edge branches |
+| 1 | `app/(dashboard)/communications/meetings/__tests__/page.test.tsx` | 71 | Plan picker and sticky selection, URL deep links, plan-change loading (including the 6s cap), meeting cards, filters/sorting, calendar + drawer, preview, schedule/edit validation and submission, drafts, delete, the two-step duplicate workflow (choose what to change → fill only those in) from BOTH the post-save prompt and a card's ⋯ / drawer Duplicate, the taken-slot refusal at Create, the Online format wording, the absence of a header save pill, edge branches |
 | 2 | `app/api/meetings/__tests__/routes.test.ts` | 48 | POST/GET meetings, PUT/PATCH/DELETE by id, reminders, custom meeting types |
 | 3 | `lib/__tests__/meeting-reminders.test.ts` | 14 | Reminder tiers/constants, day-key math, formatting, ordering |
 | 4 | `lib/__tests__/meeting-schedule-shared.test.ts` | 19 | Date/time formatting, duration pickers, RSVP fallback, shared validation, payload mapping, default form |
@@ -79,6 +79,7 @@ The live journeys still worth adding: create → reload persistence, edit/status
 - shows the plan skeleton until the client list arrives
 - renders the plan picker with active clients and no selection
 - sets the page title
+- leaves the header save-status portal empty, relying on status toasts
 - restores the sticky communications plan and publishes its subtitle
 - disables the picker when there are no clients
 - honors a planId deep link and persists the selection

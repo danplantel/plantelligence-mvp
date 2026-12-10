@@ -5,8 +5,6 @@ import { flushSync } from "react-dom";
 import useSWR from "swr";
 import { useRouter, useSearchParams } from "next/navigation";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
-import { HeaderSaveStatus } from "@/components/layout/header-save-status";
-import type { SaveStatus } from "@/components/layout/save-status-badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -611,8 +609,6 @@ export default function MeetingsPage() {
   const [viewMode, setViewMode] = useState<"cards" | "calendar" | "preview">("cards");
   const [isLoading, setIsLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  // The last submit's server refusal, kept for the header pill's tooltip.
-  const [saveError, setSaveError] = useState<string | null>(null);
   const meetingFormRef = useRef<HTMLFormElement | null>(null);
   const isSubmittingRef = useRef(false);
   const { data: clientsData, isLoading: isLoadingClients } = useSWR("/api/clients", jsonFetcher, { keepPreviousData: true, dedupingInterval: 60_000, revalidateOnFocus: false });
@@ -680,29 +676,6 @@ export default function MeetingsPage() {
   const deleteCustomMeeting = useMeetingStore((state) => state.deleteCustomMeeting);
   const [allMeetingTypes, setAllMeetingTypes] = useState<MeetingType[]>([]);
   const hasUnsavedChanges = hasMeaningfulMeetingChanges(formData, editingMeetingId);
-  // A new edit is a new attempt: the previous refusal no longer describes it.
-  useEffect(() => {
-    setSaveError(null);
-  }, [formData]);
-  /**
-   * What the header reports. The form is an explicit save (no autosave), so a
-   * dirty form reads "Unsaved changes" rather than claiming a write is running.
-   */
-  const meetingSaveStatus: {
-    status: SaveStatus;
-    label: string;
-    title?: string;
-  } = isSubmitting
-    ? { status: "saving", label: "Saving…" }
-    : saveError
-      ? {
-          status: "error",
-          label: "Couldn’t save — your changes are kept",
-          title: saveError,
-        }
-      : hasUnsavedChanges
-        ? { status: "pending", label: "Unsaved changes" }
-        : { status: "saved", label: "All changes saved" };
   const hasUnsavedChangesRef = useRef(hasUnsavedChanges);
   useEffect(() => { hasUnsavedChangesRef.current = hasUnsavedChanges; }, [hasUnsavedChanges]);
   useEffect(() => { isSubmittingRef.current = isSubmitting; }, [isSubmitting]);
@@ -1020,7 +993,6 @@ export default function MeetingsPage() {
     if (!formData.clientId) { toast.error("You must select a plan before scheduling a meeting"); return; }
     if (!validateForm()) { toast.error("Please fill in all required fields"); return; }
     setIsSubmitting(true);
-    setSaveError(null);
     try {
       const isEditing = editingMeetingId !== null;
       const url = isEditing ? `/api/meetings/${editingMeetingId}` : "/api/meetings";
@@ -1033,15 +1005,9 @@ export default function MeetingsPage() {
         await fetchMeetings();
       } else {
         const message = result.error || `Failed to ${isEditing ? "update" : "create"} meeting`;
-        setSaveError(message);
         toast.error(message);
       }
-    } catch (error) {
-      setSaveError(
-        error instanceof Error
-          ? error.message
-          : "An unexpected error occurred.",
-      );
+    } catch {
       toast.error(`An error occurred while ${editingMeetingId ? "updating" : "creating"} the meeting`);
     }
     finally { setIsSubmitting(false); }
@@ -1058,7 +1024,6 @@ export default function MeetingsPage() {
   };
   const handleSaveAsDraft = async () => {
     setIsSubmitting(true);
-    setSaveError(null);
     try {
       const today = new Date();
       const todayStr = format(today, "yyyy-MM-dd");
@@ -1067,15 +1032,9 @@ export default function MeetingsPage() {
       if (response.ok) { toast.success("Draft meeting saved successfully!"); resetMeetingForm(); setMeetingModalOpen(false); await fetchMeetings(); }
       else {
         const message = result.error || "Failed to save draft meeting";
-        setSaveError(message);
         toast.error(message);
       }
-    } catch (error) {
-      setSaveError(
-        error instanceof Error
-          ? error.message
-          : "An unexpected error occurred.",
-      );
+    } catch {
       toast.error("An error occurred while saving the draft");
     }
     finally { setIsSubmitting(false); }
@@ -1419,11 +1378,6 @@ export default function MeetingsPage() {
 
   return (
     <div className="p-6 bg-background">
-      <HeaderSaveStatus
-        status={meetingSaveStatus.status}
-        label={meetingSaveStatus.label}
-        title={meetingSaveStatus.title}
-      />
       <div className="w-full space-y-6 max-w-4xl mx-auto">
         <Card className="shadow-sm">
           <CardContent className="p-6">
@@ -1606,7 +1560,10 @@ export default function MeetingsPage() {
 
       {/* Add/Edit Meeting Dialog */}
       <Dialog open={meetingModalOpen} onOpenChange={setMeetingModalOpen}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+        {/* `pb-0` because the footer owns the bottom edge now: leaving the
+            dialog's own bottom padding in place showed as a strip of empty space
+            underneath the pinned action bar. */}
+        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto pb-0">
           <DialogHeader>
             <DialogTitle>{editingMeetingId ? "Edit Meeting" : "Schedule a Meeting"}</DialogTitle>
             <DialogDescription>
@@ -1902,7 +1859,13 @@ export default function MeetingsPage() {
               </div>
             )}
 
-            <DialogFooter className="gap-2 pt-4">
+            {/* Pinned to the bottom of the scrolling dialog: the form is long
+                enough to scroll, and the Save/Cancel pair used to travel out of
+                view. `-mx-6` is the horizontal half of the dialog's padding (the
+                bottom half is removed on DialogContent), so the bar is a full-width
+                footer edge; the translucent background keeps fields from showing
+                through as they pass under it. */}
+            <DialogFooter className="sticky bottom-0 z-10 -mx-6 mt-4 items-center justify-end gap-2 border-t border-border/60 bg-background/95 px-6 py-4 backdrop-blur supports-[backdrop-filter]:bg-background/85">
               <Button type="button" variant="outline" onClick={() => setMeetingModalOpen(false)}>Cancel</Button>
               {!editingMeetingId && (
                 <Button type="button" variant="secondary" onClick={handleSaveAsDraft} disabled={isSubmitting}>

@@ -274,7 +274,10 @@ vi.mock("@/components/ui/dialog", () => ({
   DialogHeader: ({ children }: any) => <div>{children}</div>,
   DialogTitle: ({ children }: any) => <h2>{children}</h2>,
   DialogDescription: ({ children }: any) => <p>{children}</p>,
-  DialogFooter: ({ children }: any) => <div>{children}</div>,
+  // className is forwarded so tests can see where the actions are pinned.
+  DialogFooter: ({ children, className }: any) => (
+    <div className={className}>{children}</div>
+  ),
 }));
 
 vi.mock("@/components/ui/confirm-dialog", () => ({
@@ -541,6 +544,30 @@ describe("Meetings page shell", () => {
     expect(mocks.setTitle).toHaveBeenCalledWith("Meetings");
   });
 
+  it("leaves the header save-status portal empty, relying on status toasts", async () => {
+    // The dashboard header renders this node; other pages portal a save pill
+    // into it. Meetings opted out, so a dirty form must write nothing here.
+    const portal = document.createElement("div");
+    portal.id = "header-save-status-portal";
+    document.body.appendChild(portal);
+
+    try {
+      const user = userEvent.setup();
+      renderPage();
+      await screen.findByText("Open Enrollment Session");
+
+      await openSchedule(user);
+      await user.type(screen.getByPlaceholderText("e.g. 1:30pm"), "1:30pm");
+
+      await waitFor(() => expect(mocks.guard.hasUnsavedChanges).toBe(true));
+      expect(portal).toBeEmptyDOMElement();
+      expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
+      expect(screen.queryByText("All changes saved")).not.toBeInTheDocument();
+    } finally {
+      portal.remove();
+    }
+  });
+
   it("restores the sticky communications plan and publishes its subtitle", async () => {
     renderPage();
 
@@ -741,6 +768,23 @@ describe("Meetings list", () => {
 
     // Cards are separated by a shadow rather than a heavier border.
     expect(card.className).toMatch(/shadow-(sm|md|lg)/);
+  });
+
+  it("pins the Add/Edit Meeting actions to the bottom of the dialog", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Open Enrollment Session");
+
+    await user.click(
+      screen.getAllByRole("button", { name: /Add Meeting/ })[0],
+    );
+
+    const dialog = screen.getByRole("dialog");
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    const footer = cancel.parentElement as HTMLElement;
+    expect(footer.className).toMatch(/sticky/);
+    expect(footer.className).toMatch(/bottom-0/);
+    expect(footer.className).toMatch(/border-t/);
   });
 
   it("hides the filter row when the selected plan has no meetings", async () => {
