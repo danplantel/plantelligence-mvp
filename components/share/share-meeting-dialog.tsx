@@ -51,6 +51,7 @@ import {
   type ShareResource,
   type ShareResourceKind,
 } from "@/lib/share";
+import { rewritePreviewHref } from "@/lib/share/preview-links";
 
 /** The email is composed at this width; the preview is scaled to fit the dialog. */
 const PREVIEW_WIDTH = 600;
@@ -390,6 +391,11 @@ export function ShareMeetingDialog({
    * same-origin (the sandbox keeps `allow-same-origin` for the height read), so
    * the click can be caught here and the URL handed to the top window, where a
    * user-initiated `window.open` is allowed.
+   *
+   * The href is also re-homed onto THIS origin: the payload's resource links are
+   * built from the deployment's `ROOT_DOMAIN`, so a localhost or dev run whose
+   * env still says `plantel.pro` would otherwise send the advisor to production
+   * (see `rewritePreviewHref`).
    */
   const wirePreviewLinks = useCallback(() => {
     try {
@@ -407,7 +413,11 @@ export function ShareMeetingDialog({
           ) as HTMLAnchorElement | null;
           if (!anchor) return;
           event.preventDefault();
-          window.open(anchor.href, "_blank", "noopener,noreferrer");
+          const href = rewritePreviewHref(
+            anchor.getAttribute("href") ?? anchor.href,
+            window.location.origin,
+          );
+          window.open(href, "_blank", "noopener,noreferrer");
         },
         true,
       );

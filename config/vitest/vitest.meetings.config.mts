@@ -24,6 +24,8 @@ const meetingsTests = [
   "lib/share/__tests__/share-contacts.test.ts",
   "lib/share/__tests__/share-outlook.test.ts",
   "lib/share/__tests__/share-gmail.test.ts",
+  // Preview links are re-homed onto the running origin (dev/localhost)
+  "lib/share/__tests__/share-preview-links.test.ts",
   "lib/marketing/__tests__/flyer-asset-preview.test.ts",
   // Mailbox OAuth draft integration
   "lib/mailbox/__tests__/mailbox-crypto.test.ts",
