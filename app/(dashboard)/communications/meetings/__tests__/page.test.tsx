@@ -265,16 +265,7 @@ vi.mock("@/components/ui/popover", async () => {
   };
 });
 
-vi.mock("@/components/ui/dropdown-menu", () => ({
-  DropdownMenu: ({ children }: any) => <div>{children}</div>,
-  DropdownMenuTrigger: ({ children }: any) => <>{children}</>,
-  DropdownMenuContent: ({ children }: any) => <div>{children}</div>,
-  DropdownMenuItem: ({ children, onClick }: any) => (
-    <button type="button" onClick={onClick}>
-      {children}
-    </button>
-  ),
-}));
+// The card actions are plain buttons now, so there is no dropdown to stand in for.
 
 vi.mock("@/components/ui/dialog", () => ({
   Dialog: ({ open, children }: any) =>
@@ -730,6 +721,26 @@ describe("Meetings list", () => {
     expect(within(second).getByText("EN")).toBeInTheDocument();
     // Scheduled is presented as Upcoming.
     expect(within(second).getByText("Upcoming")).toBeInTheDocument();
+  });
+
+  it("shows the whole description in flow, drops the client footer and lifts the card", async () => {
+    renderPage();
+    await screen.findByText("Open Enrollment Session");
+
+    const card = cardFor("Open Enrollment Session");
+
+    // The description is one unclamped paragraph: nothing is hidden behind a
+    // hover class, so the card cannot resize under the cursor.
+    const description = within(card).getByText("Session description");
+    expect(description).toHaveClass("whitespace-pre-line");
+    expect(description.className).not.toMatch(/line-clamp/);
+
+    // The client name lived in a footer strip that has been removed.
+    expect(within(card).queryByText("Acme Corp")).not.toBeInTheDocument();
+    expect(within(card).queryByText("Client")).not.toBeInTheDocument();
+
+    // Cards are separated by a shadow rather than a heavier border.
+    expect(card.className).toMatch(/shadow-(sm|md|lg)/);
   });
 
   it("hides the filter row when the selected plan has no meetings", async () => {

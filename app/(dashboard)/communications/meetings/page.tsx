@@ -24,12 +24,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -41,13 +35,11 @@ import {
   Video,
   MapPin,
   Users,
-  MoreHorizontal,
   ChevronsUpDown,
   RefreshCw,
   Plus,
   CalendarDays,
   Zap,
-  Building2,
   Edit,
   Copy,
   FileText,
@@ -63,6 +55,7 @@ import {
   Eye,
   LayoutGrid,
   Share2,
+  type LucideIcon,
 } from "lucide-react";
 import { format, addDays, startOfDay, isBefore } from "date-fns";
 import {
@@ -555,6 +548,38 @@ const SORT_OPTIONS: { value: string; label: string; column: SortColumn; directio
 const PORTAL_PREVIEW_WIDTH = 1280;
 
 
+
+/**
+ * One labelled fact on a meeting card.
+ *
+ * The Date / Duration / Attendees / Location block used to be four hand-indented
+ * stacks (`pl-[18px]`), which drifted out of alignment the moment a label
+ * wrapped. This puts the glyph, the label and the value on one flex column, so
+ * every cell lines up and the value sits on a single base size.
+ */
+function MeetingFact({
+  icon: Icon,
+  label,
+  children,
+}: {
+  icon: LucideIcon;
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex min-w-0 items-start gap-2">
+      <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-blue/70" />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+          {label}
+        </p>
+        <div className="mt-0.5 space-y-0.5 text-xs font-semibold leading-snug text-foreground">
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function RecentPlanLabels({ plans, onSelect }: { plans: Client[]; onSelect: (planId: string) => void }) {
   const recentIds = getRecentPlanIds();
@@ -1464,39 +1489,86 @@ export default function MeetingsPage() {
                         </div>
                       )
                     ) : sortedMeetings.map((meeting) => { const FormatIcon = formatIcons[meeting.format as keyof typeof formatIcons]; const meetingDate = formatScheduleDayKey(toScheduleDayKey(meeting.date)); const sc: Record<string, string> = { Upcoming: "bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-200 border-blue-200 dark:border-blue-700/50", Past: "bg-gray-100 dark:bg-gray-800/50 text-gray-700 dark:text-gray-100 border-gray-200 dark:border-gray-700/50", Draft: "bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-200 border-amber-200 dark:border-amber-700/50" }; const ds = meetingStatusLabel(meeting); return (
-                      <div key={meeting.id} className={`p-4 dark:bg-gray-800 border border-border/60 rounded-xl bg-card flex flex-col h-full relative ${deletingMeetingId === meeting.id ? "opacity-50 pointer-events-none" : ""}`}>
-                        {deletingMeetingId === meeting.id && <div className="absolute inset-0 flex items-center justify-center bg-background/40 rounded-xl z-10"><div className="flex items-center gap-2 px-3 py-2 bg-card border border-border/60 rounded-lg shadow-sm"><RefreshCw className="h-4 w-4 animate-spin text-muted-foreground" /><span className="text-xs text-muted-foreground font-medium">Deleting...</span></div></div>}
-                        <div className="flex items-start justify-between mb-3 pl-1">
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2 mb-1"><h4 className="font-semibold text-sm truncate leading-tight">{meeting.meeting}</h4></div>
-                            <div className="flex items-center gap-1.5 flex-wrap mb-2">
-                              <Badge className={`text-[10px] border px-1.5 py-px shrink-0 hover:bg-transparent ${sc[ds] || sc.Upcoming}`}>{ds}</Badge>
-                              {meeting.benefitsCategory && <span className="text-[10px] font-medium text-muted-foreground/60 border border-border/40 px-1.5 py-px rounded shrink-0 leading-tight">{meeting.benefitsCategory}</span>}
-                              {meeting.language && <span className={`text-[10px] font-semibold px-1.5 py-px rounded shrink-0 leading-tight ${meeting.language === "Spanish" ? "bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-200 border border-amber-200 dark:border-amber-700/50" : "bg-sky-50 dark:bg-sky-900/30 text-sky-700 dark:text-sky-200 border border-sky-200 dark:border-sky-700/50"}`}>{meeting.language === "Spanish" ? "ES" : "EN"}</span>}
-                            </div>
-                            {meeting.description && (
-                              <div className="group relative mt-1">
-                                <div className="flex items-start gap-2 bg-muted/30 rounded-lg px-3 py-2 border-l-2 border-accent-blue/20 hover:border-accent-blue/40 transition-colors">
-                                  <FileText className="h-3.5 w-3.5 text-muted-foreground/50 mt-0.5 shrink-0" />
-                                  <p
-                                    className="text-xs text-muted-foreground leading-relaxed line-clamp-2 group-hover:line-clamp-none transition-all duration-200"
-                                    title={meeting.description}
-                                  >
-                                    {meeting.description}
-                                  </p>
-                                </div>
-                              </div>
-                            )}
+                      <div
+                        key={meeting.id}
+                        data-testid={`meeting-card-${meeting.id}`}
+                        // Shadow rather than a heavy border: cards sit on a muted page
+                        // background, and the lift is what separates them.
+                        className={`relative flex h-full flex-col rounded-xl border border-border/60 bg-card p-4 shadow-md transition-shadow hover:shadow-lg dark:border-gray-700 dark:bg-gray-800 dark:shadow-black/20 ${deletingMeetingId === meeting.id ? "pointer-events-none opacity-50" : ""}`}
+                      >
+                        {deletingMeetingId === meeting.id && <div className="absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-background/40"><div className="flex items-center gap-2 rounded-lg border border-border/60 bg-card px-3 py-2 shadow-sm"><RefreshCw className="h-4 w-4 animate-spin text-muted-foreground" /><span className="text-xs font-medium text-muted-foreground">Deleting...</span></div></div>}
+                        <div className="mb-3 min-w-0">
+                          <div className="mb-3 flex flex-wrap items-center gap-1.5">
+                            <Badge className={`shrink-0 border px-1.5 py-px text-[10px] leading-tight hover:bg-transparent ${sc[ds] || sc.Upcoming}`}>{ds}</Badge>
+                            {meeting.benefitsCategory && <span className="shrink-0 rounded border border-border/40 px-1.5 py-px text-[10px] font-medium leading-tight text-muted-foreground/70">{meeting.benefitsCategory}</span>}
+                            {meeting.language && <span className={`shrink-0 rounded border px-1.5 py-px text-[10px] font-semibold leading-tight ${meeting.language === "Spanish" ? "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-700/50 dark:bg-amber-900/30 dark:text-amber-200" : "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-700/50 dark:bg-sky-900/30 dark:text-sky-200"}`}>{meeting.language === "Spanish" ? "ES" : "EN"}</span>}
                           </div>
-                          <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="h-7 w-7 p-0 shrink-0 opacity-50"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onClick={() => setShareMeetingId(meeting.id)}><Share2 className="mr-2 h-4 w-4" />Share</DropdownMenuItem><DropdownMenuItem onClick={() => handleEditMeeting(meeting)}><Edit className="mr-2 h-4 w-4" />Edit</DropdownMenuItem><DropdownMenuItem onClick={() => handleDuplicateMeeting(meeting)}><Copy className="mr-2 h-4 w-4" />Duplicate</DropdownMenuItem><DropdownMenuItem onClick={() => handleDeleteMeeting(meeting)} className="text-destructive dark:text-red-500"><Trash2 className="mr-2 h-4 w-4" />Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu>
+                          <h4 className="truncate text-sm font-semibold leading-tight">{meeting.meeting}</h4>
+
                         </div>
-                        <div className="grid grid-cols-2 gap-x-4 gap-y-3 mb-3 pl-1">
-                          <div className="space-y-1"><div className="flex items-center gap-1.5 text-[11px] text-muted-foreground"><Calendar className="h-3 w-3 shrink-0" /><span className="font-medium uppercase tracking-wider">Date</span></div><div className="text-xs font-semibold pl-[18px]">{meetingDate}</div><div className="text-[11px] text-muted-foreground pl-[18px]">{formatTime12h(meeting.time)}{meeting.timezone && <span className="text-[10px] ml-1 opacity-75">({getTimezoneAbbr(meeting.timezone)})</span>}</div></div>
-                          <div className="space-y-1"><div className="flex items-center gap-1.5 text-[11px] text-muted-foreground"><Clock className="h-3 w-3 shrink-0" /><span className="font-medium uppercase tracking-wider">Duration</span></div><div className="text-xs font-semibold pl-[18px]">{meeting.duration}</div></div>
-                          <div className="space-y-1"><div className="flex items-center gap-1.5 text-[11px] text-muted-foreground"><Users className="h-3 w-3 shrink-0" /><span className="font-medium uppercase tracking-wider">Attendees</span></div><div className="text-xs font-semibold pl-[18px]">{meeting.attendees}{meeting.maxAttendees && ` / ${meeting.maxAttendees}`}</div></div>
-                          <div className="space-y-1 min-w-0"><div className="flex items-center gap-1.5 text-[11px] text-muted-foreground"><FormatIcon className="h-3 w-3 shrink-0" /><span className="font-medium uppercase tracking-wider truncate">{meeting.format === "Virtual" && meeting.platform ? meeting.platform : formatLabel(meeting.format)}</span></div>{meeting.format !== "In-Person" && meeting.meetingLink && <a href={normalizeUrl(meeting.meetingLink || meeting.meetingUrl)} target="_blank" rel="noopener noreferrer" className="text-xs font-medium pl-[18px] text-primary/80 truncate hover:underline">View link &rarr;</a>}{meeting.format !== "In-Person" && !meeting.meetingLink && <div className="text-xs font-medium pl-[18px] text-muted-foreground truncate">No link</div>}{(meeting.format === "In-Person" || meeting.format === "Virtual & In-Person") && meeting.address && <div className="text-xs font-semibold pl-[18px] truncate">{meeting.city}, {meeting.state}</div>}{(meeting.format === "In-Person" || meeting.format === "Virtual & In-Person") && !meeting.address && <div className="text-xs font-medium pl-[18px] text-muted-foreground">TBA</div>}</div>
+
+                        {/* The whole description, in flow: no clamp, no hover reveal —
+                            so the card's height never changes under the cursor. */}
+                        {meeting.description && (
+                          <div className="mb-3 flex items-start gap-2 rounded-lg border-l-2 border-accent-blue/25 bg-muted/30 px-3 py-2">
+                            <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />
+                            <p className="whitespace-pre-line text-xs leading-relaxed text-muted-foreground">
+                              {meeting.description}
+                            </p>
+                          </div>
+                        )}
+
+                        {/* Date / Duration / Attendees / Where — one inset panel, every
+                            cell on the same flex grid, so the glyphs, labels and values
+                            line up across the row. */}
+                        <div className="mt-auto grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg border border-border/50 bg-muted/20 p-3">
+                          <MeetingFact icon={Calendar} label="Date">
+                            <p className="truncate">{meetingDate}</p>
+                            <p className="text-[11px] font-normal text-muted-foreground">
+                              {formatTime12h(meeting.time)}
+                              {meeting.timezone && <span className="ml-1 text-[10px] opacity-75">({getTimezoneAbbr(meeting.timezone)})</span>}
+                            </p>
+                          </MeetingFact>
+                          <MeetingFact icon={Clock} label="Duration">
+                            <p className="truncate">{meeting.duration}</p>
+                          </MeetingFact>
+                          <MeetingFact icon={Users} label="Attendees">
+                            <p className="truncate">{meeting.attendees}{meeting.maxAttendees && ` / ${meeting.maxAttendees}`}</p>
+                          </MeetingFact>
+                          <MeetingFact icon={FormatIcon} label={meeting.format === "Virtual" && meeting.platform ? meeting.platform : formatLabel(meeting.format)}>
+                            {meeting.format !== "In-Person" && meeting.meetingLink && (
+                              <a href={normalizeUrl(meeting.meetingLink || meeting.meetingUrl)} target="_blank" rel="noopener noreferrer" className="inline-block max-w-full truncate font-medium text-primary/80 hover:underline">View link &rarr;</a>
+                            )}
+                            {meeting.format !== "In-Person" && !meeting.meetingLink && (
+                              <p className="truncate font-normal text-muted-foreground">No link</p>
+                            )}
+                            {(meeting.format === "In-Person" || meeting.format === "Virtual & In-Person") && meeting.address && (
+                              <p className="truncate">{meeting.city}, {meeting.state}</p>
+                            )}
+                            {(meeting.format === "In-Person" || meeting.format === "Virtual & In-Person") && !meeting.address && (
+                              <p className="font-normal text-muted-foreground">TBA</p>
+                            )}
+                          </MeetingFact>
                         </div>
-                        <div className="flex items-center gap-1.5 pt-2.5 border-t border-border/50 mt-auto bg-muted/30 -mx-4 -mb-4 px-4 pb-3 rounded-b-xl"><Building2 className="h-3.5 w-3.5 text-muted-foreground shrink-0" /><span className="text-[11px] font-medium text-muted-foreground/70 shrink-0">Client</span><span className="text-xs font-semibold truncate">{meeting.client}</span></div>
+
+                        {/* The four card actions, always on the card — no kebab menu to
+                            open first. Labels stay visible (not icon-only) so the row
+                            reads at a glance, and `aria-label` keeps the accessible
+                            name the same as the dropdown items had. */}
+                        <div className="mt-3 flex items-center gap-1 border-t border-border/50 pt-2.5">
+                          <Button type="button" variant="ghost" size="sm" aria-label="Share" title="Share meeting" onClick={() => setShareMeetingId(meeting.id)} className="h-7 flex-1 gap-1.5 px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground">
+                            <Share2 className="h-3.5 w-3.5" />Share
+                          </Button>
+                          <Button type="button" variant="ghost" size="sm" aria-label="Edit" title="Edit meeting" onClick={() => handleEditMeeting(meeting)} className="h-7 flex-1 gap-1.5 px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground">
+                            <Edit className="h-3.5 w-3.5" />Edit
+                          </Button>
+                          <Button type="button" variant="ghost" size="sm" aria-label="Duplicate" title="Duplicate meeting" onClick={() => handleDuplicateMeeting(meeting)} className="h-7 flex-1 gap-1.5 px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground">
+                            <Copy className="h-3.5 w-3.5" />Duplicate
+                          </Button>
+                          <Button type="button" variant="ghost" size="sm" aria-label="Delete" title="Delete meeting" onClick={() => handleDeleteMeeting(meeting)} className="h-7 flex-1 gap-1.5 px-2 text-[11px] font-medium text-muted-foreground hover:text-destructive">
+                            <Trash2 className="h-3.5 w-3.5" />Delete
+                          </Button>
+                        </div>
                       </div>
                     ); })}
                   </div>
