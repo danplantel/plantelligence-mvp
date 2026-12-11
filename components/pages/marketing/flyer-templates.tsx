@@ -203,6 +203,89 @@ export function contrastRatio(foreground: string, background: string): number {
   return (light + 0.05) / (dark + 0.05);
 }
 
+/**
+ * Wrap a headline and size it so it fits `maxWidth`.
+ *
+ * Headlines are the one piece of flyer copy that cannot be clipped or truncated
+ * without losing meaning, so a long one steps its point size down until every
+ * line clears the column (or hits `minFont`, where the lines are clipped). The
+ * line gap follows the chosen size. Shared by TopicalTemplate1 (text column
+ * beside the hero) and MeetingTemplate3 (full-width serif headline).
+ */
+export function fitHeadlineLines(
+  text: string,
+  options: {
+    maxWidth: number;
+    maxFont: number;
+    minFont: number;
+    maxLines: number;
+  },
+): { font: number; lines: string[]; gap: number } {
+  // Playfair Display's average advance is ~0.55em at these sizes.
+  const CHAR_W = 0.55;
+  const wrapAt = (font: number) => {
+    const perLine = Math.max(6, Math.floor(options.maxWidth / (font * CHAR_W)));
+    const lines = (text || "")
+      .split("\n")
+      .flatMap((line) => wrapSingleLine(line.trim(), perLine))
+      .filter((line) => line.length > 0);
+    const widest = lines.reduce(
+      (max, line) => Math.max(max, line.length * font * CHAR_W),
+      0,
+    );
+    return { lines, perLine, widest };
+  };
+
+  for (let font = options.maxFont; font >= options.minFont; font -= 2) {
+    const { lines, widest } = wrapAt(font);
+    if (lines.length <= options.maxLines && widest <= options.maxWidth) {
+      return { font, lines, gap: Math.round(font * 0.96) };
+    }
+  }
+
+  // Even the smallest size needs more lines than the block allows: keep the
+  // lines and clip each one so nothing can overflow the column.
+  const { lines, perLine } = wrapAt(options.minFont);
+  return {
+    font: options.minFont,
+    lines: lines
+      .slice(0, options.maxLines)
+      .map((line) => line.slice(0, perLine).trimEnd()),
+    gap: Math.round(options.minFont * 0.96),
+  };
+}
+
+/**
+ * Split wrapped headline lines into a lead and an emphasised tail.
+ *
+ * The meeting flyers highlight the last two words of the headline in the accent
+ * colour — previously that fell out of a hardcoded "Join Us for" prefix. Doing it
+ * by words keeps the effect whatever the advisor types, and keeps the wrap: each
+ * line returns the slice of the lead and the slice of the tail that belongs to it.
+ */
+export function splitHeadlineEmphasis(
+  lines: string[],
+): { lead: string; tail: string }[] {
+  const wordsByLine = lines.map((line) =>
+    line.split(/\s+/).filter((word) => word.length > 0),
+  );
+  const totalWords = wordsByLine.reduce((sum, words) => sum + words.length, 0);
+  const tailStart = Math.max(0, totalWords - Math.min(2, totalWords));
+
+  let cursor = 0;
+  return wordsByLine.map((words) => {
+    const start = cursor;
+    cursor += words.length;
+    const lead: string[] = [];
+    const tail: string[] = [];
+    words.forEach((word, index) => {
+      if (start + index >= tailStart) tail.push(word);
+      else lead.push(word);
+    });
+    return { lead: lead.join(" "), tail: tail.join(" ") };
+  });
+}
+
 /** Blend `from` toward `to` by `amount` (0 = from, 1 = to). */
 export function mixHex(from: string, to: string, amount: number): string {
   const a = readChannels(from);
@@ -848,6 +931,55 @@ function DarkFooter2({
   const pillY = footerY + (rich ? 172 : hasCompactUrl ? 102 : 82);
   const pillW = pillLabel ? 42 + pillLabel.length * 7.6 + 14 : 0;
 
+  /**
+   * Fit the scan copy into the column beside the QR card.
+   *
+   * It is the longest free text on the flyer, and the Spanish defaults ("Escanee
+   * para reservar su lugar.") run past the right edge at 26–29px. The copy wraps
+   * onto a second line when the band has room for it, and steps its size down
+   * when it does not — so it can never leave the band either way.
+   */
+  const copyX = 232;
+  const copyWidth = 612 - copyX - 24;
+  const lineGap = (font: number) => Math.round(font * 1.06);
+  const wrapCopy = (text: string, font: number) => {
+    const perLine = Math.max(8, Math.floor(copyWidth / (font * 0.52)));
+    return wrapSingleLine(text, perLine);
+  };
+  const fitCopy = (
+    text: string,
+    startFont: number,
+    budget: number,
+  ): { font: number; lines: string[]; gap: number } => {
+    for (let font = startFont; font >= 16; font -= 2) {
+      const lines = wrapCopy(text, font);
+      const needed = (lines.length - 1) * lineGap(font);
+      if (lines.length <= 2 && needed <= budget) {
+        return { font, lines, gap: lineGap(font) };
+      }
+    }
+    const font = 16;
+    return { font, lines: wrapCopy(text, font).slice(0, 2), gap: lineGap(font) };
+  };
+
+  // A wrapped scan line pushes the rows under it down — but only as far as the
+  // band's bottom edge allows, so the copy never leaves the band.
+  const bandBottom = footerY + footerH - 8;
+  const lastRow = pillLabel ? pillY + 30 : contactY;
+  const wrapBudget = Math.max(0, bandBottom - lastRow - 6);
+  const line1Fit = fitCopy(line1, rich ? 29 : 26, wrapBudget);
+  const line1Extra = (line1Fit.lines.length - 1) * line1Fit.gap;
+  const line2Fit = fitCopy(line2, 29, Math.max(0, urlY - line2Y - 8));
+  const line2Extra = hasLine2 ? (line2Fit.lines.length - 1) * line2Fit.gap : 0;
+  const push = line1Extra + line2Extra;
+
+  // Rows below the scan copy, shifted by whatever the copy wrapped into.
+  const compactUrlRowY = compactUrlY + line1Extra;
+  const urlRowY = urlY + push;
+  const ruleRowY = ruleY + push;
+  const contactRowY = contactY + push;
+  const pillRowY = pillY + push;
+
   // The help-line badge offers the language the flyer is NOT in, so a reader of
   // the other language still knows help is available. A coloured capsule with a
   // chat bubble reads as an offer of help rather than another footer line.
@@ -855,7 +987,7 @@ function DarkFooter2({
   const helpTextW = Math.round(helpLabel.length * 6.1);
   const helpPillW = helpTextW + 46;
   const helpPillX = 592 - helpPillW;
-  const helpPillY = contactY - 15;
+  const helpPillY = contactRowY - 15;
   // Navy on gold in both footers: the light band's own fill is too pale to read.
   const helpInk = "#05091f";
 
@@ -898,35 +1030,47 @@ function DarkFooter2({
         />
       )}
 
-      {/* Copy block */}
-      <text
-        x="232"
-        y={line1Y}
-        fontSize={rich ? 29 : 26}
-        fontWeight="600"
-        fill={headingColor}
-        fontFamily={headingFontFamily}
-      >
-        {line1}
-      </text>
-      {hasLine2 && (
-        <text x="232" y={line2Y} fontSize="29" fontWeight="600" fill={headingColor} fontFamily={headingFontFamily}>
-          {line2}
+      {/* Copy block — wrapped so long copy (the Spanish defaults) stays inside */}
+      {line1Fit.lines.map((text, i) => (
+        <text
+          key={`copy-1-${i}`}
+          x={copyX}
+          y={line1Y + i * line1Fit.gap}
+          fontSize={line1Fit.font}
+          fontWeight="600"
+          fill={headingColor}
+          fontFamily={headingFontFamily}
+        >
+          {text}
         </text>
-      )}
+      ))}
+      {hasLine2 &&
+        line2Fit.lines.map((text, i) => (
+          <text
+            key={`copy-2-${i}`}
+            x={copyX}
+            y={line2Y + i * line2Fit.gap}
+            fontSize={line2Fit.font}
+            fontWeight="600"
+            fill={headingColor}
+            fontFamily={headingFontFamily}
+          >
+            {text}
+          </text>
+        ))}
       {hasCompactUrl && (
-        <text x="232" y={compactUrlY} fontSize="15" fontWeight="500" fill={urlColor}>
+        <text x={copyX} y={compactUrlRowY} fontSize="15" fontWeight="500" fill={urlColor}>
           {compactUrlLine}
         </text>
       )}
       {hasUrl && (
-        <text x="232" y={urlY} fontSize="16" fontWeight="500" fill={urlColor}>
+        <text x={copyX} y={urlRowY} fontSize="16" fontWeight="500" fill={urlColor}>
           {displayUrl}
         </text>
       )}
-      {showRule && <rect x="232" y={ruleY} width="42" height="3" rx="1.5" fill={ruleColor} />}
+      {showRule && <rect x={copyX} y={ruleRowY} width="42" height="3" rx="1.5" fill={ruleColor} />}
       {contact && (
-        <text x="232" y={contactY} fontSize="13" fill={mutedColor}>
+        <text x={copyX} y={contactRowY} fontSize="13" fill={mutedColor}>
           {contact}
         </text>
       )}
@@ -962,10 +1106,10 @@ function DarkFooter2({
       )}
       {pillLabel && (
         <g>
-          <rect x="232" y={pillY} width={pillW} height="30" rx="15" fill={accentColor} />
+          <rect x={copyX} y={pillRowY} width={pillW} height="30" rx="15" fill={accentColor} />
           <rect
             x="248"
-            y={pillY + 9}
+            y={pillRowY + 9}
             width="14"
             height="10"
             rx="3"
@@ -974,12 +1118,12 @@ function DarkFooter2({
             strokeWidth="1.4"
           />
           <path
-            d={`M252 ${pillY + 19} L255 ${pillY + 23} L259 ${pillY + 19}`}
+            d={`M252 ${pillRowY + 19} L255 ${pillRowY + 23} L259 ${pillRowY + 19}`}
             fill="none"
             stroke="#ffffff"
             strokeWidth="1.4"
           />
-          <text x="274" y={pillY + 20} fontSize="13" fontWeight="600" fill="#ffffff">
+          <text x="274" y={pillRowY + 20} fontSize="13" fontWeight="600" fill="#ffffff">
             {pillLabel}
           </text>
         </g>
@@ -1347,43 +1491,13 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
     ? (headline || "").slice(0, limits.headline)
     : headline || "";
   const HEADLINE_X = 68;
-  // Hero left edge (350) minus the left gutter, less a breathing gap.
-  const HEADLINE_MAX_W = 350 - HEADLINE_X - 20;
-  const HEADLINE_MAX_FONT = 54;
-  const HEADLINE_MIN_FONT = 24;
-  const HEADLINE_MAX_LINES = 3;
-  // Playfair Display's average advance is ~0.55em at these sizes; rounding up
-  // keeps the estimate on the safe side of the measurement.
-  const HEADLINE_CHAR_W = 0.55;
-
-  const fitHeadline = (): { font: number; lines: string[]; gap: number } => {
-    for (let font = HEADLINE_MAX_FONT; font >= HEADLINE_MIN_FONT; font -= 2) {
-      const charW = font * HEADLINE_CHAR_W;
-      const perLine = Math.max(6, Math.floor(HEADLINE_MAX_W / charW));
-      const lines = limitedHeadline
-        .split("\n")
-        .flatMap((line) => wrapSingleLine(line.trim(), perLine))
-        .filter((line) => line.length > 0);
-      const widest = lines.reduce((max, line) => Math.max(max, line.length * charW), 0);
-      if (lines.length <= HEADLINE_MAX_LINES && widest <= HEADLINE_MAX_W) {
-        return { font, lines, gap: Math.round(font * 0.96) };
-      }
-    }
-
-    // Even the smallest size needs more lines than the block allows: keep the
-    // three lines and clip each one so nothing can reach the photo.
-    const charW = HEADLINE_MIN_FONT * HEADLINE_CHAR_W;
-    const perLine = Math.max(6, Math.floor(HEADLINE_MAX_W / charW));
-    const lines = limitedHeadline
-      .split("\n")
-      .flatMap((line) => wrapSingleLine(line.trim(), perLine))
-      .filter((line) => line.length > 0)
-      .slice(0, HEADLINE_MAX_LINES)
-      .map((line) => line.slice(0, perLine).trimEnd());
-    return { font: HEADLINE_MIN_FONT, lines, gap: Math.round(HEADLINE_MIN_FONT * 0.96) };
-  };
-
-  const headlineFit = fitHeadline();
+  // The hero's left edge (350) minus the gutter, less a breathing gap.
+  const headlineFit = fitHeadlineLines(limitedHeadline, {
+    maxWidth: 350 - HEADLINE_X - 20,
+    maxFont: 54,
+    minFont: 24,
+    maxLines: 3,
+  });
   const headlineLines = headlineFit.lines;
   const headlineFont = headlineFit.font;
   const headlineLineGap = headlineFit.gap;
@@ -2155,18 +2269,21 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
   const heroImgX = -(heroImgW - HERO_W) * (posX / 100);
   const heroImgY = HERO_Y - (heroImgH - HERO_H) * (posY / 100);
 
+  // Fallback only: the flyer prints the headline EXACTLY as typed, and this
+  // label appears just when the advisor has cleared the input.
   const joinLabel = isEs ? "Acomp\u00e1\u00f1enos a" : "Join Us for";
   const eventName = truncateText(
-    (headline || (isEs ? "Inscripci\u00f3n Abierta" : "Open Enrollment")).trim(),
+    (headline || "").trim() || joinLabel,
     46,
   );
-  // The hero headline wraps instead of running under the date badge: the
-  // label on its own line, then the event across up to three gold lines.
+  // The hero headline wraps instead of running under the date badge, across up
+  // to three lines; its last two words carry the accent.
   const heroEventLines = wrapSingleLine(eventName, 18).slice(0, 3);
+  const heroSegments = splitHeadlineEmphasis(heroEventLines);
   const heroLineGap = 46;
   const heroLastBaseline = 366;
   const heroFirstBaseline =
-    heroLastBaseline - heroEventLines.length * heroLineGap;
+    heroLastBaseline - (heroEventLines.length - 1) * heroLineGap;
 
   /** One date as the badge needs it: month, day number, long + short weekday. */
   const toDateParts = (value: string) => {
@@ -2321,29 +2438,24 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
           />
         )}
         <rect x="0" y={HERO_Y} width={HERO_W} height={HERO_H} fill={`url(#m2-overlay${sid})`} />
-        <text
-          x="45"
-          y={heroFirstBaseline}
-          fill={WHITE}
-          fontSize="40"
-          fontWeight="600"
-          letterSpacing="-0.5"
-          fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
-        >
-          {joinLabel}
-        </text>
-        {heroEventLines.map((line, i) => (
+        {/* Printed exactly as typed — no "Join Us for" is added by the template.
+            The last two words take the accent, the rest stays white. */}
+        {heroSegments.map((segment, i) => (
           <text
             key={`hero-line-${i}`}
             x="45"
-            y={heroFirstBaseline + (i + 1) * heroLineGap}
-            fill={HERO_ACCENT}
+            y={heroFirstBaseline + i * heroLineGap}
             fontSize="40"
             fontWeight="600"
             letterSpacing="-0.5"
             fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
           >
-            {renderFormattedText(line)}
+            {segment.lead && <tspan fill={WHITE}>{segment.lead}</tspan>}
+            {segment.tail && (
+              <tspan fill={HERO_ACCENT}>
+                {segment.lead ? ` ${segment.tail}` : segment.tail}
+              </tspan>
+            )}
           </text>
         ))}
       </g>
@@ -2668,6 +2780,13 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
   const WHITE = "#ffffff";
   // Headline + subtitle accents follow a brand theme; badges and chips stay gold.
   const ACCENT = accentColor || GOLD;
+  /**
+   * The session list's labels follow the flyer theme the advisor picked, the
+   * same way MeetingTemplate2's cards do — including on Light/Dark, where the
+   * theme surface itself is the colour (navy when it would vanish on paper).
+   */
+  const THEME_SURFACE = (bgColor || "").trim() || "#111111";
+  const CARD_ACCENT = accentColor || (isLightSurface(THEME_SURFACE) ? NAVY : THEME_SURFACE);
 
   // Header: plan sponsor on the left, advisor/carrier logos on the right.
   const extraLogos = [organizationLogo, ...(additionalLogos ?? [])]
@@ -2699,20 +2818,26 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
     });
   };
 
+  // Fallback only: the flyer prints the headline EXACTLY as typed, and this
+  // label appears just when the advisor has cleared the input.
   const joinLabel = isEs ? "Acomp\u00e1\u00f1enos a" : "Join Us for";
-  const eventNameRaw = (headline || (isEs ? "Inscripci\u00f3n Abierta" : "Open Enrollment"))
-    .replace(/\s*\n\s*/g, " ")
-    .trim();
-  // Wrap instead of truncating; the prefix stays navy, the event name gold.
-  const headlineLines = wrapSingleLine(`${joinLabel} ${eventNameRaw}`, 30).slice(0, 2);
-  const firstHeadlineLine = headlineLines[0] ?? joinLabel;
-  const firstLineHasLabel = firstHeadlineLine.startsWith(joinLabel);
-  const firstLineEvent = firstLineHasLabel
-    ? firstHeadlineLine.slice(joinLabel.length).trimStart()
-    : "";
+  const headlineText =
+    (headline || "").replace(/\s*\n\s*/g, " ").trim() || joinLabel;
+  // Wrap and shrink instead of truncating: the serif line must stay inside the
+  // page gutters whatever the headline's length.
+  const headlineFit = fitHeadlineLines(headlineText, {
+    maxWidth: 612 - 34 - 40,
+    maxFont: 34,
+    minFont: 18,
+    maxLines: 2,
+  });
+  const headlineLines = headlineFit.lines;
+  const HEADLINE_FONT = headlineFit.font;
+  // The last two words carry the accent, the rest stays in flyer ink.
+  const headlineSegments = splitHeadlineEmphasis(headlineLines);
   // More breathing room under the photo before the serif headline.
   const HEADLINE_Y = 324;
-  const HEADLINE_LINE_GAP = 36;
+  const HEADLINE_LINE_GAP = Math.max(22, Math.round(HEADLINE_FONT * 1.06));
   const headlineBottom =
     HEADLINE_Y + Math.max(0, headlineLines.length - 1) * HEADLINE_LINE_GAP;
   const ruleY = headlineBottom + 16;
@@ -2857,32 +2982,25 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
         </>
       )}
 
-      {/* Serif headline — wrapped, "Join Us for" navy and the event gold */}
-      <text
-        x="34"
-        y={HEADLINE_Y}
-        fontSize="34"
-        fontWeight="500"
-        letterSpacing="-0.3"
-        fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
-      >
-        <tspan fill={NAVY}>{firstLineHasLabel ? joinLabel : firstHeadlineLine}</tspan>
-        {firstLineEvent && (
-          <tspan fill={ACCENT} dx="8">{firstLineEvent}</tspan>
-        )}
-      </text>
-      {headlineLines.slice(1).map((line, i) => (
+      {/* Serif headline — printed exactly as typed; the last two words carry the
+          accent, the rest stays in flyer ink. */}
+      {headlineSegments.map((segment, i) => (
         <text
           key={`hl-${i}`}
           x="34"
-          y={HEADLINE_Y + (i + 1) * HEADLINE_LINE_GAP}
-          fill={ACCENT}
-          fontSize="34"
+          y={HEADLINE_Y + i * HEADLINE_LINE_GAP}
+          fontSize={HEADLINE_FONT}
           fontWeight="500"
           letterSpacing="-0.3"
           fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
+          data-headline-fit={i === 0 ? HEADLINE_FONT : undefined}
         >
-          {line}
+          {segment.lead && <tspan fill={NAVY}>{segment.lead}</tspan>}
+          {segment.tail && (
+            <tspan fill={ACCENT}>
+              {segment.lead ? ` ${segment.tail}` : segment.tail}
+            </tspan>
+          )}
         </text>
       ))}
       <line x1="34" y1={ruleY} x2="92" y2={ruleY} stroke={NAVY} strokeWidth="2" />
@@ -2922,7 +3040,7 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
                     strokeWidth="1"
                   />
                 )}
-                <text x={itemX} y={labelY} fill={GOLD} fontSize="9" fontWeight="700" letterSpacing="1.1">
+                <text x={itemX} y={labelY} fill={CARD_ACCENT} fontSize="9" fontWeight="700" letterSpacing="1.1">
                   {truncateText(label.toUpperCase(), 20)}
                 </text>
                 <text x={itemX} y={labelY + sessionDetailOffset} fill={NAVY} fontSize="12.5" fontWeight="800">

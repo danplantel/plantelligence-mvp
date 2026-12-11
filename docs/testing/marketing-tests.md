@@ -65,8 +65,8 @@ The remaining live journeys worth adding once fixtures exist: create → preview
 | 5 | `lib/__tests__/marketing-flyer-ai.test.ts` | 7 | Deterministic fallback, OpenAI success/errors, model selection |
 | 6 | `lib/__tests__/marketing-render-flyer.test.ts` | 4 | Server-side PDF/PNG rendering, brand colors, QR size, wrapping |
 | 7 | `lib/__tests__/marketing-flyer-pdf.test.ts` | 10 | SVG builder, logo/color fallbacks, QR inlining and failure paths |
-| 8 | `components/pages/marketing/__tests__/marketing-asset-modal.test.tsx` | 36 | Flyer step jump, theme picker (presets, Custom + colour picker, brand accent), language row + help-line checkbox, portal-notice picker/element, validation, top-banner update, preview-only actions |
-| 9 | `components/pages/marketing/__tests__/flyer-templates.test.tsx` | 78 | Shared text/body helpers, thumbnails, router, Topical/Meeting templates, QR and logo paths, the help-line badge, the flyer theme (bands, accents, date badge, session cards, benefit category, hero scrim, QR URL), the headline fit |
+| 8 | `components/pages/marketing/__tests__/marketing-asset-modal.test.tsx` | 40 | Flyer step jump, theme picker (presets, Custom + colour picker, brand accent) above the image upload, meeting-headline default, subtitle field gating, language row + help-line checkbox, portal-notice picker/element, validation, top-banner update, preview-only actions |
+| 9 | `components/pages/marketing/__tests__/flyer-templates.test.tsx` | 83 | Shared text/body helpers, thumbnails, router, Topical/Meeting templates, QR and logo paths, the help-line badge, the flyer theme (bands, accents, date badge, session cards, Session labels, benefit category, hero scrim, QR URL), footer copy wrapping, the headline fit, verbatim headlines and the last-two-word accent |
 | 10 | `components/pages/marketing/__tests__/flyer-image-position-editor.test.tsx` | 11 | Placeholder/reset, drag math, clamping, pointer lifecycle, aspect-ratio canvas |
 
 ## Unit test inventory
@@ -223,6 +223,12 @@ Real `NextRequest` objects, mocked `next-auth`, `@/lib/prisma`, `resolvePlanAcce
 **Hero scrim + readable accent (`MeetingTemplate2`)** — the gradient is always dark (the flyer's own colour deepened, or the template navy when the theme is Light), because the first headline line is white. The coloured line is the brand accent, which is chosen for buttons rather than for 40px type over a photo, so `readableAccent` tints it toward white until it clears 4.5:1 against that scrim — `#1a0ea4` and `#0b57cf` both become light-blue tints that still read as the brand colour, while gold passes untouched. Supporting exports: `relativeLuminance`, `contrastRatio`, `mixHex`, `darkenSurface`, `surfaceBrightness`.
 
 **QR URL (`DarkFooter2`)** — the URL is gold by design; `readableInk` only moves it when the band is too close, deepening on a gold flyer theme and lightening on a very dark one, so it always clears 3:1 while staying in the accent's family. The target end is whichever of the flyers' dark ink or white actually contrasts better, which is why a mid-tone gold band gets a bronze label rather than white.
+
+**Footer copy (`DarkFooter2`)** — the scan copy wraps onto a second line when the band has room and steps its size down when it does not (the Spanish "Escanee para reservar su lugar." used to leave the flyer), and every row under it shifts by whatever the wrap added, bounded by the band's bottom edge.
+
+**Session labels + headline fit (`MeetingTemplate3`)** — the per-session "SESSION n" labels follow the flyer theme (accent on brand themes, the theme surface otherwise, navy on Light); the serif headline uses `fitHeadlineLines` so a long event name shrinks (34 → 18px) instead of running past the gutters.
+
+**Headlines are verbatim** — MeetingTemplate2/3 print exactly what the advisor typed (the default happens to be "Join Us for Open Enrollment"); neither adds a prefix. Only an empty headline falls back to the static "Join Us for" / "Acompáñenos a" so the flyer never prints blank. `splitHeadlineEmphasis` highlights the **last two words** in the accent (navy/white lead), preserving the wrap. MeetingTemplate3 has no subtitle slot, so Step 4 hides its Subtitle field and skips its required check.
 
 **Headline fit (`TopicalTemplate1`)** — the headline's text column ends at the hero photograph (x=350), so a long headline steps its point size down from 54 until every line fits; the fallback clips at the 24px floor, so text can never run under the photo. `data-headline-fit` exposes the chosen size.
 

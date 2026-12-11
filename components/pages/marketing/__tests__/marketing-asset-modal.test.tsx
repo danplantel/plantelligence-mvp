@@ -381,6 +381,185 @@ describe("MarketingAssetModal", () => {
     expect(screen.getByText("Select a template")).toBeInTheDocument();
   });
 
+  it("hides the subtitle field for a template that has no subtitle slot", () => {
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-4",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Open Enrollment",
+        body: "Body",
+        data: {
+          flyerTemplate: "MeetingTemplate3",
+          flyerCategory: "Retirement",
+          flyerSubtitle: "",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+
+    // MeetingTemplate3 prints no subtitle, so the field is not offered at all.
+    expect(document.querySelector("#subtitle")).toBeNull();
+    expect(document.querySelector("#headline")).not.toBeNull();
+  });
+
+  it("puts the flyer theme above the custom header image", () => {
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-6",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Open Enrollment",
+        body: "Body",
+        data: {
+          flyerTemplate: "TopicalTemplate3",
+          flyerCategory: "Retirement",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+
+    const theme = screen.getByRole("radiogroup", { name: "Flyer theme" });
+    const imageLabel = screen.getByText(/Custom header image/, {
+      selector: "label",
+    });
+    // The theme picker comes first in the column, then the image upload.
+    expect(
+      theme.compareDocumentPosition(imageLabel) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("keeps the subtitle field for a template that prints one", () => {
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-5",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Open Enrollment",
+        body: "Body",
+        data: {
+          flyerTemplate: "MeetingTemplate2",
+          flyerCategory: "Retirement",
+          flyerSubtitle: "Join us for this important session",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+
+    expect(document.querySelector("#subtitle")).not.toBeNull();
+  });
+
+  it("defaults a meeting flyer's headline to the label the flyer prints", async () => {
+    mocks.meetings = [
+      {
+        id: "m-1",
+        meeting: "Open Enrollment",
+        meetingType: "Open Enrollment",
+        client: "Acme",
+        date: "2999-01-01",
+        time: "10:00",
+        duration: "1 hour",
+        format: "Virtual",
+        attendees: 0,
+        status: "Upcoming",
+      },
+    ];
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Meeting Based"));
+    await user.click(screen.getByText("Open Enrollment"));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getAllByText("Open Enrollment Meeting")[0]);
+    await user.click(
+      within(screen.getByTestId("flyer-stepper-row")).getByRole("button", { name: "Next" }),
+    );
+
+    // The input reads the way the flyer prints it ("Join Us for Open Enrollment");
+    // the template strips its own prefix so it never doubles.
+    expect(document.querySelector("#headline")).toHaveValue(
+      "Join Us for Open Enrollment",
+    );
+  });
+
+  it("prints the Spanish default headline once the flyer switches language", async () => {
+    mocks.meetings = [
+      {
+        id: "m-1",
+        meeting: "Open Enrollment",
+        meetingType: "Open Enrollment",
+        client: "Acme",
+        date: "2999-01-01",
+        time: "10:00",
+        duration: "1 hour",
+        format: "Virtual",
+        attendees: 0,
+        status: "Upcoming",
+      },
+    ];
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Meeting Based"));
+    await user.click(screen.getByText("Open Enrollment"));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getAllByText("Open Enrollment Meeting")[0]);
+    await user.click(
+      within(screen.getByTestId("flyer-stepper-row")).getByRole("button", { name: "Next" }),
+    );
+
+    const headlineInput = document.querySelector("#headline") as HTMLInputElement;
+    expect(headlineInput).toHaveValue("Join Us for Open Enrollment");
+
+    // The untouched sample follows the flyer's language, in both directions.
+    await user.click(screen.getByRole("button", { name: "Español" }));
+    expect(headlineInput).toHaveValue("Acompáñenos a Inscripción Abierta");
+
+    await user.click(screen.getByRole("button", { name: "English" }));
+    expect(headlineInput).toHaveValue("Join Us for Open Enrollment");
+  });
+
+  it("keeps a headline the advisor typed when the language changes", async () => {
+    mocks.meetings = [
+      {
+        id: "m-1",
+        meeting: "Open Enrollment",
+        meetingType: "Open Enrollment",
+        client: "Acme",
+        date: "2999-01-01",
+        time: "10:00",
+        duration: "1 hour",
+        format: "Virtual",
+        attendees: 0,
+        status: "Upcoming",
+      },
+    ];
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Meeting Based"));
+    await user.click(screen.getByText("Open Enrollment"));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getAllByText("Open Enrollment Meeting")[0]);
+    await user.click(
+      within(screen.getByTestId("flyer-stepper-row")).getByRole("button", { name: "Next" }),
+    );
+
+    const headlineInput = document.querySelector("#headline") as HTMLInputElement;
+    await user.clear(headlineInput);
+    await user.type(headlineInput, "Plan Update");
+
+    await user.click(screen.getByRole("button", { name: "Español" }));
+    expect(headlineInput).toHaveValue("Plan Update");
+  });
+
   it("hides the footer status and save until the topical editor step", async () => {
     const user = userEvent.setup();
     renderModal();

@@ -661,8 +661,9 @@ describe("MeetingTemplate2", () => {
         'image[href="/create-flyer-images/meeting/template_05/hero.jpg"]',
       ),
     ).toBeInTheDocument();
-    expect(container.textContent).toContain("Join Us for");
+    // The headline prints exactly as typed — the template adds no prefix.
     expect(container.textContent).toContain("Open Enrollment");
+    expect(container.textContent).not.toContain("Join Us for");
     expect(container.textContent).toContain("NOV");
     expect(container.textContent).toContain("17");
     expect(container.textContent).toContain("TUESDAY");
@@ -806,7 +807,8 @@ describe("MeetingTemplate2", () => {
       expect(ink).not.toBe(accent);
       // …and clears the large-type contrast floor against the scrim.
       expect(contrastRatio(ink, scrim)).toBeGreaterThanOrEqual(4.5);
-      expect(view.container.querySelector(`text[fill="${ink}"]`)).not.toBeNull();
+      // The accent is a tspan inside the hero headline's text run.
+      expect(view.container.querySelector(`tspan[fill="${ink}"]`)).not.toBeNull();
       // The scrim itself stays dark, so the white "Join Us for" line holds.
       expect(scrimStop(view.container)).toHaveAttribute("stop-color", scrim);
       view.unmount();
@@ -1021,8 +1023,8 @@ describe("MeetingTemplate3", () => {
         'image[href="/create-flyer-images/meeting/template_06/hero.jpg"]',
       ),
     ).toBeInTheDocument();
-    expect(container.textContent).toContain("Join Us for");
     expect(container.textContent).toContain("Open Enrollment");
+    expect(container.textContent).not.toContain("Join Us for");
     expect(container.textContent).toContain("Scan to save your seat.");
   });
 
@@ -1139,6 +1141,107 @@ describe("MeetingTemplate3", () => {
     expect(text).toContain("Learn about your plan options.");
     expect(text).not.toContain("PICK ONE");
     expect(container.querySelectorAll('rect[rx="7"]')).toHaveLength(0);
+  });
+
+  it("keeps the long Spanish scan copy inside the footer band", () => {
+    const { container } = render(
+      <MeetingTemplate3
+        {...baseProps}
+        flyerTemplate="MeetingTemplate3"
+        flyerLanguage="es"
+        flyerQrUrl="https://hub.example/rsvp"
+      />,
+    );
+
+    // "Escanee para reservar su lugar." used to run off the flyer's right edge.
+    const copyLines = Array.from(
+      container.querySelectorAll('text[font-weight="600"]'),
+    ).filter((node) => /Escanee|reservar|lugar/i.test(node.textContent ?? ""));
+
+    expect(copyLines.length).toBeGreaterThan(0);
+    for (const line of copyLines) {
+      const font = Number(line.getAttribute("font-size"));
+      const estimatedWidth = (line.textContent ?? "").length * font * 0.52;
+      // The copy column ends 24px short of the flyer's edge.
+      expect(232 + estimatedWidth).toBeLessThanOrEqual(612 - 24);
+    }
+  });
+
+  it("colours the Session labels with the flyer theme", () => {
+    const { container } = render(
+      <MeetingTemplate3
+        {...baseProps}
+        flyerTemplate="MeetingTemplate3"
+        accentColor="#123456"
+        meetingSessions={[
+          { id: "a", date: "2027-05-10", time: "10:00 AM", location: "Main" },
+          { id: "b", date: "2027-05-11", time: "2:00 PM", location: "East" },
+        ]}
+      />,
+    );
+
+    const labels = Array.from(
+      container.querySelectorAll('text[fill="#123456"]'),
+    ).map((node) => node.textContent ?? "");
+    expect(labels.some((text) => text.startsWith("SESSION"))).toBe(true);
+  });
+
+  it("shrinks a long headline so it stays inside the page gutters", () => {
+    const { container } = render(
+      <MeetingTemplate3
+        {...baseProps}
+        flyerTemplate="MeetingTemplate3"
+        headline="Join Us for the Annual Open Enrollment and Benefits Review Session"
+      />,
+    );
+
+    const line = container.querySelector("text[data-headline-fit]")!;
+    const font = Number(line.getAttribute("data-headline-fit"));
+    expect(font).toBeLessThan(34);
+    const width = (line.textContent || "").length * font * 0.55;
+    expect(34 + width).toBeLessThanOrEqual(612 - 40);
+  });
+
+  it("prints the headline verbatim and falls back only when it is blank", () => {
+    const typed = render(
+      <MeetingTemplate3
+        {...baseProps}
+        flyerTemplate="MeetingTemplate3"
+        headline="Join Us for Open Enrollment"
+      />,
+    );
+    const occurrences =
+      (typed.container.textContent ?? "").match(/Join Us for/g)?.length ?? 0;
+    expect(occurrences).toBe(1);
+    expect(typed.container.textContent).toContain("Open Enrollment");
+    typed.unmount();
+
+    const blank = render(
+      <MeetingTemplate3 {...baseProps} flyerTemplate="MeetingTemplate3" headline="" />,
+    );
+    expect(blank.container.textContent).toContain("Join Us for");
+  });
+
+  it("highlights the last two words of the headline", () => {
+    const { container } = render(
+      <MeetingTemplate3
+        {...baseProps}
+        flyerTemplate="MeetingTemplate3"
+        headline="Join Us for Open Enrollment"
+        accentColor="#123456"
+      />,
+    );
+
+    const spans = Array.from(container.querySelectorAll("text > tspan"));
+    // "Join Us for" stays in flyer ink; "Open Enrollment" takes the accent.
+    expect(
+      spans.find((span) => (span.textContent ?? "").trim() === "Join Us for"),
+    ).toHaveAttribute("fill", "#08091a");
+    expect(
+      spans.find(
+        (span) => (span.textContent ?? "").trim() === "Open Enrollment",
+      ),
+    ).toHaveAttribute("fill", "#123456");
   });
 });
 

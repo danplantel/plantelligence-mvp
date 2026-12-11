@@ -213,20 +213,27 @@ interface FlyerTemplateDefaults {
   category: string;
 }
 
+/** Expand the `/n` markers the template defaults use into real line breaks. */
+function processDefaultText(text: string): string {
+  return text.replace(/\/n\/n/g, "\n\n").replace(/\/n/g, "\n");
+}
+
 const MEETING_TEMPLATE_DEFAULTS: Record<string, FlyerTemplateDefaults> = {
   "MeetingTemplate1": {
     headline: "Transform Your Tomorrow: {#ffcb0a}Unlock the Full Potential of your 401(k)!{/}",
     subtitle: "Join Our Retirement Plan Advisory Team To Discover How To Maximize Your Retirement Benefits",
     body: "Mark your calendar for this upcoming benefits event.",
     category: "Retirement" },
+  // The headline reads the way the flyer prints it (these templates show the
+  // "Join Us for" label themselves; they strip a leading copy so it never doubles).
   "MeetingTemplate2": {
-    headline: "Open Enrollment",
+    headline: "Join Us for Open Enrollment",
     subtitle: "Join us for this important session",
     body: "Learn about your plan options, important deadlines, and how to make your elections.",
     topic: "Open Enrollment Meeting",
     category: "Retirement" },
   "MeetingTemplate3": {
-    headline: "Open Enrollment",
+    headline: "Join Us for Open Enrollment",
     subtitle: "Join us for this important session",
     body: "Learn about your plan options, important deadlines, and how to make your elections.",
     topic: "Open Enrollment Meeting",
@@ -240,13 +247,13 @@ const MEETING_TEMPLATE_DEFAULTS_ES: Record<string, FlyerTemplateDefaults> = {
     body: "Marque su calendario para este próximo evento de beneficios.",
     category: "Retirement" },
   "MeetingTemplate2": {
-    headline: "Inscripción Abierta",
+    headline: "Acompáñenos a Inscripción Abierta",
     subtitle: "Acompáñenos a esta importante sesión",
     body: "Conozca las opciones de su plan, fechas límite importantes y cómo hacer sus elecciones.",
     topic: "Reunión de Inscripción Abierta",
     category: "Retirement" },
   "MeetingTemplate3": {
-    headline: "Inscripción Abierta",
+    headline: "Acompáñenos a Inscripción Abierta",
     subtitle: "Acompáñenos a esta importante sesión",
     body: "Conozca las opciones de su plan, fechas límite importantes y cómo hacer sus elecciones.",
     topic: "Reunión de Inscripción Abierta",
@@ -725,6 +732,11 @@ export default function MarketingAssetModal({
       (flyerTemplate === "MeetingTemplate2" || flyerTemplate === "MeetingTemplate3") &&
       selectedMeetingIds.length > 1
     );
+  /**
+   * MeetingTemplate3 has no subtitle slot on the flyer, so its field — and the
+   * required check that goes with it — only applies to designs that print one.
+   */
+  const flyerShowsSubtitle = flyerTemplate !== "MeetingTemplate3";
   const headlineLimit =
     resolvedType === "flyer" ? flyerHeadlineMax ?? headlineMax : headlineMax;
 
@@ -827,10 +839,9 @@ export default function MarketingAssetModal({
     const defaults = dict[flyerTemplate];
     if (!defaults) return;
     // Convert /n to actual newlines for all fields so defaults can define line breaks
-    const processText = (text: string) => text.replace(/\/n\/n/g, "\n\n").replace(/\/n/g, "\n");
-    setHeadline(processText(defaults.headline));
-    setFlyerSubtitle(processText(defaults.subtitle));
-    setBody(processText(defaults.body));
+    setHeadline(processDefaultText(defaults.headline));
+    setFlyerSubtitle(processDefaultText(defaults.subtitle));
+    setBody(processDefaultText(defaults.body));
     // The editorial template opens on its signature navy footer — but never
     // over a theme the advisor picked.
     if (flyerTemplate === "TopicalTemplate1" && flyerTheme === "dark") {
@@ -1180,9 +1191,27 @@ export default function MarketingAssetModal({
   const applyMeetingFields = useCallback(
     (m: Meeting, ids: string[]) => {
       setSelectedMeetingIds(ids);
-      setHeadline(m.meeting);
+      // Meeting flyers print "Join Us for <meeting>", so an Open Enrollment
+      // meeting seeds the input with that exact line instead of the bare title —
+      // the template strips its own copy of the label, so it still prints once.
+      const joinLabel =
+        flyerLanguage === "es" ? "Acomp\u00e1\u00f1enos a" : "Join Us for";
+      const isOpenEnrollment =
+        /open enrollment/i.test(`${m.meetingType ?? ""} ${m.meeting ?? ""}`) ||
+        /inscripci\u00f3n abierta/i.test(`${m.meetingType ?? ""} ${m.meeting ?? ""}`);
+      const meetingTitle = m.meeting ?? "";
+      setHeadline(
+        isOpenEnrollment &&
+          !meetingTitle.toLowerCase().startsWith(joinLabel.toLowerCase())
+          ? `${joinLabel} ${meetingTitle}`.trim()
+          : meetingTitle,
+      );
       setBody(m.description || "");
-      setFlyerSubtitle("Join us for this important session");
+      setFlyerSubtitle(
+        flyerLanguage === "es"
+          ? MEETING_TEMPLATE_DEFAULTS_ES["MeetingTemplate2"].subtitle
+          : "Join us for this important session",
+      );
       setStartDate(m.date);
       setMeetingTime(m.time || "");
       setMeetingPlatform(m.platform || "");
@@ -1211,7 +1240,7 @@ export default function MarketingAssetModal({
         setQrResult(null);
       }
     },
-    [DEFAULT_DISCLAIMER],
+    [DEFAULT_DISCLAIMER, flyerLanguage],
   );
 
   /** Toggle one meeting in the multi-select list; the first stays the primary. */
@@ -1228,6 +1257,40 @@ export default function MarketingAssetModal({
     } else {
       setSelectedMeetingIds([]);
     }
+  };
+
+  /**
+   * Switch the flyer's language. Topical flyers re-apply their template defaults
+   * through the effect above; meeting flyers seed their copy from the selected
+   * meeting, so nothing would trade it — carry an untouched English sample over
+   * to its Spanish twin (and back), while leaving anything the advisor typed
+   * exactly as it is.
+   */
+  const handleFlyerLanguageChange = (next: "en" | "es") => {
+    if (next === flyerLanguage) return;
+    if (flyerMode === "meeting") {
+      const dict = (lang: "en" | "es") =>
+        lang === "es" ? MEETING_TEMPLATE_DEFAULTS_ES : MEETING_TEMPLATE_DEFAULTS;
+      const from = dict(flyerLanguage)[flyerTemplate];
+      const to = dict(next)[flyerTemplate];
+      if (from && to) {
+        const swap = (
+          current: string,
+          previousDefault: string,
+          nextDefault: string,
+          apply: (value: string) => void,
+        ) => {
+          const currentText = current.trim();
+          if (currentText && currentText === processDefaultText(previousDefault).trim()) {
+            apply(processDefaultText(nextDefault));
+          }
+        };
+        swap(headline, from.headline, to.headline, setHeadline);
+        swap(flyerSubtitle, from.subtitle, to.subtitle, setFlyerSubtitle);
+        swap(body, from.body, to.body, setBody);
+      }
+    }
+    setFlyerLanguage(next);
   };
 
   const handleFlyerImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1351,7 +1414,7 @@ export default function MarketingAssetModal({
         setIsSaving(false);
         return;
       }
-      if (!flyerSubtitle.trim()) {
+      if (flyerShowsSubtitle && !flyerSubtitle.trim()) {
         toast({ title: "Validation error", description: "Subtitle is required.", variant: "destructive", className: "z-[9999]" });
         setIsSaving(false);
         return;
@@ -2005,10 +2068,9 @@ export default function MarketingAssetModal({
                   {availableFlyerTemplates.map((templateId) => {
                     const defaults = TOPICAL_TEMPLATE_DEFAULTS[templateId];
                     const topic = defaults?.topic || templateId;
-                    const processText = (text: string) => text.replace(/\/n\/n/g, "\n\n").replace(/\/n/g, "\n");
                     const shared = {
-                      headline: defaults ? processText(defaults.headline) : templateId,
-                      body: defaults ? processText(defaults.body) : "",
+                      headline: defaults ? processDefaultText(defaults.headline) : templateId,
+                      body: defaults ? processDefaultText(defaults.body) : "",
                       ctaText: "",
                       bgColor: bgColor || "#111111",
                       startDate: "",
@@ -2017,7 +2079,7 @@ export default function MarketingAssetModal({
                       organizationLogo,
                       additionalLogos,
                       disclaimerText,
-                      flyerSubtitle: defaults ? processText(defaults.subtitle) : "",
+                      flyerSubtitle: defaults ? processDefaultText(defaults.subtitle) : "",
                       flyerTemplate: templateId as FlyerTemplateId,
                       flyerLanguage,
                       showHelpLine: flyerSpanishHelp,
@@ -2169,6 +2231,74 @@ export default function MarketingAssetModal({
         </div>
       )}
 
+      {/* Flyer: Theme — one colour for the whole flyer's bands, presets or custom */}
+      {atEditorStep && !noFlyerTemplates && (
+        <div className="space-y-1.5">
+          <Label>Flyer theme</Label>
+          <p className="text-[11px] text-muted-foreground">
+            Themes the flyer&rsquo;s footer. Primary and Secondary use this plan&rsquo;s
+            brand colours, Custom takes any colour; the logo header stays white.
+          </p>
+          <div className="space-y-2" role="radiogroup" aria-label="Flyer theme">
+            {/* Five across: the four presets and Custom, which reveals its
+                picker underneath once chosen. */}
+            <div className="grid grid-cols-5 gap-2">
+              {themeOptions.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={flyerTheme === option.id}
+                  onClick={() => {
+                    setFlyerTheme(option.id);
+                    setBgColor(
+                      option.id === "custom" ? flyerCustomTheme : option.value,
+                    );
+                  }}
+                  className={cn(
+                    "rounded-lg border-2 px-1.5 py-2 text-sm font-medium transition-all",
+                    flyerTheme === option.id
+                      ? "border-gray-900 ring-2 ring-gray-900/20 dark:border-white dark:ring-white/30"
+                      : "border-gray-200 hover:border-gray-400 dark:border-gray-700 dark:hover:border-gray-500"
+                  )}
+                >
+                  <span
+                    className="block h-5 w-full rounded mb-1 border border-black/10"
+                    style={{
+                      background:
+                        option.id === "custom" ? flyerCustomTheme : option.value,
+                    }}
+                  />
+                  <span className="text-[11px]">{option.label}</span>
+                </button>
+              ))}
+            </div>
+
+            {/* Custom's own picker — only while Custom is the chosen theme,
+                right-aligned under the five-across row. */}
+            {flyerTheme === "custom" && (
+              <div className="flex items-center justify-end gap-2">
+                <input
+                  type="color"
+                  aria-label="Custom theme colour"
+                  value={flyerCustomTheme}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setFlyerCustomTheme(next);
+                    setFlyerTheme("custom");
+                    setBgColor(next);
+                  }}
+                  className="h-9 w-12 cursor-pointer rounded border border-gray-300 bg-transparent p-0.5 dark:border-gray-600"
+                />
+                <span className="text-[11px] font-mono uppercase text-muted-foreground">
+                  {flyerCustomTheme}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Flyer: Custom header image (optional) — TopicalTemplate3 / TopicalTemplate4 */}
       {showCustomImage && (
         <div className="space-y-1.5">
@@ -2301,7 +2431,7 @@ export default function MarketingAssetModal({
           <div className="flex rounded-lg border border-gray-300 dark:border-gray-600 overflow-hidden">
             <button
               type="button"
-              onClick={() => setFlyerLanguage("en")}
+              onClick={() => handleFlyerLanguageChange("en")}
               className={cn(
                 "px-3 py-1.5 text-xs font-medium transition-colors",
                 flyerLanguage === "en"
@@ -2313,7 +2443,7 @@ export default function MarketingAssetModal({
             </button>
             <button
               type="button"
-              onClick={() => setFlyerLanguage("es")}
+              onClick={() => handleFlyerLanguageChange("es")}
               className={cn(
                 "px-3 py-1.5 text-xs font-medium transition-colors",
                 flyerLanguage === "es"
@@ -2375,8 +2505,8 @@ export default function MarketingAssetModal({
         )
       )}
 
-      {/* Flyer subtitle */}
-      {atEditorStep && !noFlyerTemplates && (
+      {/* Flyer subtitle — hidden when the design has no subtitle slot */}
+      {atEditorStep && !noFlyerTemplates && flyerShowsSubtitle && (
         <div className="space-y-1.5">
           <Label htmlFor="subtitle">
             Subtitle
@@ -2478,74 +2608,6 @@ export default function MarketingAssetModal({
               {qrResult.qrIoId && <span className="ml-1 font-mono text-[10px] text-green-600">(ID: {qrResult.qrIoId})</span>}
             </p>
           )}
-        </div>
-      )}
-
-      {/* Flyer: Theme — one colour for the whole flyer's bands, presets or custom */}
-      {atEditorStep && !noFlyerTemplates && (
-        <div className="space-y-1.5">
-          <Label>Flyer theme</Label>
-          <p className="text-[11px] text-muted-foreground">
-            Themes the flyer&rsquo;s footer. Primary and Secondary use this plan&rsquo;s
-            brand colours, Custom takes any colour; the logo header stays white.
-          </p>
-          <div className="space-y-2" role="radiogroup" aria-label="Flyer theme">
-            {/* Five across: the four presets and Custom, which reveals its
-                picker underneath once chosen. */}
-            <div className="grid grid-cols-5 gap-2">
-              {themeOptions.map((option) => (
-                <button
-                  key={option.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={flyerTheme === option.id}
-                  onClick={() => {
-                    setFlyerTheme(option.id);
-                    setBgColor(
-                      option.id === "custom" ? flyerCustomTheme : option.value,
-                    );
-                  }}
-                  className={cn(
-                    "rounded-lg border-2 px-1.5 py-2 text-sm font-medium transition-all",
-                    flyerTheme === option.id
-                      ? "border-gray-900 ring-2 ring-gray-900/20 dark:border-white dark:ring-white/30"
-                      : "border-gray-200 hover:border-gray-400 dark:border-gray-700 dark:hover:border-gray-500"
-                  )}
-                >
-                  <span
-                    className="block h-5 w-full rounded mb-1 border border-black/10"
-                    style={{
-                      background:
-                        option.id === "custom" ? flyerCustomTheme : option.value,
-                    }}
-                  />
-                  <span className="text-[11px]">{option.label}</span>
-                </button>
-              ))}
-            </div>
-
-            {/* Custom's own picker — only while Custom is the chosen theme,
-                right-aligned under the five-across row. */}
-            {flyerTheme === "custom" && (
-              <div className="flex items-center justify-end gap-2">
-                <input
-                  type="color"
-                  aria-label="Custom theme colour"
-                  value={flyerCustomTheme}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setFlyerCustomTheme(next);
-                    setFlyerTheme("custom");
-                    setBgColor(next);
-                  }}
-                  className="h-9 w-12 cursor-pointer rounded border border-gray-300 bg-transparent p-0.5 dark:border-gray-600"
-                />
-                <span className="text-[11px] font-mono uppercase text-muted-foreground">
-                  {flyerCustomTheme}
-                </span>
-              </div>
-            )}
-          </div>
         </div>
       )}
 
