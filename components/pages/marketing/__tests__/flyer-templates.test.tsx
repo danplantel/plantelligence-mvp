@@ -20,7 +20,10 @@ import {
   TopicalTemplate4,
   TopicalTemplate1,
   adjustColor,
+  contrastRatio,
   hasUserBullets,
+  isLightSurface,
+  readableAccent,
   parseBodySegments,
   renderBodyParts,
   renderFormattedText,
@@ -52,6 +55,88 @@ function renderFormatted(line: string) {
   unmount();
   return { html, content };
 }
+
+describe("flyer theme", () => {
+  it("reads contrast off the surface rather than a fixed list", () => {
+    expect(isLightSurface("#f3f3f3")).toBe(true);
+    expect(isLightSurface("#ffffff")).toBe(true);
+    expect(isLightSurface("#111111")).toBe(false);
+    // A saturated brand teal is dark enough for white headings.
+    expect(isLightSurface("#23919c")).toBe(false);
+    expect(isLightSurface("")).toBe(false);
+  });
+
+  it("paints the dark footer band with the theme colour", () => {
+    const { container } = render(
+      <MeetingTemplate3
+        {...baseProps}
+        bgColor="#23919c"
+        flyerTemplate="MeetingTemplate3"
+      />,
+    );
+
+    // The band is the theme, not a fixed navy.
+    expect(container.querySelector('rect[fill="#23919c"]')).not.toBeNull();
+    expect(container.querySelector('rect[fill="#05091f"]')).toBeNull();
+  });
+
+  it("leaves the logo band white whatever the theme", () => {
+    const { container } = render(
+      <MeetingTemplate2
+        {...baseProps}
+        bgColor="#23919c"
+        flyerTemplate="MeetingTemplate2"
+      />,
+    );
+
+    // No themed strip across the logo strip, and the plan name keeps flyer ink.
+    expect(container.querySelector('rect[width="612"][height="112"]')).toBeNull();
+    expect(screen.getByText("Acme")).toHaveAttribute("fill", "#0b1733");
+  });
+
+  it("recolours the headline's accent line with a brand accent", () => {
+    const branded = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        headline={"Your benefits\nstart here"}
+        accentColor="#123456"
+      />,
+    );
+    const brandedLines = Array.from(
+      branded.container.querySelectorAll("text[data-headline-fit]"),
+    );
+    expect(brandedLines.at(-1)).toHaveAttribute("fill", "#123456");
+    branded.unmount();
+
+    // Light and Dark pass no accent, so the template keeps its own gold.
+    const plain = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        headline={"Your benefits\nstart here"}
+      />,
+    );
+    const plainLines = Array.from(
+      plain.container.querySelectorAll("text[data-headline-fit]"),
+    );
+    expect(plainLines.at(-1)).toHaveAttribute("fill", "#ce8c2b");
+  });
+
+  it("recolours a meeting template's headline accent too", () => {
+    const { container } = render(
+      <MeetingTemplate3
+        {...baseProps}
+        flyerTemplate="MeetingTemplate3"
+        headline="Open Enrollment"
+        accentColor="#123456"
+      />,
+    );
+
+    // "Join Us for" stays navy; the event name takes the brand accent.
+    expect(container.querySelector('tspan[fill="#123456"]')).toBeInTheDocument();
+  });
+});
 
 describe("help-line badge", () => {
   it("lists only the templates whose footer can print it", () => {
@@ -478,6 +563,68 @@ describe("TopicalTemplate1", () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps the headline's full size when it fits the text column", () => {
+    const { container } = render(
+      <TopicalTemplate1 {...baseProps} flyerTemplate="TopicalTemplate1" />,
+    );
+
+    const line = container.querySelector("text[data-headline-fit]");
+    expect(Number(line!.getAttribute("data-headline-fit"))).toBe(54);
+  });
+
+  it("shrinks a long headline so it never reaches the hero photograph", () => {
+    const { container } = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        headline="All of your benefits in one place"
+      />,
+    );
+
+    const lines = Array.from(
+      container.querySelectorAll("text[data-headline-fit]"),
+    );
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) {
+      const font = Number(line.getAttribute("fontSize"));
+      expect(font).toBeLessThan(54);
+      // The text column has to end before the hero's left edge (x=350).
+      const estimatedWidth = (line.textContent || "").length * font * 0.55;
+      expect(68 + estimatedWidth).toBeLessThanOrEqual(350);
+    }
+  });
+
+  it("keeps the gold QR URL, and only moves it off a gold band", () => {
+    const urlLabel = (container: Element) =>
+      Array.from(container.querySelectorAll("text")).find((node) =>
+        (node.textContent || "").includes("hub.example"),
+      );
+
+    // Default dark band: gold reads, so the label stays gold.
+    const plain = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        flyerQrUrl="https://hub.example/benefits"
+      />,
+    );
+    expect(urlLabel(plain.container)).toHaveAttribute("fill", "#ce8c2b");
+    plain.unmount();
+
+    // A gold flyer theme swallows a gold label, so it deepens just enough.
+    const gold = render(
+      <TopicalTemplate1
+        {...baseProps}
+        bgColor="#ce8c2b"
+        flyerTemplate="TopicalTemplate1"
+        flyerQrUrl="https://hub.example/benefits"
+      />,
+    );
+    const fill = urlLabel(gold.container)!.getAttribute("fill")!;
+    expect(fill).not.toBe("#ce8c2b");
+    expect(contrastRatio(fill, "#ce8c2b")).toBeGreaterThanOrEqual(3);
+  });
+
   it("renders the dark footer scan copy and QR placeholder", () => {
     const { container } = render(
       <TopicalTemplate1
@@ -564,6 +711,149 @@ describe("MeetingTemplate2", () => {
     expect(container.textContent).toContain("SESSION 2");
     // The long-form body is replaced by the session grid.
     expect(container.textContent).not.toContain("Body copy that should be hidden");
+  });
+
+  it("dresses the date badge in the flyer theme", () => {
+    // Dark: the badge is the theme surface, with white date ink.
+    const dark = render(
+      <MeetingTemplate2
+        {...baseProps}
+        flyerTemplate="MeetingTemplate2"
+        startDate="2026-11-18"
+      />,
+    );
+    expect(
+      dark.container.querySelector('rect[x="452"][fill="#111111"]'),
+    ).not.toBeNull();
+    const darkBadge =
+      dark.container.querySelector('rect[x="452"]')!.parentElement!;
+    expect(darkBadge.querySelector('text[fill="#ffffff"]')).not.toBeNull();
+    dark.unmount();
+
+    // Light: the same plate in the light surface, with navy date ink.
+    const light = render(
+      <MeetingTemplate2
+        {...baseProps}
+        bgColor="#f3f3f3"
+        flyerTemplate="MeetingTemplate2"
+        startDate="2026-11-18"
+      />,
+    );
+    expect(
+      light.container.querySelector('rect[x="452"][fill="#f3f3f3"]'),
+    ).not.toBeNull();
+    const lightBadge =
+      light.container.querySelector('rect[x="452"]')!.parentElement!;
+    expect(lightBadge.querySelector('text[fill="#0b1733"]')).not.toBeNull();
+  });
+
+  it("colours the session label and date with the flyer theme", () => {
+    const sessions = [
+      { id: "a", date: "2026-11-18", time: "10:00 AM", location: "Main" },
+      { id: "b", date: "2026-11-19", time: "2:00 PM", location: "East" },
+    ];
+
+    // Dark theme: the cards follow the surface colour.
+    const dark = render(
+      <MeetingTemplate2
+        {...baseProps}
+        flyerTemplate="MeetingTemplate2"
+        headline="Open Enrollment"
+        meetingSessions={sessions}
+      />,
+    );
+    expect(dark.container.querySelector('rect[stroke="#111111"]')).not.toBeNull();
+    const darkLabels = Array.from(
+      dark.container.querySelectorAll('text[fill="#111111"]'),
+    ).map((node) => node.textContent ?? "");
+    expect(darkLabels.some((text) => text.startsWith("SESSION"))).toBe(true);
+    // The date line ("WED \u00b7 NOV 18") follows it too.
+    expect(darkLabels.some((text) => text.includes("\u00b7"))).toBe(true);
+    dark.unmount();
+
+    // Brand theme: the cards take the accent the theme supplies.
+    const branded = render(
+      <MeetingTemplate2
+        {...baseProps}
+        flyerTemplate="MeetingTemplate2"
+        headline="Open Enrollment"
+        accentColor="#123456"
+        meetingSessions={sessions}
+      />,
+    );
+    expect(
+      branded.container.querySelector('rect[stroke="#123456"]'),
+    ).not.toBeNull();
+  });
+
+  it("lightens a dark headline accent so it reads on the hero scrim", () => {
+    // The default Dark theme (#111111) deepens to this scrim.
+    const scrim = "#0b0b0b";
+    const scrimStop = (container: Element) =>
+      container.querySelector('stop[offset="0%"]') as SVGStopElement;
+
+    for (const accent of ["#1a0ea4", "#0b57cf"]) {
+      const view = render(
+        <MeetingTemplate2
+          {...baseProps}
+          flyerTemplate="MeetingTemplate2"
+          accentColor={accent}
+        />,
+      );
+      const ink = readableAccent(accent, scrim);
+
+      // The brand colour is tinted, never drawn raw on the photo…
+      expect(ink).not.toBe(accent);
+      // …and clears the large-type contrast floor against the scrim.
+      expect(contrastRatio(ink, scrim)).toBeGreaterThanOrEqual(4.5);
+      expect(view.container.querySelector(`text[fill="${ink}"]`)).not.toBeNull();
+      // The scrim itself stays dark, so the white "Join Us for" line holds.
+      expect(scrimStop(view.container)).toHaveAttribute("stop-color", scrim);
+      view.unmount();
+    }
+
+    // A gold accent already passes, so it is drawn untouched.
+    const gold = render(
+      <MeetingTemplate2 {...baseProps} flyerTemplate="MeetingTemplate2" />,
+    );
+    expect(
+      gold.container.querySelector('text[fill="#bb995a"]'),
+    ).not.toBeNull();
+  });
+
+  it("paints the benefit category with the flyer theme", () => {
+    // Single-meeting layout: the category leads the location row.
+    const single = render(
+      <MeetingTemplate2
+        {...baseProps}
+        flyerTemplate="MeetingTemplate2"
+        benefitsCategory="Group Life"
+        accentColor="#123456"
+      />,
+    );
+    const singleLabels = Array.from(
+      single.container.querySelectorAll('tspan[fill="#123456"]'),
+    ).map((node) => node.textContent ?? "");
+    expect(singleLabels.some((text) => text.includes("GROUP LIFE"))).toBe(true);
+    single.unmount();
+
+    // Session cards carry each meeting's own category in the same colour.
+    const cards = render(
+      <MeetingTemplate2
+        {...baseProps}
+        flyerTemplate="MeetingTemplate2"
+        accentColor="#123456"
+        meetingSessions={[
+          { id: "a", time: "10:00 AM", location: "Main", category: "Group Health" },
+          { id: "b", time: "2:00 PM", location: "East", category: "Group Life" },
+        ]}
+      />,
+    );
+    const cardLabels = Array.from(
+      cards.container.querySelectorAll('tspan[fill="#123456"]'),
+    ).map((node) => node.textContent ?? "");
+    expect(cardLabels.some((text) => text.includes("GROUP HEALTH"))).toBe(true);
+    expect(cardLabels.some((text) => text.includes("GROUP LIFE"))).toBe(true);
   });
 
   it("shrinks a long weekday so it clears the badge edges", () => {

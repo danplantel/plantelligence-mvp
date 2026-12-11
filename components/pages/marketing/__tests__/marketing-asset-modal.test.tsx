@@ -55,8 +55,13 @@ vi.mock("../flyer-templates", () => ({
   // Reports the help-line flag (and the flyer's language) so the tests can see
   // what the editor hands the preview; the real footer treatment is pinned by
   // flyer-templates.test.tsx.
-  FlyerPreview: ({ showHelpLine, flyerLanguage }: any) => (
-    <div data-testid="flyer-preview" data-language={flyerLanguage}>
+  FlyerPreview: ({ showHelpLine, flyerLanguage, bgColor, accentColor }: any) => (
+    <div
+      data-testid="flyer-preview"
+      data-language={flyerLanguage}
+      data-bg={bgColor}
+      data-accent={accentColor}
+    >
       {showHelpLine
         ? flyerLanguage === "es"
           ? "Listen in English"
@@ -427,6 +432,111 @@ describe("MarketingAssetModal", () => {
     expect(
       screen.queryByLabelText("Add Spanish help line"),
     ).not.toBeInTheDocument();
+  });
+
+  it("offers the plan's four flyer themes and repaints the preview", async () => {
+    const user = userEvent.setup();
+    renderModal({ initialFlyerStep: 3 });
+
+    expect(
+      screen.getByRole("radiogroup", { name: "Flyer theme" }),
+    ).toBeInTheDocument();
+    for (const label of ["Primary", "Secondary", "Light", "Dark"]) {
+      expect(screen.getByRole("radio", { name: label })).toBeInTheDocument();
+    }
+
+    // A new flyer starts on Dark, and the preview is behind its image skeleton.
+    expect(screen.getByRole("radio", { name: "Dark" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await waitFor(
+      () =>
+        expect(screen.getByTestId("flyer-preview")).toHaveAttribute(
+          "data-bg",
+          "#111111",
+        ),
+      { timeout: 2_000 },
+    );
+
+    await user.click(screen.getByRole("radio", { name: "Light" }));
+
+    expect(screen.getByRole("radio", { name: "Light" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(screen.getByRole("radio", { name: "Dark" })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    // The theme is the colour every band on the flyer wears.
+    expect(screen.getByTestId("flyer-preview")).toHaveAttribute(
+      "data-bg",
+      "#f3f3f3",
+    );
+    // Light and Dark leave the template's own gold in place.
+    expect(screen.getByTestId("flyer-preview")).not.toHaveAttribute(
+      "data-accent",
+    );
+  });
+
+  it("recolours the headline accents with a brand theme", async () => {
+    const user = userEvent.setup();
+    renderModal({ initialFlyerStep: 3 });
+
+    await user.click(screen.getByRole("radio", { name: "Primary" }));
+    await waitFor(
+      () =>
+        expect(screen.getByTestId("flyer-preview")).toHaveAttribute(
+          "data-accent",
+        ),
+      { timeout: 2_000 },
+    );
+    const primaryAccent = screen
+      .getByTestId("flyer-preview")
+      .getAttribute("data-accent");
+
+    // Secondary is a different colour, so the two brand themes are distinct.
+    await user.click(screen.getByRole("radio", { name: "Secondary" }));
+    await waitFor(
+      () =>
+        expect(
+          screen.getByTestId("flyer-preview").getAttribute("data-accent"),
+        ).not.toBe(primaryAccent),
+      { timeout: 2_000 },
+    );
+  });
+
+  it("offers a Custom theme with its own colour picker", async () => {
+    const user = userEvent.setup();
+    renderModal({ initialFlyerStep: 3 });
+
+    const custom = screen.getByRole("radio", { name: "Custom" });
+    expect(custom).toHaveAttribute("aria-checked", "false");
+    // The picker only appears once Custom is the selected theme.
+    expect(
+      screen.queryByLabelText("Custom theme colour"),
+    ).not.toBeInTheDocument();
+
+    await user.click(custom);
+    expect(custom).toHaveAttribute("aria-checked", "true");
+    const picker = screen.getByLabelText("Custom theme colour");
+
+    // Any hex drives the band colour and the headline accent.
+    fireEvent.change(picker, { target: { value: "#7c3aed" } });
+
+    await waitFor(
+      () =>
+        expect(screen.getByTestId("flyer-preview")).toHaveAttribute(
+          "data-bg",
+          "#7c3aed",
+        ),
+      { timeout: 2_000 },
+    );
+    expect(screen.getByTestId("flyer-preview")).toHaveAttribute(
+      "data-accent",
+      "#7c3aed",
+    );
   });
 
   it("offers English help instead once the flyer is set to Spanish", async () => {

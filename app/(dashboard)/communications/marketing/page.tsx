@@ -541,6 +541,9 @@ function MarketingAssetListAccordionItem({
                               // the templates whose band is `DarkFooter2`, and it
                               // offers whichever language the flyer is NOT in.
                               showHelpLine: Boolean(d.flyerSpanishHelp),
+                              // Resolved when a brand theme was chosen; undefined
+                              // on Light/Dark, which keep the template's gold.
+                              accentColor: (d.flyerAccent as string) || undefined,
                               flyerImagePosition,
                               flyerImageWidth,
                               flyerImageHeight,

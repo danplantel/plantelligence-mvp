@@ -65,8 +65,8 @@ The remaining live journeys worth adding once fixtures exist: create → preview
 | 5 | `lib/__tests__/marketing-flyer-ai.test.ts` | 7 | Deterministic fallback, OpenAI success/errors, model selection |
 | 6 | `lib/__tests__/marketing-render-flyer.test.ts` | 4 | Server-side PDF/PNG rendering, brand colors, QR size, wrapping |
 | 7 | `lib/__tests__/marketing-flyer-pdf.test.ts` | 10 | SVG builder, logo/color fallbacks, QR inlining and failure paths |
-| 8 | `components/pages/marketing/__tests__/marketing-asset-modal.test.tsx` | 33 | Flyer step jump, language row + help-line checkbox, portal-notice picker/element, validation, top-banner update, preview-only actions |
-| 9 | `components/pages/marketing/__tests__/flyer-templates.test.tsx` | 66 | Shared text/body helpers, thumbnails, router, Topical/Meeting templates, QR and logo paths, the help-line badge |
+| 8 | `components/pages/marketing/__tests__/marketing-asset-modal.test.tsx` | 36 | Flyer step jump, theme picker (presets, Custom + colour picker, brand accent), language row + help-line checkbox, portal-notice picker/element, validation, top-banner update, preview-only actions |
+| 9 | `components/pages/marketing/__tests__/flyer-templates.test.tsx` | 78 | Shared text/body helpers, thumbnails, router, Topical/Meeting templates, QR and logo paths, the help-line badge, the flyer theme (bands, accents, date badge, session cards, benefit category, hero scrim, QR URL), the headline fit |
 | 10 | `components/pages/marketing/__tests__/flyer-image-position-editor.test.tsx` | 11 | Placeholder/reset, drag math, clamping, pointer lifecycle, aspect-ratio canvas |
 
 ## Unit test inventory
@@ -197,6 +197,9 @@ Real `NextRequest` objects, mocked `next-auth`, `@/lib/prisma`, `resolvePlanAcce
 - validates a top-banner headline.
 - updates an existing top banner and PATCHes the expected payload.
 - calls `onEditFromPreview` in preview mode.
+- offers the plan's flyer themes (Primary / Secondary / Light / Dark) and repaints the preview when one is chosen.
+- offers a Custom theme in the five-across row, with its colour picker appearing below (right-aligned) only while Custom is selected, and drives the band colour + headline accent from it.
+- hands the brand accent to the preview for Primary / Secondary only, leaving Light and Dark on the template's gold.
 - starts the Language row at the left edge of the editor step, with the help-line checkbox at its end.
 - offers the help line only for the templates whose footer can print it.
 - prints **Ayuda en español** once ticked, and flips to **Listen in English** / "Add English help line" when the flyer's own copy is Spanish.
@@ -214,6 +217,14 @@ Real `NextRequest` objects, mocked `next-auth`, `@/lib/prisma`, `resolvePlanAcce
 **`MeetingTemplate1`** — date/time/location formatting, TBD fallbacks, default vs custom hero image.
 
 **Help-line badge** — only the `DarkFooter2` templates list it; the badge prints "Ayuda en español" on an English flyer and "Listen in English" on a Spanish one, without switching the flyer's own copy; a compact `DarkFooter` template never prints it.
+
+**Flyer theme** — `isLightSurface` picks dark/light ink from the surface (teal and navy read as dark, `#f3f3f3` as light); the `DarkFooter2` band is painted with the chosen colour instead of a fixed navy, while the logo header stays white so the 1–4 logos always read. A brand theme's `accentColor` recolours the headline's accent line, the meeting eyebrow and the "Join Us for <event>" name; Light and Dark keep the template's gold there. MeetingTemplate2's date badge, session-card accents and benefit-category labels (the single-meeting location row and each session card) instead follow the theme **surface** the advisor picked, so switching to Light or Dark moves them too (the badge takes contrast-aware ink plus a hairline on the light surface, and card text falls back to navy when the surface is too pale to read).
+
+**Hero scrim + readable accent (`MeetingTemplate2`)** — the gradient is always dark (the flyer's own colour deepened, or the template navy when the theme is Light), because the first headline line is white. The coloured line is the brand accent, which is chosen for buttons rather than for 40px type over a photo, so `readableAccent` tints it toward white until it clears 4.5:1 against that scrim — `#1a0ea4` and `#0b57cf` both become light-blue tints that still read as the brand colour, while gold passes untouched. Supporting exports: `relativeLuminance`, `contrastRatio`, `mixHex`, `darkenSurface`, `surfaceBrightness`.
+
+**QR URL (`DarkFooter2`)** — the URL is gold by design; `readableInk` only moves it when the band is too close, deepening on a gold flyer theme and lightening on a very dark one, so it always clears 3:1 while staying in the accent's family. The target end is whichever of the flyers' dark ink or white actually contrasts better, which is why a mid-tone gold band gets a bronze label rather than white.
+
+**Headline fit (`TopicalTemplate1`)** — the headline's text column ends at the hero photograph (x=350), so a long headline steps its point size down from 54 until every line fits; the fallback clips at the 24px floor, so text can never run under the photo. `data-headline-fit` exposes the chosen size.
 
 ### `components/pages/marketing/__tests__/flyer-image-position-editor.test.tsx`
 

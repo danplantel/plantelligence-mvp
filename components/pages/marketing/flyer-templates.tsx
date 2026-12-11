@@ -61,6 +61,12 @@ export interface FlyerPreviewProps {
   flyerTemplate: FlyerTemplateId;
   flyerLanguage?: "en" | "es";
   /**
+   * Accent for the headline/subtitle text when the flyer wears a brand theme:
+   * the plan's Primary or Secondary colour. Left undefined for the Light and
+   * Dark themes, which keep the templates' own gold.
+   */
+  accentColor?: string;
+  /**
    * Prints a help-line badge in the footer offering the OTHER language — an
    * "Ayuda en español" bubble on an English flyer, "Listen in English" on a
    * Spanish one — so the flyer can name a second language without switching
@@ -136,6 +142,152 @@ export function adjustColor(hex: string, amount: number): string {
   const g = Math.min(255, Math.max(0, ((num >> 8) & 0xff) + amount));
   const b = Math.min(255, Math.max(0, (num & 0xff) + amount));
   return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, "0")}`;
+}
+
+/**
+ * Whether a theme surface is light enough to need dark ink.
+ *
+ * The flyer themes are the plan's own brand colours, so this cannot be a fixed
+ * list — a light plan colour and a navy one both have to stay readable. Uses
+ * Rec. 601 perceived brightness, which is what reads correctly at flyer sizes
+ * (a saturated teal is "dark" here, so its white headings stay legible).
+ */
+export function isLightSurface(hex: string): boolean {
+  return surfaceBrightness(hex) > 150;
+}
+
+/**
+ * Rec. 601 perceived brightness of a hex colour, 0 (black) – 255 (white).
+ *
+ * Used both to pick ink for a surface and to decide how much contrast a colour
+ * still needs: a deep blue (#1a0ea4 ≈ 35) needs far more help behind it than a
+ * mid blue (#0b57cf ≈ 78).
+ */
+export function surfaceBrightness(hex: string): number {
+  const match = /^#?([0-9a-f]{6})$/i.exec((hex || "").trim());
+  if (!match) return 0;
+  const num = parseInt(match[1], 16);
+  return (
+    0.299 * ((num >> 16) & 0xff) +
+    0.587 * ((num >> 8) & 0xff) +
+    0.114 * (num & 0xff)
+  );
+}
+
+/** Parse `#rrggbb` into channels; `null` when the value is not a hex colour. */
+function readChannels(hex: string): [number, number, number] | null {
+  const match = /^#?([0-9a-f]{6})$/i.exec((hex || "").trim());
+  if (!match) return null;
+  const num = parseInt(match[1], 16);
+  return [(num >> 16) & 0xff, (num >> 8) & 0xff, num & 0xff];
+}
+
+/** WCAG relative luminance (0–1) — what contrast ratios are measured with. */
+export function relativeLuminance(hex: string): number {
+  const channels = readChannels(hex);
+  if (!channels) return 0;
+  const [r, g, b] = channels.map((value) => {
+    const scaled = value / 255;
+    return scaled <= 0.03928
+      ? scaled / 12.92
+      : Math.pow((scaled + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** WCAG contrast ratio between two colours (1:1 – 21:1). */
+export function contrastRatio(foreground: string, background: string): number {
+  const a = relativeLuminance(foreground);
+  const b = relativeLuminance(background);
+  const [light, dark] = a >= b ? [a, b] : [b, a];
+  return (light + 0.05) / (dark + 0.05);
+}
+
+/** Blend `from` toward `to` by `amount` (0 = from, 1 = to). */
+export function mixHex(from: string, to: string, amount: number): string {
+  const a = readChannels(from);
+  const b = readChannels(to);
+  if (!a || !b) return from;
+  const t = Math.max(0, Math.min(1, amount));
+  const channel = (index: number) =>
+    Math.round(a[index] + (b[index] - a[index]) * t);
+  return `#${((channel(0) << 16) | (channel(1) << 8) | channel(2))
+    .toString(16)
+    .padStart(6, "0")}`;
+}
+
+/**
+ * The colour a headline accent should actually be drawn in.
+ *
+ * A brand accent is chosen for logos and buttons, not for 40px type over a
+ * photograph: a deep blue (#1a0ea4) all but vanishes on the hero. Rather than
+ * fight that with the scrim, the accent is tinted toward white until it clears
+ * the contrast floor against the scrim, so the coloured line still reads as the
+ * brand colour — just light enough to see.
+ */
+export function readableAccent(
+  color: string,
+  background: string,
+  minRatio = 4.5,
+): string {
+  if (!readChannels(color)) return "#ffffff";
+  if (contrastRatio(color, background) >= minRatio) return color;
+  for (let step = 1; step <= 8; step += 1) {
+    const candidate = mixHex(color, "#ffffff", (step / 8) * 0.9);
+    if (contrastRatio(candidate, background) >= minRatio) return candidate;
+  }
+  return "#ffffff";
+}
+
+/**
+ * The ink a coloured label should use on a given surface.
+ *
+ * Same idea as {@link readableAccent}, but it moves toward whichever end the
+ * surface calls for: white on a dark band, the flyers' dark ink on a light one.
+ * That is what keeps the gold QR URL legible when the flyer itself is gold —
+ * the label stays in the accent's family, just deep enough to read.
+ */
+export function readableInk(
+  color: string,
+  background: string,
+  minRatio = 3,
+): string {
+  // Whichever end of the scale actually wins on this background — a mid-tone
+  // like gold is "dark" by brightness yet dark ink still contrasts far better.
+  const target =
+    contrastRatio("#05091f", background) >= contrastRatio("#ffffff", background)
+      ? "#05091f"
+      : "#ffffff";
+  if (!readChannels(color)) return target;
+  if (contrastRatio(color, background) >= minRatio) return color;
+  for (let step = 1; step <= 8; step += 1) {
+    const candidate = mixHex(color, target, (step / 8) * 0.9);
+    if (contrastRatio(candidate, background) >= minRatio) return candidate;
+  }
+  return target;
+}
+
+/** Ink for text drawn on a theme surface (the flyer's header/footer bands). */
+function themeInk(hex: string): string {
+  return isLightSurface(hex) ? "#05091f" : "#ffffff";
+}
+
+/**
+ * Deepen a theme colour for use as a photographic scrim.
+ *
+ * `factor` multiplies each channel (0.6 = 60%), so the hue survives — an
+ * additive darken would drift a brand colour toward grey. An unparseable value
+ * falls back to the templates' navy rather than to black.
+ */
+export function darkenSurface(hex: string, factor: number): string {
+  const match = /^#?([0-9a-f]{6})$/i.exec((hex || "").trim());
+  if (!match) return "#0b1733";
+  const num = parseInt(match[1], 16);
+  const channel = (shift: number) =>
+    Math.max(0, Math.min(255, Math.round(((num >> shift) & 0xff) * factor)));
+  return `#${((channel(16) << 16) | (channel(8) << 8) | channel(0))
+    .toString(16)
+    .padStart(6, "0")}`;
 }
 
 function useFlyerHelpers(startDate: string, meetingTime?: string) {
@@ -635,12 +787,22 @@ function DarkFooter2({
   urlLine?: string;
 }) {
   const isSpanish = flyerLanguage === "es";
-  const isLight = bgColor === "#f3f3f3";
-  const barFill = isLight ? "#f3f3f3" : "#05091f";
-  const headingColor = isLight ? "#05091f" : "#ffffff";
+  // The band IS the theme: `bgColor` carries Primary / Secondary / Light / Dark,
+  // so the footer follows the plan's brand instead of a fixed navy.
+  const bandSurface = (bgColor || "").trim() || "#05091f";
+  const isLight = isLightSurface(bandSurface);
+  const barFill = bandSurface;
+  const headingColor = themeInk(bandSurface);
   const mutedColor = isLight ? "#3a3b47" : "#d9d7e0";
   const ruleColor = isLight ? "#9a97a8" : "#605d7a";
   const accentColor = "#ce8c2b";
+  /**
+   * The QR URL is gold by design. A gold flyer theme would swallow it, so the
+   * label steps away from the band only as far as it must to clear 3:1 —
+   * deepening on a gold band, lightening on a very dark one, so it always keeps
+   * the accent's family rather than snapping to plain white or black.
+   */
+  const urlColor = readableInk(accentColor, barFill, 3);
 
   const line1 = scanLine1 ?? (isSpanish ? "Escanee para explorar" : "Scan to explore");
   const line2 = scanLine2 ?? (isSpanish ? "su Centro de Beneficios." : "your Benefits Hub.");
@@ -753,12 +915,12 @@ function DarkFooter2({
         </text>
       )}
       {hasCompactUrl && (
-        <text x="232" y={compactUrlY} fontSize="15" fontWeight="500" fill={accentColor}>
+        <text x="232" y={compactUrlY} fontSize="15" fontWeight="500" fill={urlColor}>
           {compactUrlLine}
         </text>
       )}
       {hasUrl && (
-        <text x="232" y={urlY} fontSize="16" fontWeight="500" fill={accentColor}>
+        <text x="232" y={urlY} fontSize="16" fontWeight="500" fill={urlColor}>
           {displayUrl}
         </text>
       )}
@@ -1152,7 +1314,7 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
     headline, body, bgColor, startDate, planName, planLogo,
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl, flyerSubtitle,
     contactPhone, disclaimerText, flyerLanguage, additionalLogos,
-    showHelpLine, benefitsCategory, sid = "", svgCls,
+    showHelpLine, accentColor, benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
     benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.TopicalTemplate1;
@@ -1163,7 +1325,8 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
   const limitedBody = limits?.body ? body.slice(0, limits.body) : body;
 
   const NAVY = "#08091a";
-  const GOLD = "#ce8c2b";
+  // A brand theme moves the headline's coloured line to the plan's colour.
+  const GOLD = accentColor || "#ce8c2b";
   const CREAM = "#fdfdf9";
   const DIVIDER = "#605d7a";
   // Keep the disclosure inside the same 68px gutters used by the left column.
@@ -1177,15 +1340,53 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
   ).slice(0, 6);
 
   // Headline: honour explicit line breaks, then wrap each into the serif
-  // column. Only the final visible line is gold, mirroring the artwork.
+  // column — which ENDS at the hero photo, not at the page edge. A long
+  // headline steps its point size down until every line clears that edge, so
+  // text can never run underneath the photograph on the right.
   const limitedHeadline = limits?.headline
     ? (headline || "").slice(0, limits.headline)
     : headline || "";
-  const headlineLines = limitedHeadline
-    .split("\n")
-    .flatMap((line) => wrapSingleLine(line.trim(), 12))
-    .filter((line) => line.length > 0)
-    .slice(0, 3);
+  const HEADLINE_X = 68;
+  // Hero left edge (350) minus the left gutter, less a breathing gap.
+  const HEADLINE_MAX_W = 350 - HEADLINE_X - 20;
+  const HEADLINE_MAX_FONT = 54;
+  const HEADLINE_MIN_FONT = 24;
+  const HEADLINE_MAX_LINES = 3;
+  // Playfair Display's average advance is ~0.55em at these sizes; rounding up
+  // keeps the estimate on the safe side of the measurement.
+  const HEADLINE_CHAR_W = 0.55;
+
+  const fitHeadline = (): { font: number; lines: string[]; gap: number } => {
+    for (let font = HEADLINE_MAX_FONT; font >= HEADLINE_MIN_FONT; font -= 2) {
+      const charW = font * HEADLINE_CHAR_W;
+      const perLine = Math.max(6, Math.floor(HEADLINE_MAX_W / charW));
+      const lines = limitedHeadline
+        .split("\n")
+        .flatMap((line) => wrapSingleLine(line.trim(), perLine))
+        .filter((line) => line.length > 0);
+      const widest = lines.reduce((max, line) => Math.max(max, line.length * charW), 0);
+      if (lines.length <= HEADLINE_MAX_LINES && widest <= HEADLINE_MAX_W) {
+        return { font, lines, gap: Math.round(font * 0.96) };
+      }
+    }
+
+    // Even the smallest size needs more lines than the block allows: keep the
+    // three lines and clip each one so nothing can reach the photo.
+    const charW = HEADLINE_MIN_FONT * HEADLINE_CHAR_W;
+    const perLine = Math.max(6, Math.floor(HEADLINE_MAX_W / charW));
+    const lines = limitedHeadline
+      .split("\n")
+      .flatMap((line) => wrapSingleLine(line.trim(), perLine))
+      .filter((line) => line.length > 0)
+      .slice(0, HEADLINE_MAX_LINES)
+      .map((line) => line.slice(0, perLine).trimEnd());
+    return { font: HEADLINE_MIN_FONT, lines, gap: Math.round(HEADLINE_MIN_FONT * 0.96) };
+  };
+
+  const headlineFit = fitHeadline();
+  const headlineLines = headlineFit.lines;
+  const headlineFont = headlineFit.font;
+  const headlineLineGap = headlineFit.gap;
   // Only a genuine multi-line headline gets its last line in gold; a lone line
   // stays navy so an edited one-line flyer is not rendered entirely in gold.
   const goldLineIndex = headlineLines.length > 1 ? headlineLines.length - 1 : -1;
@@ -1249,7 +1450,7 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
         )}
       </g>
 
-      {/* Header logo band */}
+      {/* Header logo band — always on white, whatever the theme */}
       {resolvedPlanLogo ? (
         <image
           href={resolvedPlanLogo}
@@ -1287,17 +1488,18 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
         </>
       )}
 
-      {/* Headline — last line in gold */}
+      {/* Headline — sized to the text column, last line in gold */}
       {headlineLines.map((line, i) => (
         <text
           key={`hl-${i}`}
-          x="68"
-          y={199 + i * 52}
+          x={HEADLINE_X}
+          y={199 + i * headlineLineGap}
           fill={i === goldLineIndex ? GOLD : NAVY}
-          fontSize="54"
+          fontSize={headlineFont}
           fontWeight="500"
           letterSpacing="-0.5"
           fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
+          data-headline-fit={headlineFont}
         >
           {renderFormattedText(line)}
         </text>
@@ -1895,7 +2097,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl,
     meetingTime, meetingLocation, meetingType, meetingSessions,
     contactPhone, organizationLogo, additionalLogos, disclaimerText, flyerLanguage,
-    showHelpLine, benefitsCategory, sid = "", svgCls,
+    showHelpLine, accentColor, benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
     benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.MeetingTemplate2;
@@ -1906,6 +2108,36 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
   const NAVY = "#0b1733";
   const GOLD = "#bb995a";
   const WHITE = "#ffffff";
+  // Headline and subtitle accents follow a brand theme; chips stay gold.
+  const ACCENT = accentColor || GOLD;
+  /**
+   * The date badge and the session cards follow the flyer theme ITSELF — the
+   * colour the advisor picked (Primary / Secondary / Light / Dark) — not just
+   * the brand accent, so switching to Dark or Light moves them too.
+   */
+  const THEME_SURFACE = (bgColor || "").trim() || "#111111";
+  const BADGE_FILL = THEME_SURFACE;
+  const BADGE_INK = isLightSurface(BADGE_FILL) ? NAVY : "#ffffff";
+  /**
+   * Card accents are text on the white page, so a pale surface (Light) falls
+   * back to the flyer's navy ink rather than disappearing.
+   */
+  const CARD_ACCENT = accentColor || (isLightSurface(THEME_SURFACE) ? NAVY : THEME_SURFACE);
+  /**
+   * Hero scrim — always dark, because the headline's first line is white and a
+   * photograph is unpredictable. It is the flyer's own colour deepened (a light
+   * theme would wash the type out, so that one uses the template's navy).
+   */
+  const HERO_SCRIM = isLightSurface(THEME_SURFACE)
+    ? darkenSurface(NAVY, 0.9)
+    : darkenSurface(THEME_SURFACE, 0.62);
+  /**
+   * A brand accent is picked for buttons and logos, not for 40px type over a
+   * photo — a deep blue (#1a0ea4) is invisible there. Instead of fighting that
+   * with the scrim, the accent is tinted toward white until it clears 4.5:1
+   * against the scrim, so it stays recognisably the brand colour and reads.
+   */
+  const HERO_ACCENT = readableAccent(ACCENT, HERO_SCRIM);
 
   // Header: plan sponsor on the left, advisor logo + user logos on the right.
   const extraLogos = [organizationLogo, ...(additionalLogos ?? [])]
@@ -2058,9 +2290,9 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
           <rect x="0" y={HERO_Y} width={HERO_W} height={HERO_H} />
         </clipPath>
         <linearGradient id={`m2-overlay${sid}`} x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#000000" stopOpacity="0.55" />
-          <stop offset="55%" stopColor="#000000" stopOpacity="0.12" />
-          <stop offset="100%" stopColor="#000000" stopOpacity="0" />
+          <stop offset="0%" stopColor={HERO_SCRIM} stopOpacity="0.6" />
+          <stop offset="55%" stopColor={HERO_SCRIM} stopOpacity="0.14" />
+          <stop offset="100%" stopColor={HERO_SCRIM} stopOpacity="0" />
         </linearGradient>
       </defs>
 
@@ -2105,7 +2337,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
             key={`hero-line-${i}`}
             x="45"
             y={heroFirstBaseline + (i + 1) * heroLineGap}
-            fill={GOLD}
+            fill={HERO_ACCENT}
             fontSize="40"
             fontWeight="600"
             letterSpacing="-0.5"
@@ -2116,7 +2348,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
         ))}
       </g>
 
-      {/* Header logo band */}
+      {/* Header logo band — always on white, whatever the theme */}
       {resolvedPlanLogo ? (
         <image
           href={resolvedPlanLogo}
@@ -2152,9 +2384,17 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
         </>
       )}
 
-      {/* Gold date badge — one stacked date row per selected meeting date */}
+      {/* Date badge — wears the flyer theme, one stacked row per meeting date */}
       <g>
-        <rect x="452" y="294" width="124" height="143" fill={GOLD} />
+        <rect
+          x="452"
+          y="294"
+          width="124"
+          height="143"
+          fill={BADGE_FILL}
+          stroke={isLightSurface(BADGE_FILL) ? "#c9c9c9" : "none"}
+          strokeWidth="1"
+        />
         {stackedDates ? (
           <>
             {dateEntries.map((entry, i) => {
@@ -2180,21 +2420,21 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
                       opacity="0.5"
                     />
                   )}
-                  <text x="466" y={centerY + 3.5} fill={NAVY} fontSize={metaFont} fontWeight="800" letterSpacing="1">
+                  <text x="466" y={centerY + 3.5} fill={BADGE_INK} fontSize={metaFont} fontWeight="800" letterSpacing="1">
                     {entry.month}
                   </text>
                   <text
                     x="514"
                     y={centerY + dayFont * 0.35}
                     textAnchor="middle"
-                    fill={NAVY}
+                    fill={BADGE_INK}
                     fontSize={dayFont}
                     fontWeight="600"
                     fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
                   >
                     {entry.day}
                   </text>
-                  <text x="562" y={centerY + 3.5} textAnchor="end" fill={NAVY} fontSize={metaFont} fontWeight="800" letterSpacing="1">
+                  <text x="562" y={centerY + 3.5} textAnchor="end" fill={BADGE_INK} fontSize={metaFont} fontWeight="800" letterSpacing="1">
                     {entry.weekdayShort}
                   </text>
                 </g>
@@ -2203,14 +2443,14 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
           </>
         ) : (
           <>
-            <text x="514" y="321" textAnchor="middle" fill={NAVY} fontSize="20" fontWeight="800" letterSpacing="2">
+            <text x="514" y="321" textAnchor="middle" fill={BADGE_INK} fontSize="20" fontWeight="800" letterSpacing="2">
               {singleBadge.month}
             </text>
             <text
               x="514"
               y={singleBadge.day.length > 2 ? 392 : 398}
               textAnchor="middle"
-              fill={NAVY}
+              fill={BADGE_INK}
               fontSize={singleBadge.day.length > 2 ? 44 : 72}
               fontWeight="600"
               fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
@@ -2221,7 +2461,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
               x="514"
               y="424"
               textAnchor="middle"
-              fill={NAVY}
+              fill={BADGE_INK}
               fontSize={singleWeekdayFont}
               fontWeight="800"
               letterSpacing={singleWeekdaySpacing}
@@ -2233,16 +2473,17 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
       </g>
 
       {/* Details block */}
-      <text x="40" y="406" fill={GOLD} fontSize="12.5" fontWeight="700" letterSpacing="2.2">
+      <text x="40" y="406" fill={ACCENT} fontSize="12.5" fontWeight="700" letterSpacing="2.2">
         {renderFormattedText(eyebrow)}
       </text>
       <text x="40" y="433" fill={NAVY} fontSize="26" fontWeight="800" letterSpacing="-0.3">
         {timeTitle}
       </text>
-      {/* Location row — the meeting's benefit category sits to its left */}
+      {/* Location row — the meeting's benefit category sits to its left,
+          painted in the flyer theme rather than the template's gold. */}
       <text x="40" y="458" fill="#2a3140" fontSize="16.5" fontWeight="500">
         {singleBenefit && (
-          <tspan fill={GOLD} fontWeight="700" fontSize="12" letterSpacing="1">
+          <tspan fill={CARD_ACCENT} fontWeight="700" fontSize="12" letterSpacing="1">
             {singleBenefit.toUpperCase()}
           </tspan>
         )}
@@ -2285,13 +2526,14 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
                   height="64"
                   rx="7"
                   fill="none"
-                  stroke={GOLD}
+                  stroke={CARD_ACCENT}
                   strokeWidth="1.2"
                 />
-                <text x={cardX + 10} y="493" fill={GOLD} fontSize="9" fontWeight="700" letterSpacing="1">
+                {/* The session label and its date carry the theme colour. */}
+                <text x={cardX + 10} y="493" fill={CARD_ACCENT} fontSize="9" fontWeight="700" letterSpacing="1">
                   {truncateText(label.toUpperCase(), compact ? 14 : 20)}
                 </text>
-                <text x={cardX + 10} y="505" fill={GOLD} fontSize={compact ? 7.5 : 8.5} fontWeight="700" letterSpacing="0.8">
+                <text x={cardX + 10} y="505" fill={CARD_ACCENT} fontSize={compact ? 7.5 : 8.5} fontWeight="700" letterSpacing="0.8">
                   {truncateText(
                     (() => {
                       const d = toDateParts(session.date || startDate);
@@ -2303,11 +2545,12 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
                 <text x={cardX + 10} y="519" fill={NAVY} fontSize={compact ? 11 : 13} fontWeight="800">
                   {truncateText(session.time || (isEs ? "Hora por confirmar" : "Time TBD"), compact ? 16 : 20)}
                 </text>
-                {/* Location row — the card's benefit category sits to its left */}
+                {/* Location row — the card's benefit category sits to its
+                    left, painted in the flyer theme. */}
                 <text x={cardX + 10} y="533" fill="#39404d" fontSize={compact ? 8.5 : 10}>
                   {benefit && (
                     <tspan
-                      fill={NAVY}
+                      fill={CARD_ACCENT}
                       fontWeight="700"
                       fontSize={compact ? 6.5 : 8}
                       letterSpacing={compact ? "0" : "0.4"}
@@ -2412,7 +2655,7 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl,
     meetingTime, meetingLocation, meetingSessions,
     contactPhone, organizationLogo, additionalLogos, disclaimerText, flyerLanguage,
-    showHelpLine, benefitsCategory, sid = "", svgCls,
+    showHelpLine, accentColor, benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
     benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.MeetingTemplate3;
@@ -2423,6 +2666,8 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
   const NAVY = "#08091a";
   const GOLD = "#c88828";
   const WHITE = "#ffffff";
+  // Headline + subtitle accents follow a brand theme; badges and chips stay gold.
+  const ACCENT = accentColor || GOLD;
 
   // Header: plan sponsor on the left, advisor/carrier logos on the right.
   const extraLogos = [organizationLogo, ...(additionalLogos ?? [])]
@@ -2576,7 +2821,7 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
         />
       </g>
 
-      {/* Header logo band */}
+      {/* Header logo band — always on white, whatever the theme */}
       {resolvedPlanLogo ? (
         <image
           href={resolvedPlanLogo}
@@ -2623,7 +2868,7 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
       >
         <tspan fill={NAVY}>{firstLineHasLabel ? joinLabel : firstHeadlineLine}</tspan>
         {firstLineEvent && (
-          <tspan fill={GOLD} dx="8">{firstLineEvent}</tspan>
+          <tspan fill={ACCENT} dx="8">{firstLineEvent}</tspan>
         )}
       </text>
       {headlineLines.slice(1).map((line, i) => (
@@ -2631,7 +2876,7 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
           key={`hl-${i}`}
           x="34"
           y={HEADLINE_Y + (i + 1) * HEADLINE_LINE_GAP}
-          fill={GOLD}
+          fill={ACCENT}
           fontSize="34"
           fontWeight="500"
           letterSpacing="-0.3"

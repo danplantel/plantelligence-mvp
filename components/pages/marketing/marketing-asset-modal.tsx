@@ -316,6 +316,79 @@ const MAX_FLYER_MEETINGS = 4;
 /** Default footer contact number (digits); clearing the field hides the line. */
 const DEFAULT_CONTACT_PHONE = "8777573263";
 
+/**
+ * The themes a flyer can wear — the plan's two brand colours, light, dark, or
+ * any colour the advisor picks themselves.
+ */
+type FlyerThemeId = "primary" | "secondary" | "light" | "dark" | "custom";
+
+/** The neutral presets; Custom is rendered separately with its own picker. */
+const FLYER_THEME_PRESETS: { id: FlyerThemeId; label: string; value: string }[] = [
+  { id: "primary", label: "Primary", value: "" },
+  { id: "secondary", label: "Secondary", value: "" },
+  { id: "light", label: "Light", value: "#f3f3f3" },
+  { id: "dark", label: "Dark", value: "#111111" },
+  { id: "custom", label: "Custom", value: "" },
+];
+
+/** A sensible starting point for the Custom picker — the product teal. */
+const DEFAULT_CUSTOM_THEME = "#23919c";
+
+/**
+ * The theme options, resolved against the plan's brand colours.
+ *
+ * Primary / Secondary paint the flyer with the plan's own palette; Light and
+ * Dark are the neutral surfaces the templates were designed around; Custom
+ * carries whatever hex the advisor picked. A plan with no brand colour still
+ * gets a usable swatch rather than a disabled button.
+ */
+function flyerThemeOptions(
+  primary?: string,
+  secondary?: string,
+  custom?: string,
+) {
+  return FLYER_THEME_PRESETS.map((preset) => ({
+    ...preset,
+    value:
+      preset.id === "primary"
+        ? primary || DEFAULT_CUSTOM_THEME
+        : preset.id === "secondary"
+          ? secondary || "#6b7280"
+          : preset.id === "custom"
+            ? custom || DEFAULT_CUSTOM_THEME
+            : preset.value,
+  }));
+}
+
+/**
+ * Which theme a flyer was built with.
+ *
+ * Rows saved before themes existed only carry `bgColor`, so the choice is
+ * recovered by matching that colour against the plan's palette. Anything else
+ * (including a template's own navy default) reads as Dark.
+ */
+function deriveFlyerTheme(
+  theme: unknown,
+  color: string,
+  primary?: string,
+  secondary?: string,
+): FlyerThemeId {
+  if (
+    theme === "primary" ||
+    theme === "secondary" ||
+    theme === "light" ||
+    theme === "dark" ||
+    theme === "custom"
+  ) {
+    return theme;
+  }
+  const value = (color || "").toLowerCase();
+  if (value === "#f3f3f3") return "light";
+  if (primary && value === primary.toLowerCase()) return "primary";
+  if (secondary && value === secondary.toLowerCase()) return "secondary";
+  return "dark";
+}
+
 /** Destination image region (width × height) for each template's custom flyer image. */
 const FLYER_IMAGE_REGIONS: Record<string, { width: number; height: number }> = {
   TopicalTemplate1: { width: 262, height: 382 },
@@ -397,6 +470,10 @@ export default function MarketingAssetModal({
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [bgColor, setBgColor] = useState("#23919c");
+  /** The flyer theme: its colour drives every themed band (header and footer). */
+  const [flyerTheme, setFlyerTheme] = useState<FlyerThemeId>("dark");
+  /** The hex behind the Custom theme, kept while the advisor previews others. */
+  const [flyerCustomTheme, setFlyerCustomTheme] = useState(DEFAULT_CUSTOM_THEME);
   const [ctaText, setCtaText] = useState("");
 
   // Flyer-specific
@@ -612,6 +689,21 @@ export default function MarketingAssetModal({
   );
   /** The flyer's own copy is Spanish, so the badge offers English instead. */
   const isFlyerSpanish = flyerLanguage === "es";
+  /** Primary / Secondary / Light / Dark / Custom, resolved for this plan. */
+  const themeOptions = useMemo(
+    () => flyerThemeOptions(planBrandColor, planSecondaryColor, flyerCustomTheme),
+    [planBrandColor, planSecondaryColor, flyerCustomTheme],
+  );
+  /**
+   * The colour the headline and subtitle accents wear. Only the brand themes
+   * supply one — Light and Dark keep the templates' own gold.
+   */
+  const themeAccent = useMemo(() => {
+    if (flyerTheme === "primary") return themeOptions[0].value;
+    if (flyerTheme === "secondary") return themeOptions[1].value;
+    if (flyerTheme === "custom") return flyerCustomTheme;
+    return undefined;
+  }, [flyerTheme, themeOptions, flyerCustomTheme]);
 
   // Per-template copy limits (TopicalTemplate1 starts with 30/30/125).
   const flyerCharLimits =
@@ -739,9 +831,12 @@ export default function MarketingAssetModal({
     setHeadline(processText(defaults.headline));
     setFlyerSubtitle(processText(defaults.subtitle));
     setBody(processText(defaults.body));
-    // The editorial template opens on its signature navy footer.
-    if (flyerTemplate === "TopicalTemplate1") setBgColor("#05091f");
-  }, [flyerTemplate, atEditorStep, flyerMode, flyerLanguage, editingAsset]);
+    // The editorial template opens on its signature navy footer — but never
+    // over a theme the advisor picked.
+    if (flyerTemplate === "TopicalTemplate1" && flyerTheme === "dark") {
+      setBgColor("#05091f");
+    }
+  }, [flyerTemplate, atEditorStep, flyerMode, flyerLanguage, flyerTheme, editingAsset]);
 
   useEffect(() => {
     // A wider preview is a session preference, not part of the record — every
@@ -818,6 +913,18 @@ export default function MarketingAssetModal({
         setFlyerTemplate(savedTemplate);
         setFlyerLanguage((d.flyerLanguage as "en" | "es") || "en");
         setFlyerSpanishHelp(Boolean(d.flyerSpanishHelp));
+        const restoredTheme = deriveFlyerTheme(
+          d.flyerTheme,
+          (editingAsset.bgColor as string) || "",
+          planBrandColor,
+          planSecondaryColor,
+        );
+        setFlyerTheme(restoredTheme);
+        if (restoredTheme === "custom") {
+          setFlyerCustomTheme(
+            (editingAsset.bgColor as string) || DEFAULT_CUSTOM_THEME,
+          );
+        }
         setFlyerCategory((d.flyerCategory as string) || "");
         setMeetingTime((d.meetingTime as string) || "");
         setMeetingLocation((d.meetingLocation as string) || "");
@@ -873,6 +980,8 @@ export default function MarketingAssetModal({
       setFlyerTemplate("MeetingTemplate1");
       setFlyerLanguage("en");
       setFlyerSpanishHelp(false);
+      setFlyerTheme("dark");
+      setFlyerCustomTheme(DEFAULT_CUSTOM_THEME);
       setDisclaimerText(DEFAULT_DISCLAIMER);
       setShowEveryVisit(false);
       setPopupPages(["all"]);
@@ -909,6 +1018,7 @@ export default function MarketingAssetModal({
         flyerCategory,
         flyerLanguage,
         flyerSpanishHelp,
+        flyerTheme,
         headline,
         body,
         flyerSubtitle,
@@ -951,6 +1061,7 @@ export default function MarketingAssetModal({
       flyerCategory,
       flyerLanguage,
       flyerSpanishHelp,
+      flyerTheme,
       headline,
       body,
       flyerSubtitle,
@@ -1437,6 +1548,10 @@ export default function MarketingAssetModal({
       // portal preview.
       data.flyerLanguage = flyerLanguage;
       data.flyerSpanishHelp = flyerSpanishHelp;
+      data.flyerTheme = flyerTheme;
+      // The resolved accent travels with the flyer: the list's PDF export only
+      // has the saved record, not the plan's palette.
+      data.flyerAccent = themeAccent || null;
       data.disclaimerText = disclaimerText
         ? disclaimerText.slice(0, flyerDisclaimerMax)
         : null;
@@ -1854,6 +1969,7 @@ export default function MarketingAssetModal({
                             flyerTemplate={name as FlyerTemplateId}
                             flyerLanguage={flyerLanguage}
                             showHelpLine={flyerSpanishHelp}
+                            accentColor={themeAccent}
                             idSuffix={name}
                             className="w-full h-auto"
                           />
@@ -1905,6 +2021,7 @@ export default function MarketingAssetModal({
                       flyerTemplate: templateId as FlyerTemplateId,
                       flyerLanguage,
                       showHelpLine: flyerSpanishHelp,
+                      accentColor: themeAccent,
                       sid: templateId,
                       svgCls: "w-full h-auto",
                     };
@@ -2364,33 +2481,70 @@ export default function MarketingAssetModal({
         </div>
       )}
 
-      {/* Flyer: Footer Color */}
+      {/* Flyer: Theme — one colour for the whole flyer's bands, presets or custom */}
       {atEditorStep && !noFlyerTemplates && (
         <div className="space-y-1.5">
-          <Label>Footer color</Label>
-          <div className="flex gap-2">
-            {[
-              { label: "Dark", value: "#111111" },
-              { label: "Light", value: "#f3f3f3" },
-            ].map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                onClick={() => setBgColor(option.value)}
-                className={cn(
-                  "flex-1 rounded-lg border-2 px-3 py-2 text-sm font-medium transition-all",
-                  bgColor === option.value
-                    ? "border-gray-900 ring-2 ring-gray-900/20 dark:border-white dark:ring-white/30"
-                    : "border-gray-200 hover:border-gray-400 dark:border-gray-700 dark:hover:border-gray-500"
-                )}
-              >
-                <span
-                  className="block h-5 w-full rounded mb-1"
-                  style={{ background: option.value }}
+          <Label>Flyer theme</Label>
+          <p className="text-[11px] text-muted-foreground">
+            Themes the flyer&rsquo;s footer. Primary and Secondary use this plan&rsquo;s
+            brand colours, Custom takes any colour; the logo header stays white.
+          </p>
+          <div className="space-y-2" role="radiogroup" aria-label="Flyer theme">
+            {/* Five across: the four presets and Custom, which reveals its
+                picker underneath once chosen. */}
+            <div className="grid grid-cols-5 gap-2">
+              {themeOptions.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={flyerTheme === option.id}
+                  onClick={() => {
+                    setFlyerTheme(option.id);
+                    setBgColor(
+                      option.id === "custom" ? flyerCustomTheme : option.value,
+                    );
+                  }}
+                  className={cn(
+                    "rounded-lg border-2 px-1.5 py-2 text-sm font-medium transition-all",
+                    flyerTheme === option.id
+                      ? "border-gray-900 ring-2 ring-gray-900/20 dark:border-white dark:ring-white/30"
+                      : "border-gray-200 hover:border-gray-400 dark:border-gray-700 dark:hover:border-gray-500"
+                  )}
+                >
+                  <span
+                    className="block h-5 w-full rounded mb-1 border border-black/10"
+                    style={{
+                      background:
+                        option.id === "custom" ? flyerCustomTheme : option.value,
+                    }}
+                  />
+                  <span className="text-[11px]">{option.label}</span>
+                </button>
+              ))}
+            </div>
+
+            {/* Custom's own picker — only while Custom is the chosen theme,
+                right-aligned under the five-across row. */}
+            {flyerTheme === "custom" && (
+              <div className="flex items-center justify-end gap-2">
+                <input
+                  type="color"
+                  aria-label="Custom theme colour"
+                  value={flyerCustomTheme}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setFlyerCustomTheme(next);
+                    setFlyerTheme("custom");
+                    setBgColor(next);
+                  }}
+                  className="h-9 w-12 cursor-pointer rounded border border-gray-300 bg-transparent p-0.5 dark:border-gray-600"
                 />
-                <span className="text-xs">{option.label}</span>
-              </button>
-            ))}
+                <span className="text-[11px] font-mono uppercase text-muted-foreground">
+                  {flyerCustomTheme}
+                </span>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -3128,6 +3282,7 @@ export default function MarketingAssetModal({
                         flyerTemplate={flyerTemplate}
                         flyerLanguage={flyerLanguage}
                         showHelpLine={flyerSpanishHelp}
+                        accentColor={themeAccent}
                         contactPhone={contactPhone}
                         noticeType={noticeType}
                         countdownTarget={countdownTarget}
@@ -3172,6 +3327,7 @@ export default function MarketingAssetModal({
                   flyerTemplate={flyerTemplate}
                   flyerLanguage={flyerLanguage}
                   showHelpLine={flyerSpanishHelp}
+                  accentColor={themeAccent}
                   contactPhone={contactPhone}
                   noticeType={noticeType}
                   countdownTarget={countdownTarget}
@@ -3746,6 +3902,7 @@ function PreviewPane({
   flyerTemplate,
   flyerLanguage,
   showHelpLine,
+  accentColor,
   contactPhone,
   noticeType,
   countdownTarget,
@@ -3784,6 +3941,8 @@ function PreviewPane({
   flyerLanguage?: "en" | "es";
   /** Prints the help-line badge (the other language) in supported footers. */
   showHelpLine?: boolean;
+  /** Brand accent for headline/subtitle text (undefined on Light/Dark). */
+  accentColor?: string;
   /** Footer contact phone; an empty string hides the footer's contact line. */
   contactPhone?: string;
   noticeType?: "text" | "countdown";
@@ -3912,6 +4071,7 @@ function PreviewPane({
           flyerTemplate={flyerTemplate as FlyerTemplateId}
           flyerLanguage={flyerLanguage}
           showHelpLine={showHelpLine}
+          accentColor={accentColor}
           contactPhone={contactPhone}
         />
       );
