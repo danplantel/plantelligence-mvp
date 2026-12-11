@@ -95,6 +95,11 @@ vi.mock("../flyer-templates", () => ({
     "MeetingTemplate2",
     "MeetingTemplate3",
   ],
+  FLYER_TEMPLATES_WITH_HEADER_LOGOS: [
+    "TopicalTemplate1",
+    "MeetingTemplate2",
+    "MeetingTemplate3",
+  ],
 }));
 
 vi.mock("@/components/ui/dialog", () => ({
@@ -432,6 +437,83 @@ describe("MarketingAssetModal", () => {
       theme.compareDocumentPosition(imageLabel) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+
+  it("offers additional header logos above the custom header image", () => {
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-7",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Open Enrollment",
+        body: "Body",
+        data: {
+          flyerTemplate: "MeetingTemplate2",
+          flyerCategory: "Retirement",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+
+    const logos = screen.getByText(/Additional header logos/, { selector: "label" });
+    const imageLabel = screen.getByText(/Custom header image/, { selector: "label" });
+    // The band's logos are chosen before its artwork.
+    expect(
+      logos.compareDocumentPosition(imageLabel) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it.each([
+    "TopicalTemplate1",
+    "MeetingTemplate2",
+    "MeetingTemplate3",
+  ])("offers the logo band section on %s", (flyerTemplate) => {
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: `flyer-${flyerTemplate}`,
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Open Enrollment",
+        body: "Body",
+        data: {
+          flyerTemplate,
+          flyerCategory: "Retirement",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+
+    expect(
+      screen.getByText(/Additional header logos/, { selector: "label" }),
+    ).toBeInTheDocument();
+  });
+
+  it("hides the logo band section on a template without one", () => {
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-8",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Open Enrollment",
+        body: "Body",
+        data: {
+          flyerTemplate: "TopicalTemplate2",
+          flyerCategory: "Retirement",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+
+    expect(
+      screen.queryByText(/Additional header logos/, { selector: "label" }),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps the subtitle field for a template that prints one", () => {

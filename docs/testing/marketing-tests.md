@@ -65,8 +65,8 @@ The remaining live journeys worth adding once fixtures exist: create → preview
 | 5 | `lib/__tests__/marketing-flyer-ai.test.ts` | 7 | Deterministic fallback, OpenAI success/errors, model selection |
 | 6 | `lib/__tests__/marketing-render-flyer.test.ts` | 4 | Server-side PDF/PNG rendering, brand colors, QR size, wrapping |
 | 7 | `lib/__tests__/marketing-flyer-pdf.test.ts` | 10 | SVG builder, logo/color fallbacks, QR inlining and failure paths |
-| 8 | `components/pages/marketing/__tests__/marketing-asset-modal.test.tsx` | 40 | Flyer step jump, theme picker (presets, Custom + colour picker, brand accent) above the image upload, meeting-headline default, subtitle field gating, language row + help-line checkbox, portal-notice picker/element, validation, top-banner update, preview-only actions |
-| 9 | `components/pages/marketing/__tests__/flyer-templates.test.tsx` | 83 | Shared text/body helpers, thumbnails, router, Topical/Meeting templates, QR and logo paths, the help-line badge, the flyer theme (bands, accents, date badge, session cards, Session labels, benefit category, hero scrim, QR URL), footer copy wrapping, the headline fit, verbatim headlines and the last-two-word accent |
+| 8 | `components/pages/marketing/__tests__/marketing-asset-modal.test.tsx` | 47 | Flyer step jump, theme picker (presets, Custom + colour picker, brand accent) above the logo band + image upload, additional header logos for every logo-band template (and above the custom header image), meeting-headline default and its Spanish swap on language change, subtitle field gating, language row + help-line checkbox, portal-notice picker/element, validation, top-banner update, preview-only actions |
+| 9 | `components/pages/marketing/__tests__/flyer-templates.test.tsx` | 84 | Shared text/body helpers, thumbnails, router, Topical/Meeting templates, QR and logo paths, the help-line badge, the logo-band template list and its blank-by-default slots (the org logo is never seeded in), the flyer theme (bands, accents, date badge, session cards, Session labels, benefit category, hero scrim, QR URL), footer copy wrapping, the headline fit, verbatim headlines and the last-two-word accent |
 | 10 | `components/pages/marketing/__tests__/flyer-image-position-editor.test.tsx` | 11 | Placeholder/reset, drag math, clamping, pointer lifecycle, aspect-ratio canvas |
 
 ## Unit test inventory
@@ -200,13 +200,15 @@ Real `NextRequest` objects, mocked `next-auth`, `@/lib/prisma`, `resolvePlanAcce
 - offers the plan's flyer themes (Primary / Secondary / Light / Dark) and repaints the preview when one is chosen.
 - offers a Custom theme in the five-across row, with its colour picker appearing below (right-aligned) only while Custom is selected, and drives the band colour + headline accent from it.
 - hands the brand accent to the preview for Primary / Secondary only, leaving Light and Dark on the template's gold.
+- puts Additional header logos above the custom header image, offers the section to every template whose white band prints extra logos (TopicalTemplate1, MeetingTemplate2/3), and hides it on a template with no logo row (TopicalTemplate2).
 - starts the Language row at the left edge of the editor step, with the help-line checkbox at its end.
 - offers the help line only for the templates whose footer can print it.
+- trades an untouched meeting headline for its Spanish twin when the flyer switches to Español ("Join Us for Open Enrollment" → "Acompáñenos a Inscripción Abierta") and back on English, while leaving a headline the advisor rewrote exactly as typed.
 - prints **Ayuda en español** once ticked, and flips to **Listen in English** / "Add English help line" when the flyer's own copy is Spanish.
 
 ### `components/pages/marketing/__tests__/flyer-templates.test.tsx`
 
-**Shared helpers** — truncation, color adjustment, template categories, bullet detection, body segmentation, single-line wrapping, plain/bold/color `tspan` rendering, bullet parts, max-line cap.
+**Shared helpers** — truncation, color adjustment, template categories, the logo-band template list (`FLYER_TEMPLATES_WITH_HEADER_LOGOS`), bullet detection, body segmentation, single-line wrapping, plain/bold/color `tspan` rendering, bullet parts, max-line cap.
 
 **`TemplateThumbnail`** — an SVG for each known template, nothing for unknown ids.
 
@@ -215,6 +217,8 @@ Real `NextRequest` objects, mocked `next-auth`, `@/lib/prisma`, `resolvePlanAcce
 **`TopicalTemplate1`** — uppercase/truncated headline, default body copy, custom hero image, user bullets, inline QR data URL, QR-service fallback, dashed QR placeholder, footer logo preference, Spanish labels, custom disclosure.
 
 **`MeetingTemplate1`** — date/time/location formatting, TBD fallbacks, default vs custom hero image.
+
+**Logo band (`MeetingTemplate2` / `MeetingTemplate3`)** — the white band prints the plan sponsor's mark on the left and then **only** the logos the advisor added through Additional header logos; the organization's own logo is never seeded into a slot, so an untouched flyer shows an empty right side (no divider) until one is uploaded.
 
 **Help-line badge** — only the `DarkFooter2` templates list it; the badge prints "Ayuda en español" on an English flyer and "Listen in English" on a Spanish one, without switching the flyer's own copy; a compact `DarkFooter` template never prints it.
 
@@ -229,6 +233,8 @@ Real `NextRequest` objects, mocked `next-auth`, `@/lib/prisma`, `resolvePlanAcce
 **Session labels + headline fit (`MeetingTemplate3`)** — the per-session "SESSION n" labels follow the flyer theme (accent on brand themes, the theme surface otherwise, navy on Light); the serif headline uses `fitHeadlineLines` so a long event name shrinks (34 → 18px) instead of running past the gutters.
 
 **Headlines are verbatim** — MeetingTemplate2/3 print exactly what the advisor typed (the default happens to be "Join Us for Open Enrollment"); neither adds a prefix. Only an empty headline falls back to the static "Join Us for" / "Acompáñenos a" so the flyer never prints blank. `splitHeadlineEmphasis` highlights the **last two words** in the accent (navy/white lead), preserving the wrap. MeetingTemplate3 has no subtitle slot, so Step 4 hides its Subtitle field and skips its required check.
+
+**Language follows the defaults** — meeting flyers seed their fields from the selected meeting, so the topical defaults effect skips them. `handleFlyerLanguageChange` closes that gap: if a field still holds the *previous* language's sample copy (headline, subtitle or body), it is replaced with the new language's twin — "Join Us for Open Enrollment" ↔ "Acompáñenos a Inscripción Abierta" — and anything the advisor typed is never touched. The meeting's seeded subtitle is also language-aware ("Acompáñenos a esta importante sesión" on a Spanish flyer).
 
 **Headline fit (`TopicalTemplate1`)** — the headline's text column ends at the hero photograph (x=350), so a long headline steps its point size down from 54 until every line fits; the fallback clips at the 24px floor, so text can never run under the photo. `data-headline-fit` exposes the chosen size.
 

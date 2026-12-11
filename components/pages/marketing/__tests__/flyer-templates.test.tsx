@@ -9,6 +9,7 @@ vi.mock("@/hooks/useBrandingImageUrl", () => ({
 import {
   FLYER_TEMPLATE_BENEFITS_CATEGORY,
   FLYER_TEMPLATE_CHAR_LIMITS,
+  FLYER_TEMPLATES_WITH_HEADER_LOGOS,
   FLYER_TEMPLATES_WITH_HELP_LINE,
   FlyerPreview,
   MeetingTemplate1,
@@ -272,6 +273,16 @@ describe("flyer template shared helpers", () => {
       MeetingTemplate2: "Retirement",
       MeetingTemplate3: "Retirement",
     });
+  });
+
+  it("declares the templates whose header band takes extra logos", () => {
+    // These render `AdditionalLogo` beside the plan sponsor's mark, so the
+    // editor can offer the "Additional header logos" section for them.
+    expect(FLYER_TEMPLATES_WITH_HEADER_LOGOS).toEqual([
+      "TopicalTemplate1",
+      "MeetingTemplate2",
+      "MeetingTemplate3",
+    ]);
   });
 
   it("detects user bullet markers only for dash-prefixed lines", () => {
@@ -897,7 +908,7 @@ describe("MeetingTemplate2", () => {
     expect(text).toContain("TUE \u00b7 MAY 11");
   });
 
-  it("uses the supplied logos for the header band and labels each card", () => {
+  it("uses the added logos for the header band and labels each card", () => {
     const { container } = render(
       <MeetingTemplate2
         {...baseProps}
@@ -916,9 +927,11 @@ describe("MeetingTemplate2", () => {
     expect(
       container.querySelector('image[href="https://cdn.example/plan.png"]'),
     ).toBeInTheDocument();
+    // The band starts blank — the organization's own mark is not seeded in as
+    // a lone "additional" logo; only what the advisor adds beside it prints.
     expect(
       container.querySelector('image[href="https://cdn.example/advisor.png"]'),
-    ).toBeInTheDocument();
+    ).not.toBeInTheDocument();
     expect(
       container.querySelector('image[href="https://cdn.example/carrier.png"]'),
     ).toBeInTheDocument();
@@ -1047,7 +1060,7 @@ describe("MeetingTemplate3", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("puts the plan and advisor logos in the top band", () => {
+  it("puts the plan logo and only the added logos in the top band", () => {
     const { container } = render(
       <MeetingTemplate3
         {...baseProps}
@@ -1058,11 +1071,15 @@ describe("MeetingTemplate3", () => {
       />,
     );
 
-    for (const name of ["plan", "advisor", "carrier"]) {
+    for (const name of ["plan", "carrier"]) {
       expect(
         container.querySelector(`image[href="https://cdn.example/${name}.png"]`),
       ).toBeInTheDocument();
     }
+    // The organization's own mark does not occupy a slot by default.
+    expect(
+      container.querySelector('image[href="https://cdn.example/advisor.png"]'),
+    ).not.toBeInTheDocument();
   });
 
   it("lays the selected meetings out in a grid, each with its category", () => {

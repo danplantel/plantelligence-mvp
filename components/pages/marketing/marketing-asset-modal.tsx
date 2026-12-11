@@ -46,6 +46,7 @@ import {
   FlyerPreview,
   FLYER_TEMPLATE_BENEFITS_CATEGORY,
   FLYER_TEMPLATE_CHAR_LIMITS,
+  FLYER_TEMPLATES_WITH_HEADER_LOGOS,
   FLYER_TEMPLATES_WITH_HELP_LINE,
   TopicalTemplate1,
   TopicalTemplate2,
@@ -807,6 +808,12 @@ export default function MarketingAssetModal({
     atEditorStep &&
     !noFlyerTemplates &&
     CUSTOM_FLYER_IMAGE_TEMPLATES.includes(flyerTemplate);
+
+  /** Whether the current template's logo band can host extra header logos. */
+  const showAdditionalLogos =
+    atEditorStep &&
+    !noFlyerTemplates &&
+    FLYER_TEMPLATES_WITH_HEADER_LOGOS.includes(flyerTemplate as FlyerTemplateId);
 
   /** Aspect ratio (width / height) of the destination flyer image region for the selected template. */
   const flyerImageAspectRatio = useMemo(() => {
@@ -2299,7 +2306,66 @@ export default function MarketingAssetModal({
         </div>
       )}
 
-      {/* Flyer: Custom header image (optional) — TopicalTemplate3 / TopicalTemplate4 */}
+      {/* Flyer: Additional header logos — the templates with a wide white logo
+          band (TopicalTemplate1, MeetingTemplate2/3) take up to three logos
+          (divider auto-appears). Sits above the custom header image so the band's
+          contents are set before its artwork. */}
+      {showAdditionalLogos && (
+        <div className="space-y-2">
+          <Label>
+            Additional header logos
+            <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">(optional · up to 3)</span>
+          </Label>
+          <div className="grid grid-cols-3 gap-2">
+            {[0, 1, 2].map((slot) => {
+              const logo = additionalLogos[slot];
+              return (
+                <div
+                  key={slot}
+                  className="flex h-16 flex-col items-center justify-center gap-1 rounded-md border border-dashed bg-muted/40 p-1"
+                >
+                  {logo ? (
+                    <>
+                      <img src={logo} alt={`Additional logo ${slot + 1}`} className="h-9 w-full object-contain" />
+                      <button
+                        type="button"
+                        className="text-[10px] font-medium text-red-500 hover:underline"
+                        onClick={() => removeAdditionalLogo(slot)}
+                      >
+                        Remove
+                      </button>
+                    </>
+                  ) : slot === additionalLogos.length ? (
+                    <button
+                      type="button"
+                      className="flex h-full w-full flex-col items-center justify-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors"
+                      onClick={() => addLogoInputRef.current?.click()}
+                    >
+                      <ImageIcon className="h-4 w-4" />
+                      Add logo
+                    </button>
+                  ) : (
+                    <span className="text-[10px] text-muted-foreground/60">Empty</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            The plan sponsor logo sits on the left. A divider appears automatically once you add a logo here.
+          </p>
+          <input
+            ref={addLogoInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={handleAddLogoChange}
+          />
+        </div>
+      )}
+
+      {/* Flyer: Custom header image (optional) — one of the templates with a
+          hero artwork slot. */}
       {showCustomImage && (
         <div className="space-y-1.5">
           <Label htmlFor="flyer-image">
@@ -2363,61 +2429,6 @@ export default function MarketingAssetModal({
               />
             </div>
           )}
-        </div>
-      )}
-
-      {/* Flyer: Additional header logos (TopicalTemplate1) — up to 3, divider auto-appears */}
-      {atEditorStep && !noFlyerTemplates && flyerTemplate === "TopicalTemplate1" && (
-        <div className="space-y-2">
-          <Label>
-            Additional header logos
-            <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">(optional · up to 3)</span>
-          </Label>
-          <div className="grid grid-cols-3 gap-2">
-            {[0, 1, 2].map((slot) => {
-              const logo = additionalLogos[slot];
-              return (
-                <div
-                  key={slot}
-                  className="flex h-16 flex-col items-center justify-center gap-1 rounded-md border border-dashed bg-muted/40 p-1"
-                >
-                  {logo ? (
-                    <>
-                      <img src={logo} alt={`Additional logo ${slot + 1}`} className="h-9 w-full object-contain" />
-                      <button
-                        type="button"
-                        className="text-[10px] font-medium text-red-500 hover:underline"
-                        onClick={() => removeAdditionalLogo(slot)}
-                      >
-                        Remove
-                      </button>
-                    </>
-                  ) : slot === additionalLogos.length ? (
-                    <button
-                      type="button"
-                      className="flex h-full w-full flex-col items-center justify-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors"
-                      onClick={() => addLogoInputRef.current?.click()}
-                    >
-                      <ImageIcon className="h-4 w-4" />
-                      Add logo
-                    </button>
-                  ) : (
-                    <span className="text-[10px] text-muted-foreground/60">Empty</span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-          <p className="text-[11px] text-muted-foreground">
-            The plan sponsor logo sits on the left. A divider appears automatically once you add a logo here.
-          </p>
-          <input
-            ref={addLogoInputRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={handleAddLogoChange}
-          />
         </div>
       )}
 

@@ -99,6 +99,17 @@ export const FLYER_TEMPLATES_WITH_HELP_LINE: readonly FlyerTemplateId[] = [
   "MeetingTemplate3",
 ];
 
+/**
+ * Templates whose white header band has room for up to three extra advisor
+ * logos beside the plan sponsor's mark (the others print no logo row, so the
+ * editor hides the section for them).
+ */
+export const FLYER_TEMPLATES_WITH_HEADER_LOGOS: readonly FlyerTemplateId[] = [
+  "TopicalTemplate1",
+  "MeetingTemplate2",
+  "MeetingTemplate3",
+];
+
 /** Default benefits category for each flyer template. All current templates map to "Retirement". */
 export const FLYER_TEMPLATE_BENEFITS_CATEGORY: Record<FlyerTemplateId, string> = {
   TopicalTemplate1: "Retirement",
@@ -2210,7 +2221,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
     headline, flyerSubtitle, body, bgColor, startDate, planName, planLogo,
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl,
     meetingTime, meetingLocation, meetingType, meetingSessions,
-    contactPhone, organizationLogo, additionalLogos, disclaimerText, flyerLanguage,
+    contactPhone, additionalLogos, disclaimerText, flyerLanguage,
     showHelpLine, accentColor, benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
@@ -2253,8 +2264,10 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
    */
   const HERO_ACCENT = readableAccent(ACCENT, HERO_SCRIM);
 
-  // Header: plan sponsor on the left, advisor logo + user logos on the right.
-  const extraLogos = [organizationLogo, ...(additionalLogos ?? [])]
+  // Header: plan sponsor on the left, then only the logos the advisor added —
+  // the section starts blank, so the organization's own mark is never seeded in
+  // as a lone "additional" logo.
+  const extraLogos = (additionalLogos ?? [])
     .filter((logo): logo is string => !!logo)
     .slice(0, 3);
 
@@ -2766,7 +2779,7 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
     headline, body, bgColor, startDate, planName, planLogo,
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl,
     meetingTime, meetingLocation, meetingSessions,
-    contactPhone, organizationLogo, additionalLogos, disclaimerText, flyerLanguage,
+    contactPhone, additionalLogos, disclaimerText, flyerLanguage,
     showHelpLine, accentColor, benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
@@ -2788,8 +2801,10 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
   const THEME_SURFACE = (bgColor || "").trim() || "#111111";
   const CARD_ACCENT = accentColor || (isLightSurface(THEME_SURFACE) ? NAVY : THEME_SURFACE);
 
-  // Header: plan sponsor on the left, advisor/carrier logos on the right.
-  const extraLogos = [organizationLogo, ...(additionalLogos ?? [])]
+  // Header: plan sponsor on the left, then only the logos the advisor added —
+  // the section starts blank, so the organization's own mark is never seeded in
+  // as a lone "additional" logo.
+  const extraLogos = (additionalLogos ?? [])
     .filter((logo): logo is string => !!logo)
     .slice(0, 3);
 
