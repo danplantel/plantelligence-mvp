@@ -73,6 +73,7 @@ vi.mock("../flyer-templates", () => ({
   TopicalTemplate2: () => <div />,
   TopicalTemplate3: () => <div />,
   TopicalTemplate4: () => <div />,
+  TopicalTemplate5: () => <div />,
   TopicalTemplate1: () => <div />,
   MeetingTemplate1: () => <div />,
   MeetingTemplate2: () => <div />,
@@ -82,6 +83,7 @@ vi.mock("../flyer-templates", () => ({
     TopicalTemplate2: "Retirement",
     TopicalTemplate3: "Group Health",
     TopicalTemplate4: "Group Life",
+    TopicalTemplate5: "Retirement",
     TopicalTemplate1: "Retirement",
   },
   FLYER_TEMPLATE_CHAR_LIMITS: {
@@ -484,6 +486,43 @@ describe("MarketingAssetModal", () => {
     // MeetingTemplate3 prints no subtitle, so the field is not offered at all.
     expect(document.querySelector("#subtitle")).toBeNull();
     expect(document.querySelector("#headline")).not.toBeNull();
+  });
+
+  it("hides the subtitle field for the Benefits Hub template", () => {
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-5",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "All Your Benefits",
+        body: "Body",
+        data: {
+          flyerTemplate: "TopicalTemplate5",
+          flyerCategory: "Retirement",
+          flyerSubtitle: "",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+
+    // TopicalTemplate5 prints no subtitle, so the field is not offered at all.
+    expect(document.querySelector("#subtitle")).toBeNull();
+    expect(document.querySelector("#headline")).not.toBeNull();
+  });
+
+  it("offers the Benefits Hub template in the topical picker", async () => {
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Topical Flyer"));
+    await user.click(
+      within(screen.getByTestId("flyer-stepper-row")).getByRole("button", { name: "Next" }),
+    );
+
+    expect(screen.getByText("Choose a flyer topic")).toBeInTheDocument();
+    expect(screen.getByText("Benefits Hub Overview")).toBeInTheDocument();
   });
 
   it("puts the flyer theme above the custom header image", () => {

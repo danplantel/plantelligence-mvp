@@ -3,7 +3,7 @@
 import { useBrandingImageUrl } from "@/hooks/useBrandingImageUrl";
 import { formatPhoneWithExtension } from "@/lib/phone-utils";
 
-export type FlyerTemplateId = "TopicalTemplate1" | "TopicalTemplate2" | "TopicalTemplate3" | "TopicalTemplate4" | "MeetingTemplate1" | "MeetingTemplate2" | "MeetingTemplate3";
+export type FlyerTemplateId = "TopicalTemplate1" | "TopicalTemplate2" | "TopicalTemplate3" | "TopicalTemplate4" | "TopicalTemplate5" | "MeetingTemplate1" | "MeetingTemplate2" | "MeetingTemplate3";
 
 /** Percentage-based focal point (0-100) for the custom flyer header image. */
 export interface FlyerImagePosition {
@@ -95,6 +95,7 @@ export interface FlyerPreviewProps {
  */
 export const FLYER_TEMPLATES_WITH_HELP_LINE: readonly FlyerTemplateId[] = [
   "TopicalTemplate1",
+  "TopicalTemplate5",
   "MeetingTemplate2",
   "MeetingTemplate3",
 ];
@@ -106,6 +107,7 @@ export const FLYER_TEMPLATES_WITH_HELP_LINE: readonly FlyerTemplateId[] = [
  */
 export const FLYER_TEMPLATES_WITH_HEADER_LOGOS: readonly FlyerTemplateId[] = [
   "TopicalTemplate1",
+  "TopicalTemplate5",
   "MeetingTemplate2",
   "MeetingTemplate3",
 ];
@@ -116,6 +118,7 @@ export const FLYER_TEMPLATE_BENEFITS_CATEGORY: Record<FlyerTemplateId, string> =
   TopicalTemplate2: "Retirement",
   TopicalTemplate3: "Retirement",
   TopicalTemplate4: "Retirement",
+  TopicalTemplate5: "Retirement",
   MeetingTemplate1: "Retirement",
   MeetingTemplate2: "Retirement",
   MeetingTemplate3: "Retirement",
@@ -1326,6 +1329,40 @@ export function TemplateThumbnail({ id, bgColor }: { id: string; bgColor: string
           <rect x="5" y="76" width="18" height="1.5" rx="0.75" fill={thumbYellow} opacity="0.8" />
         </svg>
       );
+    case "TopicalTemplate5":
+      return (
+        <svg viewBox="0 0 60 80" xmlns="http://www.w3.org/2000/svg" className="w-full h-full">
+          <rect width="60" height="80" fill="white" />
+          {/* Logo band */}
+          <rect x="5" y="3" width="13" height="7" rx="1" fill="#605d7a" opacity="0.55" />
+          <rect x="19" y="5" width="0.6" height="4" fill="#605d7a" opacity="0.6" />
+          <rect x="22" y="4.5" width="8" height="4" rx="0.5" fill="#605d7a" opacity="0.4" />
+          <rect x="32" y="4.5" width="8" height="4" rx="0.5" fill="#605d7a" opacity="0.4" />
+          <rect x="42" y="4.5" width="9" height="4" rx="0.5" fill="#605d7a" opacity="0.4" />
+          {/* Hero photo with the serif headline */}
+          <rect y="12" width="60" height="22" fill="#4a5568" />
+          <rect x="5" y="21" width="30" height="3.5" rx="0.5" fill="white" opacity="0.95" />
+          <rect x="5" y="27" width="20" height="3.5" rx="0.5" fill="#8cc3e6" />
+          {/* Body copy */}
+          <rect x="5" y="38" width="48" height="1.8" rx="0.9" fill="#32405b" opacity="0.6" />
+          <rect x="5" y="41.5" width="42" height="1.8" rx="0.9" fill="#32405b" opacity="0.6" />
+          {/* Benefit capsules */}
+          {[5, 24, 43].map((x) => (
+            <rect key={x} x={x} y="47" width="12" height="4.5" rx="2.25" fill="none" stroke="#006093" strokeWidth="0.6" />
+          ))}
+          {/* Dark footer with QR */}
+          <rect y="56" width="60" height="16" fill="#32405b" />
+          <rect x="6" y="58.5" width="11" height="11" rx="1" fill="white" />
+          <rect x="8.2" y="60.7" width="6.6" height="6.6" fill="#32405b" opacity="0.85" />
+          <rect x="20" y="59.5" width="18" height="2.6" rx="0.4" fill="white" opacity="0.9" />
+          <rect x="20" y="63.5" width="14" height="2.6" rx="0.4" fill="white" opacity="0.9" />
+          <rect x="20" y="67.5" width="12" height="2.2" rx="1.1" fill="#ce8c2b" />
+          {/* Disclaimer strip */}
+          <rect y="72" width="60" height="8" fill="white" />
+          <rect x="5" y="74" width="40" height="1" rx="0.5" fill="#8f8f8f" opacity="0.5" />
+          <rect x="5" y="76.5" width="34" height="1" rx="0.5" fill="#8f8f8f" opacity="0.5" />
+        </svg>
+      );
     case "TopicalTemplate4":
       return (
         <svg viewBox="0 0 60 80" xmlns="http://www.w3.org/2000/svg" className="w-full h-full">
@@ -1449,6 +1486,7 @@ export function FlyerPreview(props: FlyerPreviewProps) {
     case "TopicalTemplate2": return <TopicalTemplate2 {...suffixed} />;
     case "TopicalTemplate3": return <TopicalTemplate3 {...suffixed} />;
     case "TopicalTemplate4": return <TopicalTemplate4 {...suffixed} />;
+    case "TopicalTemplate5": return <TopicalTemplate5 {...suffixed} />;
     case "MeetingTemplate1": return <MeetingTemplate1 {...suffixed} />;
     case "MeetingTemplate2": return <MeetingTemplate2 {...suffixed} />;
     case "MeetingTemplate3": return <MeetingTemplate3 {...suffixed} />;
@@ -1829,6 +1867,289 @@ export function TopicalTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
           </text>
         </>
       )}
+    </svg>
+  );
+}
+
+// ── Topical Template 5 — full-bleed photo + benefit capsules ──
+/**
+ * The "Benefits Hub" topical design: the same white logo band as
+ * TopicalTemplate1 (plan-sponsor mark plus up to three additional logos), a
+ * full-bleed hero photograph whose serif headline takes the brand accent on its
+ * closing words, a short benefits paragraph, three outlined benefit capsules,
+ * and the navy QR footer (`DarkFooter2`) with its Spanish/English help line.
+ */
+export function TopicalTemplate5(allProps: FlyerPreviewProps & { sid?: string; svgCls?: string }) {
+  const {
+    headline, body, bgColor, startDate, planName, planLogo,
+    flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl,
+    contactPhone, disclaimerText, flyerLanguage, additionalLogos,
+    showHelpLine, accentColor, benefitsCategory, sid = "", svgCls,
+  } = allProps;
+  const templateBenefitsCategory =
+    benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.TopicalTemplate5;
+  const { wrapText } = useFlyerHelpers(startDate);
+  const { url: resolvedPlanLogo } = useBrandingImageUrl(planLogo);
+  const additional = (additionalLogos ?? []).filter((logo) => !!logo).slice(0, 3);
+  const limits = FLYER_TEMPLATE_CHAR_LIMITS.TopicalTemplate2;
+  const limitedBody = limits?.body ? body.slice(0, limits.body) : body;
+
+  const isEs = flyerLanguage === "es";
+  const INK = "#0b1733";
+  const BODY_INK = "#32405b";
+  const WHITE = "#ffffff";
+  const DIVIDER = "#605d7a";
+  /** The design's sky blue for the headline's closing words. */
+  const SKY = "#8cc3e6";
+
+  const THEME_SURFACE = (bgColor || "").trim() || BODY_INK;
+  /**
+   * Hero scrim — a photograph is unpredictable, so the headline always sits on
+   * the flyer's own colour deepened (the Light theme uses navy instead).
+   */
+  const HERO_SCRIM = isLightSurface(THEME_SURFACE)
+    ? darkenSurface(INK, 0.84)
+    : darkenSurface(THEME_SURFACE, 0.55);
+  /**
+   * Brand accents are picked for logos and buttons, not for 40px type over a
+   * photo; tint the accent toward white until it clears 4.5:1 on the scrim.
+   * Without a brand theme the design's sky blue already passes.
+   */
+  const ACCENT = accentColor ? readableAccent(accentColor, HERO_SCRIM) : SKY;
+
+  // Headline — honour explicit breaks, then wrap/shrink inside the gutters.
+  const limitedHeadline = limits?.headline
+    ? (headline || "").slice(0, limits.headline)
+    : headline || "";
+  const headlineFit = fitHeadlineLines(limitedHeadline, {
+    maxWidth: 612 - 41 - 36,
+    maxFont: 42,
+    minFont: 20,
+    maxLines: 3,
+  });
+  // The last two words carry the accent, the rest stays white on the photo.
+  const headlineSegments = splitHeadlineEmphasis(headlineFit.lines);
+  const bodyLines = limitedBody ? wrapText(limitedBody, 64).slice(0, 3) : [];
+
+  // Hero photograph — full-bleed band under the logo band, y=112..328.
+  const HERO_Y = 112;
+  const HERO_W = 612;
+  const HERO_H = 216;
+  const heroImgW = HERO_W * 1.5;
+  const heroImgH = HERO_H * 1.5;
+  const posX = flyerImagePosition?.x ?? 50;
+  const posY = flyerImagePosition?.y ?? 50;
+  const heroImgX = -(heroImgW - HERO_W) * (posX / 100);
+  const heroImgY = HERO_Y - (heroImgH - HERO_H) * (posY / 100);
+
+  // Headline hugs the photo's lower edge, above the scrim.
+  const headlineFont = headlineFit.font;
+  const headlineLineGap = headlineFit.gap;
+  const headlineBottom = HERO_Y + HERO_H - 38;
+  const headlineTop =
+    headlineBottom - (headlineFit.lines.length - 1) * headlineLineGap;
+
+  // Benefit capsules — the three standard categories, centred on the page.
+  const chips = (["Retirement", "Group Health", "Group Life"] as const).map((name) => {
+    const meta = BENEFIT_CHIP_META[name];
+    return { name, kind: meta.kind, label: isEs ? meta.es : meta.en };
+  });
+  const chipW = 150;
+  const chipGap = 10;
+  const chipsX = (612 - (chips.length * chipW + (chips.length - 1) * chipGap)) / 2;
+  const chipY = 402;
+  const chipH = 32;
+  /** Capsules outline in the brand accent when the flyer wears a theme. */
+  const chipInk = accentColor || "#006093";
+
+  // Disclaimer under the footer band.
+  const disclaimerSource = disclaimerText || FLYER_DISCLAIMER_DEFAULT;
+  const disclaimerLines = wrapSingleLine(
+    limits?.disclaimer ? disclaimerSource.slice(0, limits.disclaimer) : disclaimerSource,
+    104,
+  ).slice(0, 4);
+
+  const footerY = 466;
+
+  return (
+    <svg
+      viewBox="0 0 612 792"
+      xmlns="http://www.w3.org/2000/svg"
+      className={svgCls ?? "w-full h-auto max-w-[420px] rounded-xl shadow-sm border"}
+      style={{ fontFamily: "'Poppins', 'Helvetica Neue', Arial, sans-serif" }}
+      data-benefits-category={templateBenefitsCategory}
+    >
+      <style>{`@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Poppins:wght@300;400;500;600&display=swap');`}</style>
+
+      <defs>
+        <clipPath id={`t2-photoClip${sid}`}>
+          <rect x="0" y={HERO_Y} width={HERO_W} height={HERO_H} />
+        </clipPath>
+        <linearGradient id={`t2-overlay${sid}`} x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor={HERO_SCRIM} stopOpacity="0.82" />
+          <stop offset="55%" stopColor={HERO_SCRIM} stopOpacity="0.55" />
+          <stop offset="100%" stopColor={HERO_SCRIM} stopOpacity="0.38" />
+        </linearGradient>
+      </defs>
+
+      {/* Page background */}
+      <rect width="612" height="792" fill={WHITE} />
+
+      {/* Hero photograph (custom flyer image, else the template default) */}
+      <g clipPath={`url(#t2-photoClip${sid})`}>
+        {flyerImage ? (
+          <image
+            href={flyerImage}
+            x={heroImgX}
+            y={heroImgY}
+            width={heroImgW}
+            height={heroImgH}
+            preserveAspectRatio="xMinYMin slice"
+          />
+        ) : (
+          <image
+            href="/create-flyer-images/meeting/template_05/hero.jpg"
+            x="0"
+            y={HERO_Y}
+            width={HERO_W}
+            height={HERO_H}
+            preserveAspectRatio="xMidYMid slice"
+          />
+        )}
+        <rect x="0" y={HERO_Y} width={HERO_W} height={HERO_H} fill={`url(#t2-overlay${sid})`} />
+      </g>
+
+      {/* Header logo band — the plan sponsor leads, then the advisor's logos. */}
+      {resolvedPlanLogo ? (
+        <image
+          href={resolvedPlanLogo}
+          x="42"
+          y="22"
+          width="172"
+          height="88"
+          preserveAspectRatio="xMidYMid meet"
+        />
+      ) : (
+        <text x="42" y="80" fill={INK} fontSize="22" fontWeight="700" fontFamily="'Playfair Display', Georgia, serif">
+          {truncateText(planName, 18)}
+        </text>
+      )}
+
+      {/* Divider + up to three additional logos (divider only when logos exist) */}
+      {additional.length > 0 && (
+        <>
+          <line x1="230" y1="32" x2="230" y2="100" stroke={DIVIDER} strokeWidth="1.2" />
+          {additional.map((logo, i) => {
+            const slotW = 346 / additional.length;
+            const cx = 242 + slotW * i + slotW / 2;
+            const w = Math.min(80, slotW - 12);
+            return (
+              <AdditionalLogo
+                key={`logo-${i}`}
+                src={logo}
+                x={cx - w / 2}
+                y={44}
+                width={w}
+                height={44}
+              />
+            );
+          })}
+        </>
+      )}
+
+      {/* Serif headline over the photograph — the closing words take the accent. */}
+      {headlineSegments.map((segment, i) => (
+        <text
+          key={`hl-${i}`}
+          x="41"
+          y={headlineTop + i * headlineLineGap}
+          fontSize={headlineFont}
+          fontWeight="500"
+          letterSpacing="-0.5"
+          fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
+          data-headline-fit={headlineFont}
+        >
+          {segment.lead && <tspan fill={WHITE}>{segment.lead}</tspan>}
+          {segment.tail && (
+            <tspan fill={ACCENT}>
+              {segment.lead ? ` ${segment.tail}` : segment.tail}
+            </tspan>
+          )}
+        </text>
+      ))}
+
+      {/* Body copy on the white band under the photo */}
+      {bodyLines.map((line, i) => (
+        <text
+          key={`b-${i}`}
+          x="41"
+          y={352 + i * 18.5}
+          fill={BODY_INK}
+          fontSize="15.5"
+          fontWeight="500"
+          fontFamily="'Poppins', 'Helvetica Neue', Arial, sans-serif"
+        >
+          {renderFormattedText(line)}
+        </text>
+      ))}
+
+      {/* Benefit capsules — outlined pills with their glyphs */}
+      {chips.map((chip, i) => {
+        const x = chipsX + i * (chipW + chipGap);
+        return (
+          <g key={chip.name}>
+            <rect
+              x={x}
+              y={chipY}
+              width={chipW}
+              height={chipH}
+              rx={chipH / 2}
+              fill="none"
+              stroke={chipInk}
+              strokeWidth="1.4"
+            />
+            <BenefitGlyph kind={chip.kind} cx={x + 24} cy={chipY + chipH / 2} color={chipInk} />
+            <text
+              x={x + 44}
+              y={chipY + chipH / 2 + 4}
+              fill={BODY_INK}
+              fontSize="11.5"
+              fontWeight="600"
+            >
+              {chip.label}
+            </text>
+          </g>
+        );
+      })}
+
+      {/* Navy QR footer with the help-line badge */}
+      <DarkFooter2
+        footerY={footerY}
+        totalHeight={640}
+        flyerQrUrl={flyerQrUrl}
+        flyerQrDataUrl={flyerQrDataUrl}
+        bgColor={bgColor}
+        flyerLanguage={flyerLanguage}
+        scanLine1={isEs ? "Escanee para explorar su Centro de Beneficios." : "Scan to explore your Benefits Hub."}
+        scanLine2=""
+        showUrl={false}
+        showRule={false}
+        headingFontFamily="'Playfair Display', Georgia, serif"
+        contactPhone={contactPhone}
+        showHelpLine={showHelpLine}
+      />
+
+      {/* Disclaimer below the footer band */}
+      {disclaimerLines.map((line, i) => (
+        <text key={`d-${i}`} x="41" y={660 + i * 11} fill="#8f8f8f" fontSize="9" fontWeight="400">
+          {line}
+        </text>
+      ))}
+
+      {/* Powered by PLANtelligence */}
+      <text x="571" y="776" textAnchor="end" fill="#8f8f8f" fontSize="9" fontWeight="500" letterSpacing="0.4">
+        Powered by PLANtelligence®
+      </text>
     </svg>
   );
 }

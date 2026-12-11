@@ -52,6 +52,7 @@ import {
   TopicalTemplate2,
   TopicalTemplate3,
   TopicalTemplate4,
+  TopicalTemplate5,
   type FlyerTemplateId,
   type FlyerImagePosition,
   type FlyerMeetingSession,
@@ -286,6 +287,12 @@ const TOPICAL_TEMPLATE_DEFAULTS: Record<string, FlyerTemplateDefaults> = {
     body: "- **It's Easy & Convenient**. Your contribution is automatically deducted from your pay and deposited into your account./n- **Employer Matching Contributions.** Take advantage of potential employer matching contributions\u2014it's like getting free money to boost your retirement savings even further.*/n- **Tax-Deferred Savings.** Money is put into your retirement account before federal (and most state) taxes. That means you don't pay taxes on it until you take the money out./n- **You're in Control.** Decide your contribution amount and investment strategy. Not sure how to invest? Our team at Waypoint Financial Advisors is here for you./n/n If you have any questions regarding your retirement future or how to get started in the plan, visit us by scanning the QR code below or call us at 877-757-3263. Para ayuda en español acerca del plan 401k, por favor llame al 877-757-3263",
     topic: "Start Your Retirement Journey",
     category: "Retirement" },
+  "TopicalTemplate5": {
+    headline: "All Your Benefits./nOne Place.",
+    subtitle: "Retirement \u00b7 Health \u00b7 Life",
+    body: "Explore your benefits, discover helpful resources, and access plan documents and important contacts whenever you need them.",
+    topic: "Benefits Hub Overview",
+    category: "Retirement" },
 };
 
 const TOPICAL_TEMPLATE_DEFAULTS_ES: Record<string, FlyerTemplateDefaults> = {
@@ -307,16 +314,22 @@ const TOPICAL_TEMPLATE_DEFAULTS_ES: Record<string, FlyerTemplateDefaults> = {
     body: "Las personas a menudo olvidan:/n- Agregar un beneficiario/n- Actualizar uno existente/n- Revisar después de eventos importantes de la vida", 
     topic: "Designación de Beneficiario",
     category: "Retirement" },
-  "TopicalTemplate4": { 
-    headline: "Invierta en Usted Mismo: /n ¡Comience Hoy Su Viaje de Jubilación!", 
-    subtitle: "Ya sea que recién esté comenzando su viaje o buscando mejorar su estrategia de jubilación existente, cada contribución cuenta.",     
+  "TopicalTemplate4": {
+    headline: "Invierta en Usted Mismo: /n ¡Comience Hoy Su Viaje de Jubilación!",
+    subtitle: "Ya sea que recién esté comenzando su viaje o buscando mejorar su estrategia de jubilación existente, cada contribución cuenta.",
     body: "- Es Fácil y Conveniente. Su contribución se deduce automáticamente de su pago y se deposita en su cuenta./n- Contribuciones de Igualación del Empleador. Aproveche las posibles contribuciones de igualación del empleador\u2014es como obtener dinero gratis para impulsar aún más sus ahorros de jubilación.*/n- Ahorros con Impuestos Diferidos. El dinero se coloca en su cuenta de jubilación antes de los impuestos federales (y la mayoría estatales). Eso significa que no paga impuestos hasta que retire el dinero./n- Usted Tiene el Control. Decida su monto de contribución y estrategia de inversión. ¿No sabe cómo invertir? Nuestro equipo en Waypoint Financial Advisors está aquí para usted./nSi tiene alguna pregunta sobre su futuro de jubilación o cómo comenzar en el plan, visítenos escaneando el código QR a continuación o llámenos al 877-757-3263.",
     topic: "Comience Su Viaje de Jubilación",
+    category: "Retirement" },
+  "TopicalTemplate5": {
+    headline: "Todos Sus Beneficios./nUn Solo Lugar.",
+    subtitle: "Jubilación \u00b7 Salud \u00b7 Vida",
+    body: "Explore sus beneficios, descubra recursos útiles y acceda a documentos del plan y contactos importantes cuando los necesite.",
+    topic: "Resumen del Centro de Beneficios",
     category: "Retirement" },
 };
 
 /** Flyer templates that support an optional custom header image. */
-const CUSTOM_FLYER_IMAGE_TEMPLATES = ["TopicalTemplate1", "TopicalTemplate2", "TopicalTemplate3", "TopicalTemplate4", "MeetingTemplate1", "MeetingTemplate2", "MeetingTemplate3"];
+const CUSTOM_FLYER_IMAGE_TEMPLATES = ["TopicalTemplate1", "TopicalTemplate2", "TopicalTemplate3", "TopicalTemplate4", "TopicalTemplate5", "MeetingTemplate1", "MeetingTemplate2", "MeetingTemplate3"];
 
 /** MeetingTemplate2 shows at most four session cards, so a flyer can pick four meetings. */
 const MAX_FLYER_MEETINGS = 4;
@@ -411,6 +424,7 @@ const FLYER_IMAGE_REGIONS: Record<string, { width: number; height: number }> = {
   TopicalTemplate2: { width: 247.5, height: 270 },
   TopicalTemplate3: { width: 612, height: 400 },
   TopicalTemplate4: { width: 612, height: 240 },
+  TopicalTemplate5: { width: 612, height: 216 },
   MeetingTemplate1: { width: 612, height: 260 },
   MeetingTemplate2: { width: 612, height: 253 },
   MeetingTemplate3: { width: 612, height: 156 },
@@ -742,10 +756,12 @@ export default function MarketingAssetModal({
       selectedMeetingIds.length > 1
     );
   /**
-   * MeetingTemplate3 has no subtitle slot on the flyer, so its field — and the
-   * required check that goes with it — only applies to designs that print one.
+   * MeetingTemplate3 and TopicalTemplate5 have no subtitle slot on the flyer,
+   * so the field — and the required check that goes with it — only applies to
+   * designs that print one.
    */
-  const flyerShowsSubtitle = flyerTemplate !== "MeetingTemplate3";
+  const flyerShowsSubtitle =
+    flyerTemplate !== "MeetingTemplate3" && flyerTemplate !== "TopicalTemplate5";
   const headlineLimit =
     resolvedType === "flyer" ? flyerHeadlineMax ?? headlineMax : headlineMax;
 
@@ -2167,6 +2183,7 @@ export default function MarketingAssetModal({
                               case "TopicalTemplate2": return <TopicalTemplate2 {...shared} />;
                               case "TopicalTemplate3": return <TopicalTemplate3 {...shared} />;
                               case "TopicalTemplate4": return <TopicalTemplate4 {...shared} />;
+                              case "TopicalTemplate5": return <TopicalTemplate5 {...shared} />;
                               case "TopicalTemplate1": return <TopicalTemplate1 {...shared} />;
                               default: return <TopicalTemplate1 {...shared} />;
                             }

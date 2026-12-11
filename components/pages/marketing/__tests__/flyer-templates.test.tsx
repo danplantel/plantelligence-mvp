@@ -19,6 +19,7 @@ import {
   TopicalTemplate2,
   TopicalTemplate3,
   TopicalTemplate4,
+  TopicalTemplate5,
   TopicalTemplate1,
   adjustColor,
   contrastRatio,
@@ -143,6 +144,7 @@ describe("help-line badge", () => {
   it("lists only the templates whose footer can print it", () => {
     expect(FLYER_TEMPLATES_WITH_HELP_LINE).toEqual([
       "TopicalTemplate1",
+      "TopicalTemplate5",
       "MeetingTemplate2",
       "MeetingTemplate3",
     ]);
@@ -302,6 +304,7 @@ describe("flyer template shared helpers", () => {
       TopicalTemplate2: "Retirement",
       TopicalTemplate3: "Retirement",
       TopicalTemplate4: "Retirement",
+      TopicalTemplate5: "Retirement",
       TopicalTemplate1: "Retirement",
       MeetingTemplate1: "Retirement",
       MeetingTemplate2: "Retirement",
@@ -314,6 +317,7 @@ describe("flyer template shared helpers", () => {
     // editor can offer the "Additional header logos" section for them.
     expect(FLYER_TEMPLATES_WITH_HEADER_LOGOS).toEqual([
       "TopicalTemplate1",
+      "TopicalTemplate5",
       "MeetingTemplate2",
       "MeetingTemplate3",
     ]);
@@ -1299,6 +1303,130 @@ describe("MeetingTemplate3", () => {
         (span) => (span.textContent ?? "").trim() === "Open Enrollment",
       ),
     ).toHaveAttribute("fill", "#123456");
+  });
+});
+
+describe("TopicalTemplate5", () => {
+  it("renders the full-bleed hero photo and the serif headline", () => {
+    const { container } = render(
+      <TopicalTemplate5
+        {...baseProps}
+        flyerTemplate="TopicalTemplate5"
+        headline={"All Your Benefits.\nOne Place."}
+      />,
+    );
+
+    expect(
+      container.querySelector(
+        'image[href="/create-flyer-images/meeting/template_05/hero.jpg"]',
+      ),
+    ).toBeInTheDocument();
+    // The opening words stay white; the closing ones take the design's sky blue.
+    expect(container.querySelector('tspan[fill="#ffffff"]')?.textContent).toContain(
+      "All Your Benefits.",
+    );
+    expect(container.querySelector('tspan[fill="#8cc3e6"]')?.textContent).toBe(
+      "One Place.",
+    );
+  });
+
+  it("swaps in a custom hero image", () => {
+    const { container } = render(
+      <TopicalTemplate5
+        {...baseProps}
+        flyerTemplate="TopicalTemplate5"
+        flyerImage="https://cdn.example/hero.png"
+      />,
+    );
+
+    expect(
+      container.querySelector('image[href="https://cdn.example/hero.png"]'),
+    ).toBeInTheDocument();
+    expect(
+      container.querySelector(
+        'image[href="/create-flyer-images/meeting/template_05/hero.jpg"]',
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it("lightens a brand accent until it reads on the hero scrim", () => {
+    const { container } = render(
+      <TopicalTemplate5
+        {...baseProps}
+        flyerTemplate="TopicalTemplate5"
+        headline={"All Your Benefits.\nOne Place."}
+        accentColor="#1a0ea4"
+      />,
+    );
+
+    const scrim = container
+      .querySelector("linearGradient stop")
+      ?.getAttribute("stop-color");
+    const tail = container
+      .querySelector("text[data-headline-fit] tspan:last-child")
+      ?.getAttribute("fill");
+    expect(scrim).toBeTruthy();
+    expect(tail).not.toBe("#8cc3e6");
+    expect(contrastRatio(tail!, scrim!)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("prints the three benefit capsules, localised for a Spanish flyer", () => {
+    const english = render(
+      <TopicalTemplate5 {...baseProps} flyerTemplate="TopicalTemplate5" />,
+    );
+    for (const label of ["Retirement", "Group Health", "Group Life"]) {
+      expect(english.container.textContent).toContain(label);
+    }
+
+    const spanish = render(
+      <TopicalTemplate5
+        {...baseProps}
+        flyerTemplate="TopicalTemplate5"
+        flyerLanguage="es"
+      />,
+    );
+    for (const label of ["Jubilación", "Salud Grupal", "Vida Grupal"]) {
+      expect(spanish.container.textContent).toContain(label);
+    }
+  });
+
+  it("paints the footer band in the theme and prints the help-line badge", () => {
+    const { container } = render(
+      <TopicalTemplate5
+        {...baseProps}
+        flyerTemplate="TopicalTemplate5"
+        bgColor="#23919c"
+        showHelpLine
+      />,
+    );
+
+    expect(container.querySelector('rect[y="466"]')).toHaveAttribute(
+      "fill",
+      "#23919c",
+    );
+    expect(container.textContent).toContain("Ayuda en español");
+  });
+
+  it("shares the editorial logo band: plan sponsor plus three extra logos", () => {
+    const { container } = render(
+      <TopicalTemplate5
+        {...baseProps}
+        flyerTemplate="TopicalTemplate5"
+        planLogo="https://cdn.example/plan.png"
+        additionalLogos={[
+          "https://cdn.example/a.png",
+          "https://cdn.example/b.png",
+          "https://cdn.example/c.png",
+        ]}
+      />,
+    );
+
+    for (const name of ["plan", "a", "b", "c"]) {
+      expect(
+        container.querySelector(`image[href="https://cdn.example/${name}.png"]`),
+      ).toBeInTheDocument();
+    }
+    expect(container.querySelector('line[x1="230"]')).toBeInTheDocument();
   });
 });
 
