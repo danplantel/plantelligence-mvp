@@ -294,7 +294,7 @@ describe("MarketingAssetModal", () => {
     renderModal();
 
     await user.click(screen.getByText("Meeting Based"));
-    expect(screen.getByText(/Choose up to 4 meetings/)).toBeInTheDocument();
+    expect(screen.getByText(/Choose up to 4 sessions on one date/)).toBeInTheDocument();
 
     for (const n of [1, 2, 3, 4]) {
       await user.click(screen.getByText(`Session ${n}`));
@@ -302,6 +302,60 @@ describe("MarketingAssetModal", () => {
 
     expect(screen.getByText("4/4 selected")).toBeInTheDocument();
     expect(screen.getByText("Session 5").closest("button")).toBeDisabled();
+  });
+
+  it("keeps a meeting flyer on one date by disabling other days", async () => {
+    mocks.meetings = [
+      {
+        id: "m-1",
+        meeting: "Morning Session",
+        meetingType: "Open Enrollment",
+        client: "Acme",
+        date: "2999-01-01",
+        time: "09:00",
+        duration: "1 hour",
+        format: "Virtual",
+        attendees: 0,
+        status: "Upcoming",
+      },
+      {
+        id: "m-2",
+        meeting: "Afternoon Session",
+        meetingType: "Open Enrollment",
+        client: "Acme",
+        date: "2999-01-01",
+        time: "14:00",
+        duration: "1 hour",
+        format: "Virtual",
+        attendees: 0,
+        status: "Upcoming",
+      },
+      {
+        id: "m-3",
+        meeting: "Next Day Session",
+        meetingType: "Open Enrollment",
+        client: "Acme",
+        date: "2999-01-02",
+        time: "10:00",
+        duration: "1 hour",
+        format: "Virtual",
+        attendees: 0,
+        status: "Upcoming",
+      },
+    ];
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Meeting Based"));
+    await user.click(screen.getByText("Morning Session"));
+
+    // A session on the same day joins the flyer…
+    await user.click(screen.getByText("Afternoon Session"));
+    expect(screen.getByText("2/4 selected")).toBeInTheDocument();
+
+    // …another day cannot: disabled, with the reason spelled out on the row.
+    expect(screen.getByText("Next Day Session").closest("button")).toBeDisabled();
+    expect(screen.getByText(/Different date — this flyer is dated/)).toBeInTheDocument();
   });
 
   it("keeps the meeting template step's Back and Next in the stepper row", async () => {

@@ -321,6 +321,14 @@ const CUSTOM_FLYER_IMAGE_TEMPLATES = ["TopicalTemplate1", "TopicalTemplate2", "T
 /** MeetingTemplate2 shows at most four session cards, so a flyer can pick four meetings. */
 const MAX_FLYER_MEETINGS = 4;
 
+/**
+ * Calendar day of a meeting's date (drops any time component). A meeting flyer
+ * prints ONE date, so every session it lists must land on this same day.
+ */
+function meetingDateKey(value?: string): string {
+  return (value || "").split("T")[0].trim();
+}
+
 /** Default footer contact number (digits); clearing the field hides the line. */
 const DEFAULT_CONTACT_PHONE = "8777573263";
 
@@ -765,6 +773,16 @@ export default function MarketingAssetModal({
   const selectedMeeting = useMemo(
     () => meetings.find((m) => m.id === selectedMeetingId),
     [meetings, selectedMeetingId],
+  );
+
+  /**
+   * The one day this flyer is dated — set by the first selected meeting. Extra
+   * sessions (a morning and an afternoon meeting, say) must fall on it, since
+   * the flyer prints a single date.
+   */
+  const selectedMeetingDate = useMemo(
+    () => meetingDateKey(selectedMeeting?.date),
+    [selectedMeeting],
   );
 
   /** Selected meetings, formatted for MeetingTemplate2's session cards. */
@@ -1255,6 +1273,15 @@ export default function MarketingAssetModal({
     const exists = selectedMeetingIds.includes(meetingId);
     // MeetingTemplate2 renders at most four session cards.
     if (!exists && selectedMeetingIds.length >= MAX_FLYER_MEETINGS) return;
+    // A flyer is dated once, so a session on another day cannot join the one
+    // already selected (the picker disables it, this guards the handler too).
+    if (
+      !exists &&
+      selectedMeetingDate &&
+      meetingDateKey(meetings.find((m) => m.id === meetingId)?.date) !== selectedMeetingDate
+    ) {
+      return;
+    }
     const next = exists
       ? selectedMeetingIds.filter((id) => id !== meetingId)
       : [...selectedMeetingIds, meetingId];
@@ -1907,7 +1934,7 @@ export default function MarketingAssetModal({
               <div>
                 <Label className="text-base font-semibold">Select meeting(s)</Label>
                 <p className="text-xs text-muted-foreground mt-1">
-                  Choose up to {MAX_FLYER_MEETINGS} meetings. The first selected meeting becomes the primary date, time and location.
+                  Choose up to {MAX_FLYER_MEETINGS} sessions on one date — for example a morning and an afternoon session on the same day. The first selected meeting sets the flyer&rsquo;s date, time and location.
                 </p>
               </div>
 
@@ -1942,12 +1969,25 @@ export default function MarketingAssetModal({
                 <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
                   {selectableMeetings.map((m) => {
                     const checked = selectedMeetingIds.includes(m.id);
+                    // Sessions must share the flyer's one date.
+                    const offDate =
+                      !checked &&
+                      !!selectedMeetingDate &&
+                      meetingDateKey(m.date) !== selectedMeetingDate;
                     return (
                       <button
                         key={m.id}
                         type="button"
                         onClick={() => toggleMeeting(m.id)}
-                        disabled={!checked && selectedMeetingIds.length >= MAX_FLYER_MEETINGS}
+                        disabled={
+                          (!checked && selectedMeetingIds.length >= MAX_FLYER_MEETINGS) ||
+                          offDate
+                        }
+                        title={
+                          offDate
+                            ? `This flyer is dated ${formatUsDate(selectedMeetingDate)} — only sessions on that day can be added.`
+                            : undefined
+                        }
                         className={cn(
                           "flex w-full items-start gap-3 rounded-xl border-2 p-3 text-left transition-all disabled:cursor-not-allowed disabled:opacity-50",
                           checked
@@ -1977,6 +2017,11 @@ export default function MarketingAssetModal({
                           {(m.customBenefitsCategory || m.benefitsCategory) && (
                             <span className="mt-0.5 block text-[11px] text-muted-foreground/80">
                               {m.customBenefitsCategory || m.benefitsCategory}
+                            </span>
+                          )}
+                          {offDate && (
+                            <span className="mt-0.5 block text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                              Different date — this flyer is dated {formatUsDate(selectedMeetingDate)}
                             </span>
                           )}
                         </span>
