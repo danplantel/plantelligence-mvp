@@ -227,6 +227,40 @@ describe("help-line badge", () => {
   });
 });
 
+describe("header logo band emphasis", () => {
+  // The plan sponsor's mark leads the band; the advisor's extras sit smaller
+  // beside it so the company brand is the one that reads first.
+  it.each([
+    ["TopicalTemplate1", TopicalTemplate1],
+    ["MeetingTemplate2", MeetingTemplate2],
+    ["MeetingTemplate3", MeetingTemplate3],
+  ] as const)("sizes the company logo above the extras on %s", (template, Component) => {
+    const { container } = render(
+      <Component
+        {...baseProps}
+        flyerTemplate={template}
+        planLogo="https://cdn.example/company.png"
+        additionalLogos={[
+          "https://cdn.example/one.png",
+          "https://cdn.example/two.png",
+          "https://cdn.example/three.png",
+        ]}
+      />,
+    );
+
+    const company = container.querySelector(
+      'image[href="https://cdn.example/company.png"]',
+    )!;
+    const extra = container.querySelector('image[href="https://cdn.example/one.png"]')!;
+    expect(Number(company.getAttribute("width"))).toBeGreaterThan(
+      Number(extra.getAttribute("width")),
+    );
+    expect(Number(company.getAttribute("height"))).toBeGreaterThan(
+      Number(extra.getAttribute("height")),
+    );
+  });
+});
+
 describe("flyer template shared helpers", () => {
   it("returns short text untouched and truncates long text with an ellipsis", () => {
     expect(truncateText("Short", 10)).toBe("Short");
@@ -558,7 +592,7 @@ describe("TopicalTemplate1", () => {
     const { container, unmount } = render(
       <TopicalTemplate1 {...baseProps} flyerTemplate="TopicalTemplate1" />,
     );
-    expect(container.querySelector('line[x1="186"]')).not.toBeInTheDocument();
+    expect(container.querySelector('line[x1="230"]')).not.toBeInTheDocument();
     unmount();
 
     const { container: withLogos } = render(
@@ -568,7 +602,7 @@ describe("TopicalTemplate1", () => {
         additionalLogos={["https://cdn.example/a.png", "https://cdn.example/b.png"]}
       />,
     );
-    expect(withLogos.querySelector('line[x1="186"]')).toBeInTheDocument();
+    expect(withLogos.querySelector('line[x1="230"]')).toBeInTheDocument();
     expect(
       withLogos.querySelector('image[href="https://cdn.example/a.png"]'),
     ).toBeInTheDocument();

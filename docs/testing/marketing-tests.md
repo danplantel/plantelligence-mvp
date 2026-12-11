@@ -66,7 +66,7 @@ The remaining live journeys worth adding once fixtures exist: create → preview
 | 6 | `lib/__tests__/marketing-render-flyer.test.ts` | 4 | Server-side PDF/PNG rendering, brand colors, QR size, wrapping |
 | 7 | `lib/__tests__/marketing-flyer-pdf.test.ts` | 10 | SVG builder, logo/color fallbacks, QR inlining and failure paths |
 | 8 | `components/pages/marketing/__tests__/marketing-asset-modal.test.tsx` | 47 | Flyer step jump, theme picker (presets, Custom + colour picker, brand accent) above the logo band + image upload, additional header logos for every logo-band template (and above the custom header image), meeting-headline default and its Spanish swap on language change, subtitle field gating, language row + help-line checkbox, portal-notice picker/element, validation, top-banner update, preview-only actions |
-| 9 | `components/pages/marketing/__tests__/flyer-templates.test.tsx` | 84 | Shared text/body helpers, thumbnails, router, Topical/Meeting templates, QR and logo paths, the help-line badge, the logo-band template list and its blank-by-default slots (the org logo is never seeded in), the flyer theme (bands, accents, date badge, session cards, Session labels, benefit category, hero scrim, QR URL), footer copy wrapping, the headline fit, verbatim headlines and the last-two-word accent |
+| 9 | `components/pages/marketing/__tests__/flyer-templates.test.tsx` | 87 | Shared text/body helpers, thumbnails, router, Topical/Meeting templates, QR and logo paths, the help-line badge, the logo-band template list and its blank-by-default slots (the org logo is never seeded in) with the company mark emphasised over the smaller extras, the flyer theme (bands, accents, date badge, session cards, Session labels, benefit category, hero scrim, QR URL), footer copy wrapping, the headline fit, verbatim headlines and the last-two-word accent |
 | 10 | `components/pages/marketing/__tests__/flyer-image-position-editor.test.tsx` | 11 | Placeholder/reset, drag math, clamping, pointer lifecycle, aspect-ratio canvas |
 
 ## Unit test inventory
@@ -218,7 +218,7 @@ Real `NextRequest` objects, mocked `next-auth`, `@/lib/prisma`, `resolvePlanAcce
 
 **`MeetingTemplate1`** — date/time/location formatting, TBD fallbacks, default vs custom hero image.
 
-**Logo band (`MeetingTemplate2` / `MeetingTemplate3`)** — the white band prints the plan sponsor's mark on the left and then **only** the logos the advisor added through Additional header logos; the organization's own logo is never seeded into a slot, so an untouched flyer shows an empty right side (no divider) until one is uploaded.
+**Logo band (`TopicalTemplate1` / `MeetingTemplate2` / `MeetingTemplate3`)** — the white band gives the company (plan sponsor) logo the emphasis — 172×88 from y=22, with the name fallback at 22px — and prints **only** the logos the advisor added through Additional header logos, each capped at 80×44 in the 346px slot run that starts past the divider at x=230. The organization's own logo is never seeded into a slot, so an untouched flyer shows an empty right side (no divider) until one is uploaded.
 
 **Help-line badge** — only the `DarkFooter2` templates list it; the badge prints "Ayuda en español" on an English flyer and "Listen in English" on a Spanish one, without switching the flyer's own copy; a compact `DarkFooter` template never prints it.
 

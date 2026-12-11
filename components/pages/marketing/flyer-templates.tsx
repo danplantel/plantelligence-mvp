@@ -1575,18 +1575,20 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
         )}
       </g>
 
-      {/* Header logo band — always on white, whatever the theme */}
+      {/* Header logo band — always on white, whatever the theme. The plan
+          sponsor's mark is the hero of the band; the advisor's extra logos sit
+          smaller beside it so the brand never competes with them. */}
       {resolvedPlanLogo ? (
         <image
           href={resolvedPlanLogo}
           x="42"
-          y="38"
-          width="128"
-          height="66"
+          y="22"
+          width="172"
+          height="88"
           preserveAspectRatio="xMidYMid meet"
         />
       ) : (
-        <text x="42" y="78" fill={NAVY} fontSize="17" fontWeight="700" fontFamily="'Playfair Display', Georgia, serif">
+        <text x="42" y="80" fill={NAVY} fontSize="22" fontWeight="700" fontFamily="'Playfair Display', Georgia, serif">
           {truncateText(planName, 18)}
         </text>
       )}
@@ -1594,19 +1596,19 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
       {/* Divider + up to three additional logos (divider only when logos exist) */}
       {additional.length > 0 && (
         <>
-          <line x1="186" y1="54" x2="186" y2="96" stroke={DIVIDER} strokeWidth="1.2" />
+          <line x1="230" y1="32" x2="230" y2="100" stroke={DIVIDER} strokeWidth="1.2" />
           {additional.map((logo, i) => {
-            const slotW = 376 / additional.length;
-            const cx = 198 + slotW * i + slotW / 2;
-            const w = Math.min(112, slotW - 8);
+            const slotW = 346 / additional.length;
+            const cx = 242 + slotW * i + slotW / 2;
+            const w = Math.min(80, slotW - 12);
             return (
               <AdditionalLogo
                 key={`logo-${i}`}
                 src={logo}
                 x={cx - w / 2}
-                y={42}
+                y={44}
                 width={w}
-                height={54}
+                height={44}
               />
             );
           })}
@@ -2473,36 +2475,38 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
         ))}
       </g>
 
-      {/* Header logo band — always on white, whatever the theme */}
+      {/* Header logo band — always on white, whatever the theme. The plan
+          sponsor's mark is the hero of the band; the advisor's extra logos sit
+          smaller beside it so the brand never competes with them. */}
       {resolvedPlanLogo ? (
         <image
           href={resolvedPlanLogo}
           x="42"
-          y="38"
-          width="128"
-          height="66"
+          y="22"
+          width="172"
+          height="88"
           preserveAspectRatio="xMidYMid meet"
         />
       ) : (
-        <text x="42" y="78" fill={NAVY} fontSize="17" fontWeight="700" fontFamily="'Playfair Display', Georgia, serif">
+        <text x="42" y="80" fill={NAVY} fontSize="22" fontWeight="700" fontFamily="'Playfair Display', Georgia, serif">
           {truncateText(planName, 18)}
         </text>
       )}
       {extraLogos.length > 0 && (
         <>
-          <line x1="186" y1="54" x2="186" y2="96" stroke="#605d7a" strokeWidth="1.2" />
+          <line x1="230" y1="32" x2="230" y2="100" stroke="#605d7a" strokeWidth="1.2" />
           {extraLogos.map((logo, i) => {
-            const slotW = 376 / extraLogos.length;
-            const cx = 198 + slotW * i + slotW / 2;
-            const w = Math.min(112, slotW - 8);
+            const slotW = 346 / extraLogos.length;
+            const cx = 242 + slotW * i + slotW / 2;
+            const w = Math.min(80, slotW - 12);
             return (
               <AdditionalLogo
                 key={`logo-${i}`}
                 src={logo}
                 x={cx - w / 2}
-                y={42}
+                y={44}
                 width={w}
-                height={54}
+                height={44}
               />
             );
           })}
@@ -2961,36 +2965,38 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
         />
       </g>
 
-      {/* Header logo band — always on white, whatever the theme */}
+      {/* Header logo band — always on white, whatever the theme. The plan
+          sponsor's mark is the hero of the band; the advisor's extra logos sit
+          smaller beside it so the brand never competes with them. */}
       {resolvedPlanLogo ? (
         <image
           href={resolvedPlanLogo}
           x="42"
-          y="38"
-          width="128"
-          height="66"
+          y="22"
+          width="172"
+          height="88"
           preserveAspectRatio="xMidYMid meet"
         />
       ) : (
-        <text x="42" y="78" fill={NAVY} fontSize="17" fontWeight="700" fontFamily="'Playfair Display', Georgia, serif">
+        <text x="42" y="80" fill={NAVY} fontSize="22" fontWeight="700" fontFamily="'Playfair Display', Georgia, serif">
           {truncateText(planName, 18)}
         </text>
       )}
       {extraLogos.length > 0 && (
         <>
-          <line x1="186" y1="54" x2="186" y2="96" stroke="#605d7a" strokeWidth="1.2" />
+          <line x1="230" y1="32" x2="230" y2="100" stroke="#605d7a" strokeWidth="1.2" />
           {extraLogos.map((logo, i) => {
-            const slotW = 376 / extraLogos.length;
-            const cx = 198 + slotW * i + slotW / 2;
-            const w = Math.min(112, slotW - 8);
+            const slotW = 346 / extraLogos.length;
+            const cx = 242 + slotW * i + slotW / 2;
+            const w = Math.min(80, slotW - 12);
             return (
               <AdditionalLogo
                 key={`logo-${i}`}
                 src={logo}
                 x={cx - w / 2}
-                y={42}
+                y={44}
                 width={w}
-                height={54}
+                height={44}
               />
             );
           })}
