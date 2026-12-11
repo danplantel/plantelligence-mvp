@@ -849,6 +849,14 @@ export default function MarketingAssetModal({
     !noFlyerTemplates &&
     FLYER_TEMPLATES_WITH_HEADER_LOGOS.includes(flyerTemplate as FlyerTemplateId);
 
+  // The flyer Full view only exists on the editor step — stepping Back must
+  // bring the form pane back rather than leaving a form-less widened dialog.
+  useEffect(() => {
+    if (resolvedType === "flyer" && flyerStep !== 3) {
+      setPreviewExpanded(false);
+    }
+  }, [resolvedType, flyerStep]);
+
   /** Aspect ratio (width / height) of the destination flyer image region for the selected template. */
   const flyerImageAspectRatio = useMemo(() => {
     const region = FLYER_IMAGE_REGIONS[flyerTemplate];
@@ -3284,7 +3292,7 @@ export default function MarketingAssetModal({
                 <Eye className="h-4 w-4" />
                 Preview
               </div>
-              {(resolvedType !== "flyer" || !previewOnly) && (
+              {(resolvedType !== "flyer" || (atEditorStep && !previewOnly)) && (
                 <div className="flex items-center gap-1 rounded-lg border bg-white dark:bg-gray-800 p-0.5 shadow-sm">
                   {resolvedType !== "flyer" && (
                     <>
@@ -3347,8 +3355,9 @@ export default function MarketingAssetModal({
                     </>
                   )}
                   {/* Flyers: a labelled Full view folds the form away so the page
-                      is drawn at print size, like the other assets' widen mode. */}
-                  {resolvedType === "flyer" && !previewOnly && (
+                      is drawn at print size, like the other assets' widen mode.
+                      Only the editor step has a page worth enlarging. */}
+                  {resolvedType === "flyer" && atEditorStep && !previewOnly && (
                     <button
                       type="button"
                       onClick={() => setPreviewExpanded((value) => !value)}

@@ -1388,6 +1388,30 @@ describe("MarketingAssetModal", () => {
 
     await user.click(screen.getByRole("button", { name: "Exit full view" }));
     expect(document.querySelector("#headline")).not.toBeNull();
+    expect(fullView).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("offers the flyer Full view only on the final step", async () => {
+    const user = userEvent.setup();
+    renderModal();
+
+    // Step 1 (what kind of flyer) and the topical steps have no page to enlarge.
+    expect(
+      screen.queryByRole("button", { name: "Full view" }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByText("Topical Flyer"));
+    expect(
+      screen.queryByRole("button", { name: "Full view" }),
+    ).not.toBeInTheDocument();
+
+    await user.click(
+      within(screen.getByTestId("flyer-stepper-row")).getByRole("button", { name: "Next" }),
+    );
+    expect(screen.getByText("Choose a flyer topic")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Full view" }),
+    ).not.toBeInTheDocument();
   });
 
   it("hides the flyer Full view on a preview-only flyer", () => {
