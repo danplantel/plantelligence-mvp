@@ -2652,7 +2652,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
                   x={cardX}
                   y="478"
                   width={cardW}
-                  height="64"
+                  height="76"
                   rx="7"
                   fill="none"
                   stroke={CARD_ACCENT}
@@ -2674,25 +2674,28 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
                 <text x={cardX + 10} y="519" fill={NAVY} fontSize={compact ? 11 : 13} fontWeight="800">
                   {truncateText(session.time || (isEs ? "Hora por confirmar" : "Time TBD"), compact ? 16 : 20)}
                 </text>
-                {/* Location row — the card's benefit category sits to its
-                    left, painted in the flyer theme. */}
-                <text x={cardX + 10} y="533" fill="#39404d" fontSize={compact ? 8.5 : 10}>
-                  {benefit && (
-                    <tspan
-                      fill={CARD_ACCENT}
-                      fontWeight="700"
-                      fontSize={compact ? 6.5 : 8}
-                      letterSpacing={compact ? "0" : "0.4"}
-                    >
-                      {truncateText(benefit.toUpperCase(), compact ? 12 : 18)}
-                    </tspan>
-                  )}
-                  {benefit && (
-                    <tspan dx="5" fill="#9aa0aa">{"\u00b7"}</tspan>
-                  )}
-                  <tspan dx={benefit ? 5 : 0}>
-                    {truncateText(session.location || "", compact ? 9 : 22)}
-                  </tspan>
+                {/* Benefit category — its own row, painted in the flyer theme. */}
+                {benefit && (
+                  <text
+                    x={cardX + 10}
+                    y="530"
+                    fill={CARD_ACCENT}
+                    fontSize={compact ? 6.5 : 8}
+                    fontWeight="700"
+                    letterSpacing={compact ? "0" : "0.4"}
+                  >
+                    {truncateText(benefit.toUpperCase(), compact ? 12 : 18)}
+                  </text>
+                )}
+                {/* Location/platform — a line of its own below the category, so
+                    the two never crowd each other on a narrow card. */}
+                <text
+                  x={cardX + 10}
+                  y={benefit ? 542 : 530}
+                  fill="#39404d"
+                  fontSize={compact ? 8.5 : 10}
+                >
+                  {truncateText(session.location || "", compact ? 20 : 26)}
                 </text>
               </g>
             );

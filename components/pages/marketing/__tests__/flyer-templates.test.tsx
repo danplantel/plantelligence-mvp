@@ -896,8 +896,10 @@ describe("MeetingTemplate2", () => {
         ]}
       />,
     );
+    // The card's category is its own text row now (no longer a tspan sharing
+    // the location line), so match the text elements carrying the accent.
     const cardLabels = Array.from(
-      cards.container.querySelectorAll('tspan[fill="#123456"]'),
+      cards.container.querySelectorAll('text[fill="#123456"]'),
     ).map((node) => node.textContent ?? "");
     expect(cardLabels.some((text) => text.includes("GROUP HEALTH"))).toBe(true);
     expect(cardLabels.some((text) => text.includes("GROUP LIFE"))).toBe(true);
@@ -992,15 +994,19 @@ describe("MeetingTemplate2", () => {
     expect(container.textContent).toContain("GROUP HEALTH");
     // The flyer's own category is only a fallback; the sessions decide.
     expect(container.textContent).not.toContain("GROUP LIFE");
-    // The label shares the location row, sitting to the left of the location.
-    const locationRow = Array.from(container.querySelectorAll("text")).find(
-      (el) =>
-        (el.textContent ?? "").includes("GROUP HEALTH") &&
-        (el.textContent ?? "").includes("East"),
+    // The category and the location are separate rows: the category label sits
+    // on its own line, with the location/platform on the line below it.
+    const rows = Array.from(container.querySelectorAll("text"));
+    const categoryRow = rows.find(
+      (el) => (el.textContent ?? "").trim() === "GROUP HEALTH",
     );
+    const locationRow = rows.find(
+      (el) => (el.textContent ?? "").trim() === "East",
+    );
+    expect(categoryRow).toBeTruthy();
     expect(locationRow).toBeTruthy();
-    expect(locationRow?.textContent?.indexOf("GROUP HEALTH")).toBeLessThan(
-      locationRow?.textContent?.indexOf("East") ?? 0,
+    expect(Number(locationRow!.getAttribute("y"))).toBeGreaterThan(
+      Number(categoryRow!.getAttribute("y")),
     );
   });
 
