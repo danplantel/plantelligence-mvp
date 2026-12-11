@@ -3267,61 +3267,84 @@ export default function MarketingAssetModal({
                 <Eye className="h-4 w-4" />
                 Preview
               </div>
-              {resolvedType !== "flyer" && (
+              {(resolvedType !== "flyer" || !previewOnly) && (
                 <div className="flex items-center gap-1 rounded-lg border bg-white dark:bg-gray-800 p-0.5 shadow-sm">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPreviewMode("desktop");
-                      setPreviewExpanded(false);
-                    }}
-                    className={cn(
-                      "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-                      previewMode === "desktop"
-                        ? "bg-gray-900 text-white dark:bg-accent-blue dark:text-white"
-                        : "text-gray-500 hover:text-gray-700 dark:text-gray-400"
-                    )}
-                  >
-                    <svg className="h-3.5 w-3.5 inline-block mr-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <rect x="2" y="3" width="20" height="14" rx="2" ry="2" /><line x1="8" y1="21" x2="16" y2="21" /><line x1="12" y1="17" x2="12" y2="21" />
-                    </svg>
-                    Desktop
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPreviewMode("mobile");
-                      // The phone mock has its own frame; there is nothing to widen.
-                      setPreviewExpanded(false);
-                    }}
-                    className={cn(
-                      "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-                      previewMode === "mobile"
-                        ? "bg-gray-900 text-white dark:bg-accent-blue dark:text-white"
-                        : "text-gray-500 hover:text-gray-700 dark:text-gray-400"
-                    )}
-                  >
-                    <svg className="h-3.5 w-3.5 inline-block mr-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <rect x="5" y="2" width="14" height="20" rx="2" ry="2" /><line x1="12" y1="18" x2="12.01" y2="18" />
-                    </svg>
-                    Mobile
-                  </button>
-                  {/* Widen the desktop preview: folds the form away so the card is
-                      drawn at its real page width instead of a scaled-down column. */}
-                  {previewMode === "desktop" && !previewOnly && (
+                  {resolvedType !== "flyer" && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreviewMode("desktop");
+                          setPreviewExpanded(false);
+                        }}
+                        className={cn(
+                          "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                          previewMode === "desktop"
+                            ? "bg-gray-900 text-white dark:bg-accent-blue dark:text-white"
+                            : "text-gray-500 hover:text-gray-700 dark:text-gray-400"
+                        )}
+                      >
+                        <svg className="h-3.5 w-3.5 inline-block mr-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <rect x="2" y="3" width="20" height="14" rx="2" ry="2" /><line x1="8" y1="21" x2="16" y2="21" /><line x1="12" y1="17" x2="12" y2="21" />
+                        </svg>
+                        Desktop
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreviewMode("mobile");
+                          // The phone mock has its own frame; there is nothing to widen.
+                          setPreviewExpanded(false);
+                        }}
+                        className={cn(
+                          "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                          previewMode === "mobile"
+                            ? "bg-gray-900 text-white dark:bg-accent-blue dark:text-white"
+                            : "text-gray-500 hover:text-gray-700 dark:text-gray-400"
+                        )}
+                      >
+                        <svg className="h-3.5 w-3.5 inline-block mr-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <rect x="5" y="2" width="14" height="20" rx="2" ry="2" /><line x1="12" y1="18" x2="12.01" y2="18" />
+                        </svg>
+                        Mobile
+                      </button>
+                      {/* Widen the desktop preview: folds the form away so the card
+                          is drawn at its real page width instead of a scaled-down
+                          column. */}
+                      {previewMode === "desktop" && !previewOnly && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewExpanded((value) => !value)}
+                          className="rounded-md px-2 py-1 text-gray-500 transition-colors hover:text-gray-700 dark:text-gray-400"
+                          aria-pressed={previewExpanded}
+                          aria-label={previewExpanded ? "Shrink preview" : "Widen preview"}
+                          title={previewExpanded ? "Shrink preview" : "Widen preview"}
+                        >
+                          {previewExpanded ? (
+                            <Minimize2 className="h-3.5 w-3.5" />
+                          ) : (
+                            <Maximize2 className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      )}
+                    </>
+                  )}
+                  {/* Flyers: a labelled Full view folds the form away so the page
+                      is drawn at print size, like the other assets' widen mode. */}
+                  {resolvedType === "flyer" && !previewOnly && (
                     <button
                       type="button"
                       onClick={() => setPreviewExpanded((value) => !value)}
-                      className="rounded-md px-2 py-1 text-gray-500 transition-colors hover:text-gray-700 dark:text-gray-400"
                       aria-pressed={previewExpanded}
-                      aria-label={previewExpanded ? "Shrink preview" : "Widen preview"}
-                      title={previewExpanded ? "Shrink preview" : "Widen preview"}
+                      className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium text-gray-500 transition-colors hover:text-gray-700 dark:text-gray-400"
+                      title={previewExpanded ? "Exit full view" : "Full view"}
                     >
                       {previewExpanded ? (
                         <Minimize2 className="h-3.5 w-3.5" />
                       ) : (
                         <Maximize2 className="h-3.5 w-3.5" />
                       )}
+                      {previewExpanded ? "Exit full view" : "Full view"}
                     </button>
                   )}
                 </div>
@@ -3462,6 +3485,7 @@ export default function MarketingAssetModal({
                   bgImage={resolvedType === "news-post" ? selectedBgImage : undefined}
                   postCategory={postCategory}
                   previewMode={previewMode}
+                  expanded={previewExpanded}
                 />
               )}
             </div>
@@ -4037,6 +4061,7 @@ function PreviewPane({
   bgImage,
   postCategory,
   previewMode,
+  expanded,
 }: {
   assetType: AssetType;
   portalElement?: PortalNoticeElement | null;
@@ -4078,6 +4103,8 @@ function PreviewPane({
   bgImage?: string;
   postCategory?: string;
   previewMode?: "desktop" | "mobile";
+  /** Flyer "Full view": the preview pane is the whole dialog, so enlarge the page. */
+  expanded?: boolean;
 }) {
   const isMobile = previewMode === "mobile";
   const effectiveType: AssetType =
@@ -4173,6 +4200,11 @@ function PreviewPane({
 
       return (
         <FlyerPreview
+          className={
+            expanded
+              ? "w-full h-auto max-w-[620px] rounded-xl shadow-sm border"
+              : undefined
+          }
           headline={headline}
           body={body}
           ctaText={ctaText}

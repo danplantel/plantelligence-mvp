@@ -1316,6 +1316,64 @@ describe("MarketingAssetModal", () => {
     );
   });
 
+  it("opens a flyer in a Full view that folds the form away", async () => {
+    const user = userEvent.setup();
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-9",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Open Enrollment",
+        body: "Body",
+        data: {
+          flyerTemplate: "MeetingTemplate2",
+          flyerCategory: "Retirement",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+
+    const fullView = screen.getByRole("button", { name: "Full view" });
+    expect(fullView).toHaveAttribute("aria-pressed", "false");
+    expect(document.querySelector("#headline")).not.toBeNull();
+
+    await user.click(fullView);
+
+    // The form column is gone; the flyer page owns the whole dialog.
+    expect(document.querySelector("#headline")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Exit full view" }),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(screen.getByRole("button", { name: "Exit full view" }));
+    expect(document.querySelector("#headline")).not.toBeNull();
+  });
+
+  it("hides the flyer Full view on a preview-only flyer", () => {
+    renderModal({
+      previewOnly: true,
+      editingAsset: {
+        id: "flyer-10",
+        type: "flyer",
+        status: "Published",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Open Enrollment",
+        body: "Body",
+        data: {
+          flyerTemplate: "MeetingTemplate2",
+          flyerCategory: "Retirement",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+
+    expect(
+      screen.queryByRole("button", { name: "Full view" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("widens the desktop preview by folding the form away", async () => {
     const user = userEvent.setup();
     renderModal({ assetType: "news-post" });
