@@ -1771,6 +1771,18 @@ export default function MarketingAssetModal({
                 </Button>
               </div>
             )}
+            {/* Topical benefit category: Back/Next share the stepper row, so the
+                form pane below only carries the choice itself. */}
+            {!isMeetingFlyer && resolvedType === "flyer" && flyerStep === 1 && (
+              <div className="flex items-center gap-2 shrink-0">
+                <Button type="button" variant="outline" size="sm" onClick={() => setFlyerStep(0)}>
+                  Back
+                </Button>
+                <Button type="button" size="sm" onClick={() => setFlyerStep(2)}>
+                  Next
+                </Button>
+              </div>
+            )}
             {/* Meeting picker: Back/Next share the stepper row, like the topical steps. */}
             {isMeetingFlyer && flyerStep === 1 && (
               <div className="flex items-center gap-2 shrink-0">
@@ -1886,10 +1898,6 @@ export default function MarketingAssetModal({
                 <option value="Group Life">Group Life</option>
                 <option value="Other">Other</option>
               </select>
-              <div className="flex items-center gap-2 pt-2">
-                <Button type="button" variant="outline" size="sm" onClick={() => setFlyerStep(0)}>Back</Button>
-                <Button type="button" size="sm" onClick={() => setFlyerStep(2)}>Next</Button>
-              </div>
             </div>
           )}
 

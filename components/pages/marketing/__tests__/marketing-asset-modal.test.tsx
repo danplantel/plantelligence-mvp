@@ -339,6 +339,28 @@ describe("MarketingAssetModal", () => {
     expect(screen.queryByRole("button", { name: /Save Flyer/ })).not.toBeInTheDocument();
   });
 
+  it("keeps the topical category step's Back and Next in the stepper row", async () => {
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Topical Flyer"));
+
+    expect(screen.getByText("Select a benefit category")).toBeInTheDocument();
+    const stepperRow = screen.getByTestId("flyer-stepper-row");
+    // One pair, and it lives in the fixed header — the form pane repeats neither.
+    expect(screen.getAllByRole("button", { name: "Back" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Next" })).toHaveLength(1);
+    expect(stepperRow).toContainElement(
+      within(stepperRow).getByRole("button", { name: "Back" }),
+    );
+
+    await user.click(within(stepperRow).getByRole("button", { name: "Next" }));
+    expect(screen.getByText("Choose a flyer topic")).toBeInTheDocument();
+
+    await user.click(within(stepperRow).getByRole("button", { name: "Back" }));
+    expect(screen.getByText("Select a benefit category")).toBeInTheDocument();
+  });
+
   it("keeps one Back in the fixed stepper header at the meeting editor step", async () => {
     mocks.meetings = [
       {
