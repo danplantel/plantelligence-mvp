@@ -175,7 +175,11 @@ describe("help-line badge", () => {
   it("lists only the templates whose footer can print it", () => {
     expect(FLYER_TEMPLATES_WITH_HELP_LINE).toEqual([
       "TopicalTemplate1",
+      "TopicalTemplate2",
+      "TopicalTemplate3",
+      "TopicalTemplate4",
       "TopicalTemplate5",
+      "MeetingTemplate1",
       "MeetingTemplate2",
       "MeetingTemplate3",
     ]);
@@ -247,16 +251,37 @@ describe("help-line badge", () => {
     expect(container.querySelectorAll("g").length).toBeGreaterThan(0);
   });
 
-  it("has no room for it in the compact DarkFooter templates", () => {
-    const { container } = render(
-      <MeetingTemplate1
-        {...baseProps}
-        flyerTemplate="MeetingTemplate1"
-        showHelpLine
-      />,
-    );
-
-    expect(container.textContent).not.toContain("Ayuda en español");
+  it("prints the help badge, contact block and QR on the converted QRFooter footers", () => {
+    const converted = [
+      ["TopicalTemplate2", TopicalTemplate2],
+      ["TopicalTemplate3", TopicalTemplate3],
+      ["TopicalTemplate4", TopicalTemplate4],
+      ["MeetingTemplate1", MeetingTemplate1],
+    ] as const;
+    for (const [template, Component] of converted) {
+      const view = render(
+        <Component
+          {...baseProps}
+          flyerTemplate={template}
+          showHelpLine
+          contactPhone="8777573263"
+          contactEmail="advisor@example.com"
+          flyerQrUrl="https://hub.example/rsvp"
+        />,
+      );
+      expect(view.container.textContent, template).toContain("Ayuda en español");
+      expect(view.container.textContent, template).toContain(
+        "Questions? (877) 757-3263",
+      );
+      expect(view.container.textContent, template).toContain(
+        "advisor@example.com",
+      );
+      expect(
+        view.container.querySelector('image[href*="api.qrserver.com"]'),
+        template,
+      ).toBeInTheDocument();
+      view.unmount();
+    }
   });
 });
 
@@ -655,7 +680,7 @@ describe("TopicalTemplate2", () => {
     expect(placeholder).toBeInTheDocument();
   });
 
-  it("prefers the organization logo in the footer but keeps the plan logo in the hero", () => {
+  it("keeps the plan logo in the hero and prints no extra footer logo", () => {
     const { container } = render(
       <TopicalTemplate2
         {...baseProps}
@@ -664,13 +689,13 @@ describe("TopicalTemplate2", () => {
       />,
     );
 
-    const org = container.querySelector('image[href="https://cdn.example/org.png"]');
-    expect(org).toBeInTheDocument();
-    expect(org?.getAttribute("width")).toBe("120");
-
     const plan = container.querySelector('image[href="https://cdn.example/plan.png"]');
     expect(plan).toBeInTheDocument();
     expect(plan?.getAttribute("width")).toBe("157");
+    // QRFooter has no logo slot; the sponsor mark lives only in the hero.
+    expect(
+      container.querySelector('image[href="https://cdn.example/org.png"]'),
+    ).not.toBeInTheDocument();
   });
 
   it("uses the Spanish footer labels when the flyer language is es", () => {
@@ -678,7 +703,7 @@ describe("TopicalTemplate2", () => {
       <TopicalTemplate2 {...baseProps} flyerLanguage="es" />,
     );
 
-    expect(container.textContent).toContain("Escanea este código QR");
+    expect(container.textContent).toContain("Escanee este código QR");
     expect(container.textContent).toContain("y programe una consulta.");
   });
 

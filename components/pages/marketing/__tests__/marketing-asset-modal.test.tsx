@@ -121,6 +121,11 @@ vi.mock("../flyer-templates", () => ({
   },
   FLYER_TEMPLATES_WITH_HELP_LINE: [
     "TopicalTemplate1",
+    "TopicalTemplate2",
+    "TopicalTemplate3",
+    "TopicalTemplate4",
+    "TopicalTemplate5",
+    "MeetingTemplate1",
     "MeetingTemplate2",
     "MeetingTemplate3",
   ],
@@ -1162,13 +1167,11 @@ describe("MarketingAssetModal", () => {
     expect(within(row).getByRole("button", { name: "Español" })).toBeInTheDocument();
   });
 
-  it("offers the Spanish help line only for templates whose footer can print it", () => {
-    // MeetingTemplate1 ends in the compact footer, which has no room for it.
+  it("offers the Spanish help line now that every flyer ends in QRFooter", () => {
+    // MeetingTemplate1 is the default here; it used to end in the compact footer.
     renderModal({ initialFlyerStep: 3 });
 
-    expect(
-      screen.queryByLabelText("Add Spanish help line"),
-    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Add Spanish help line")).toBeInTheDocument();
   });
 
   it("offers the plan's four flyer themes and repaints the preview", async () => {

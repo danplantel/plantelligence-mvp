@@ -596,7 +596,7 @@ export default function MarketingAssetModal({
   const [flyerTemplate, setFlyerTemplate] = useState<string>("MeetingTemplate1");
   const [flyerLanguage, setFlyerLanguage] = useState<"en" | "es">("en");
   /**
-   * Prints "Ayuda en español" in the footer (`DarkFooter2`) without switching
+   * Prints "Ayuda en español" in the footer (`QRFooter`) without switching
    * the flyer's own copy — `flyerLanguage` does that. Offered only for the
    * templates whose footer has room for the line.
    */
@@ -761,7 +761,7 @@ export default function MarketingAssetModal({
   const isMeetingFlyer = resolvedType === "flyer" && flyerMode === "meeting";
   const atMeetingTemplateStep = isMeetingFlyer && flyerStep === 2;
   const atEditorStep = resolvedType === "flyer" && flyerStep === 3;
-  /** The chosen template's footer (`DarkFooter2`) can carry the help-line badge. */
+  /** The chosen template's footer (`QRFooter`) can carry the help-line badge. */
   const supportsHelpLine = FLYER_TEMPLATES_WITH_HELP_LINE.includes(
     flyerTemplate as FlyerTemplateId,
   );
@@ -2691,7 +2691,7 @@ export default function MarketingAssetModal({
             </button>
           </div>
           </div>
-          {/* Only the templates whose footer is `DarkFooter2` can print it, so
+          {/* Only the templates whose footer is `QRFooter` can print it, so
               the checkbox is offered only for those. It always offers the OTHER
               language: a Spanish flyer gets an English help line and vice versa. */}
           {supportsHelpLine && (
