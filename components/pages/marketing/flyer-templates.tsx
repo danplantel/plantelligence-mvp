@@ -136,6 +136,9 @@ export const FLYER_TEMPLATE_CHAR_LIMITS: Partial<
   Record<FlyerTemplateId, FlyerTemplateCharLimits>
 > = {
   TopicalTemplate1: { headline: 30, subtitle: 30, body: 125, disclaimer: 425 },
+  // The Benefits Hub template prints no subtitle; its three-line body block
+  // holds the same 125 visible characters as TopicalTemplate1.
+  TopicalTemplate5: { body: 125 },
   // Meeting flyers cap each field at what its layout can actually show: the
   // hero headline wraps over a few lines and the single-meeting body is short.
   MeetingTemplate1: { headline: 60, subtitle: 60, body: 200, disclaimer: 425 },

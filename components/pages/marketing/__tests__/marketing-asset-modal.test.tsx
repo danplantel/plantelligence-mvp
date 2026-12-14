@@ -88,6 +88,7 @@ vi.mock("../flyer-templates", () => ({
   },
   FLYER_TEMPLATE_CHAR_LIMITS: {
     TopicalTemplate1: { headline: 30, subtitle: 30, body: 125, disclaimer: 425 },
+    TopicalTemplate5: { body: 125 },
     MeetingTemplate1: { headline: 60, subtitle: 60, body: 200, disclaimer: 425 },
     MeetingTemplate2: { headline: 44, subtitle: 38, body: 180, disclaimer: 425 },
     MeetingTemplate3: { headline: 48, subtitle: 38, body: 150, disclaimer: 425 },
@@ -563,6 +564,28 @@ describe("MarketingAssetModal", () => {
     // TopicalTemplate5 prints no subtitle, so the field is not offered at all.
     expect(document.querySelector("#subtitle")).toBeNull();
     expect(document.querySelector("#headline")).not.toBeNull();
+  });
+
+  it("caps the Benefits Hub body at 125 characters", () => {
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-5b",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "All Your Benefits",
+        body: "Body",
+        data: {
+          flyerTemplate: "TopicalTemplate5",
+          flyerCategory: "Retirement",
+          flyerSubtitle: "",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+
+    expect(screen.getByText("4/125")).toBeInTheDocument();
   });
 
   it("offers the Benefits Hub template in the topical picker", async () => {

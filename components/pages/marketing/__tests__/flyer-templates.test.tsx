@@ -316,6 +316,8 @@ describe("flyer template shared helpers", () => {
       body: 125,
       disclaimer: 425,
     });
+    // The Benefits Hub template shares TopicalTemplate1's 125-character body.
+    expect(FLYER_TEMPLATE_CHAR_LIMITS.TopicalTemplate5).toEqual({ body: 125 });
     // Every meeting flyer caps each field so the editor can show counters.
     for (const id of [
       "MeetingTemplate1",
