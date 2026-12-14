@@ -34,9 +34,12 @@ import {
   QrCode,
   Loader2,
   Image as ImageIcon,
+  GalleryHorizontalEnd,
   Maximize2,
   Minimize2,
 } from "lucide-react";
+import { ModalGallery } from "@/components/ui/modalGallery";
+import homepageBackgrounds from "@/data/gallery-homepage-backgrounds.json";
 import { useToast } from "@/components/ui/use-toast";
 import { formatUsDate } from "@/lib/date";
 import { isPastMeeting } from "@/lib/meetings/meeting-status";
@@ -532,6 +535,8 @@ export default function MarketingAssetModal({
   const [selectedMeetingIds, setSelectedMeetingIds] = useState<string[]>([]);
   const [flyerImage, setFlyerImage] = useState<string>("");
   const [flyerImageLoading, setFlyerImageLoading] = useState(false);
+  /** Default Image Library picker for the custom header image. */
+  const [flyerGalleryOpen, setFlyerGalleryOpen] = useState(false);
   // Extra header logos for templates with a logo band (TopicalTemplate1), max 3.
   const [additionalLogos, setAdditionalLogos] = useState<string[]>([]);
   const [flyerImagePosition, setFlyerImagePosition] = useState<FlyerImagePosition>({ x: 50, y: 50 });
@@ -918,6 +923,7 @@ export default function MarketingAssetModal({
     // A wider preview is a session preference, not part of the record — every
     // open starts with the form beside it again.
     setPreviewExpanded(false);
+    setFlyerGalleryOpen(false);
     if (editingAsset) {
       // ── Editing mode: populate from existing asset ──
       const d = (editingAsset.data as Record<string, unknown>) ?? {};
@@ -1373,6 +1379,25 @@ export default function MarketingAssetModal({
     setFlyerLanguage(next);
   };
 
+  /** Show `url` as the flyer's header image and capture its natural size. */
+  const applyFlyerImageUrl = useCallback((url: string) => {
+    setFlyerImage(url);
+    setFlyerImageLoading(true);
+    // Capture the image's natural dimensions for accurate CSS-equivalent positioning.
+    const img = new Image();
+    img.onload = () => {
+      setFlyerImageWidth(img.naturalWidth);
+      setFlyerImageHeight(img.naturalHeight);
+      setFlyerImageLoading(false);
+    };
+    img.onerror = () => {
+      setFlyerImageWidth(null);
+      setFlyerImageHeight(null);
+      setFlyerImageLoading(false);
+    };
+    img.src = url;
+  }, []);
+
   const handleFlyerImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1380,20 +1405,8 @@ export default function MarketingAssetModal({
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = typeof reader.result === "string" ? reader.result : "";
-      setFlyerImage(dataUrl);
-      // Capture the image's natural dimensions for accurate CSS-equivalent positioning.
-      const img = new Image();
-      img.onload = () => {
-        setFlyerImageWidth(img.naturalWidth);
-        setFlyerImageHeight(img.naturalHeight);
-        setFlyerImageLoading(false);
-      };
-      img.onerror = () => {
-        setFlyerImageWidth(null);
-        setFlyerImageHeight(null);
-        setFlyerImageLoading(false);
-      };
-      img.src = dataUrl;
+      if (dataUrl) applyFlyerImageUrl(dataUrl);
+      else setFlyerImageLoading(false);
     };
     reader.onerror = () => {
       setFlyerImageLoading(false);
@@ -2505,6 +2518,17 @@ export default function MarketingAssetModal({
                 )}
                 {flyerImage ? "Replace image" : "Upload image"}
               </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                disabled={flyerImageLoading}
+                onClick={() => setFlyerGalleryOpen(true)}
+              >
+                <GalleryHorizontalEnd className="h-3.5 w-3.5" />
+                Default image library
+              </Button>
               {flyerImage && (
                 <Button type="button" variant="ghost" size="sm" onClick={() => setFlyerImage("")}>
                   Remove
@@ -2513,7 +2537,7 @@ export default function MarketingAssetModal({
             </div>
           </div>
           <p className="text-[11px] text-muted-foreground">
-            Upload a custom background for the flyer header. Leave empty to use the template default.
+            Upload a custom background or pick one from the default image library. Leave empty to use the template default.
           </p>
           <input
             ref={fileInputRef}
@@ -2534,6 +2558,15 @@ export default function MarketingAssetModal({
               />
             </div>
           )}
+
+          {/* Default Image Library — the same homepage set Create Client's
+              "Hero Banner Image" offers. */}
+          <ModalGallery
+            open={flyerGalleryOpen}
+            onOpenChange={setFlyerGalleryOpen}
+            images={homepageBackgrounds}
+            onSelect={(url) => applyFlyerImageUrl(url)}
+          />
         </div>
       )}
 

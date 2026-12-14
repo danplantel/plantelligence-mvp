@@ -203,7 +203,29 @@ vi.mock("@/components/ui/checkbox", () => ({
   ),
 }));
 
+vi.mock("@/components/ui/modalGallery", () => ({
+  ModalGallery: ({ open, onOpenChange, onSelect, images }: any) =>
+    open ? (
+      <div
+        data-testid="flyer-image-gallery"
+        data-count={images?.length ?? 0}
+        data-first-src={images?.[0]?.src ?? ""}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            onSelect?.(images?.[0]?.src ?? "");
+            onOpenChange?.(false);
+          }}
+        >
+          Pick first library image
+        </button>
+      </div>
+    ) : null,
+}));
+
 import MarketingAssetModal from "../marketing-asset-modal";
+import homepageBackgrounds from "@/data/gallery-homepage-backgrounds.json";
 
 const editingNotice = {
   id: "notice-1",
@@ -661,6 +683,53 @@ describe("MarketingAssetModal", () => {
 
     expect(screen.getByText("Choose a flyer topic")).toBeInTheDocument();
     expect(screen.getByText("Benefits Hub Overview")).toBeInTheDocument();
+  });
+
+  it("offers the Default Image Library for the custom header image", async () => {
+    const user = userEvent.setup();
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-gallery",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Open Enrollment",
+        body: "Body",
+        data: {
+          flyerTemplate: "TopicalTemplate1",
+          flyerCategory: "Retirement",
+          flyerSubtitle: "Subtitle",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+
+    await user.click(
+      screen.getByRole("button", { name: "Default image library" }),
+    );
+
+    const gallery = screen.getByTestId("flyer-image-gallery");
+    // The same curated homepage set Create Client's Hero Banner Image offers.
+    expect(gallery).toHaveAttribute(
+      "data-count",
+      String(homepageBackgrounds.length),
+    );
+    expect(gallery).toHaveAttribute(
+      "data-first-src",
+      homepageBackgrounds[0].src,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Pick first library image" }),
+    );
+
+    // The picked image becomes the custom header image (and its preview).
+    expect(screen.getByAltText("Custom flyer header")).toHaveAttribute(
+      "src",
+      homepageBackgrounds[0].src,
+    );
+    expect(screen.queryByTestId("flyer-image-gallery")).toBeNull();
   });
 
   it("puts the flyer theme above the custom header image", () => {
