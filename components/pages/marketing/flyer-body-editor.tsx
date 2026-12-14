@@ -345,32 +345,21 @@ export function FlyerBodyEditor({
   };
 
   /**
-   * Inside a bullet item, Enter (or the Bullet point button) ALWAYS starts a
-   * new bullet at the caret — splitting the item and placing the caret in the
-   * new bullet. It never toggles the list off (which is what used to bounce the
-   * caret back to the first bullet). A non-collapsed selection splits at its
-   * END, so "select all → bullet → Enter" keeps the text in the first bullet and
-   * creates an empty second bullet. Selecting a whole item with the toolbar
-   * button still toggles the bullet off.
+   * Enter inside a bullet item ALWAYS starts a new bullet at the caret —
+   * splitting the item and placing the caret in the new bullet. It never
+   * toggles the list off (which is what used to bounce the caret back to the
+   * first bullet). A non-collapsed selection splits at its END, so
+   * "select all → bullet → Enter" keeps the text in the first bullet and
+   * creates an empty second bullet. The Bullet point toolbar button is a
+   * separate toggle: it bulletizes plain text and, clicked again, un-bullets.
    */
-  const splitBulletAtCaret = (mode: "split" | "enter"): boolean => {
+  const splitBulletAtCaret = (): boolean => {
     const el = ref.current;
     const sel = typeof window !== "undefined" ? window.getSelection() : null;
     if (!el || !sel) return false;
     const found = selectionBullet();
     if (!found) return false;
     const { li, range } = found;
-
-    const itemText = (li.textContent ?? "").trim();
-    // Selecting a whole item from the toolbar keeps the toggle-off behaviour.
-    if (
-      mode === "split" &&
-      !range.collapsed &&
-      itemText.length > 0 &&
-      sel.toString().trim() === itemText
-    ) {
-      return false;
-    }
 
     const liveItems = Array.from(el.querySelectorAll("li"));
     const liIndex = liveItems.indexOf(li);
@@ -454,12 +443,6 @@ export function FlyerBodyEditor({
   const run = (command: "bold" | "italic" | "insertUnorderedList") => {
     const el = ref.current;
     if (!el) return;
-    // Split an existing bullet BEFORE any focus change, so the caret inside the
-    // item is never lost.
-    if (command === "insertUnorderedList" && splitBulletAtCaret("split")) {
-      emit();
-      return;
-    }
     if (!selectionInEditor(el)) {
       // Refocusing a contenteditable can drop the caret at the very start of
       // the content (the first bullet) — park it at the end instead.
@@ -489,7 +472,7 @@ export function FlyerBodyEditor({
     // Prevent the browser's own Enter BEFORE touching the DOM, so it can never
     // run on a half-mutated list and throw the caret back to the first bullet.
     e.preventDefault();
-    if (splitBulletAtCaret("enter")) emit();
+    if (splitBulletAtCaret()) emit();
   };
 
   const tools = [

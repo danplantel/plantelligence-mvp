@@ -156,27 +156,31 @@ describe("flyer body editor", () => {
     expect(onChange).toHaveBeenLastCalledWith("- One\n- Two\n- Three");
   });
 
-  it("starts a new bullet from the toolbar instead of toggling the list off", () => {
+  it("un-bullets from the toolbar instead of splitting the item again", () => {
     const onChange = vi.fn();
-    const execCommand = vi.fn();
+    const { container, getByRole } = render(
+      <FlyerBodyEditor value={"- Alpha\n- Beta"} onChange={onChange} />,
+    );
+    const editor = container.querySelector('[role="textbox"]') as HTMLDivElement;
+    const execCommand = vi.fn(() => {
+      // What Chrome does when the list is toggled off: plain lines again.
+      editor.innerHTML = "<div>Alpha</div><div>Beta</div>";
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+      return true;
+    });
     const doc = document as unknown as { execCommand?: unknown };
     doc.execCommand = execCommand;
     try {
-      const { container, getByRole } = render(
-        <FlyerBodyEditor value={"- Alpha\n- Beta"} onChange={onChange} />,
-      );
-      const editor = container.querySelector('[role="textbox"]') as HTMLDivElement;
       const secondBullet = editor.querySelectorAll("li")[1].firstChild!;
       placeCaret(secondBullet, 2); // "Be|ta"
 
       fireEvent.click(getByRole("button", { name: "Bullet point" }));
 
-      // No toggle-out: the command never reaches the browser's list toggling.
-      expect(execCommand).not.toHaveBeenCalled();
-      expect(
-        Array.from(editor.querySelectorAll("li")).map((li) => li.textContent),
-      ).toEqual(["Alpha", "Be", "ta"]);
-      expect(onChange).toHaveBeenLastCalledWith("- Alpha\n- Be\n- ta");
+      // The button reaches the browser's list toggle — it never splits the
+      // bullet at the caret into a brand-new bullet.
+      expect(execCommand).toHaveBeenCalledWith("insertUnorderedList", false);
+      expect(editor.querySelectorAll("li")).toHaveLength(0);
+      expect(onChange).toHaveBeenLastCalledWith("Alpha\nBeta");
     } finally {
       delete doc.execCommand;
     }
