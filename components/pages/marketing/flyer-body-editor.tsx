@@ -492,6 +492,7 @@ export function FlyerBodyEditor({
           aria-label="Body text"
           contentEditable
           suppressContentEditableWarning
+          tabIndex={-1}
           onInput={emit}
           onKeyDown={handleKeyDown}
           onKeyUp={refreshToolbarState}

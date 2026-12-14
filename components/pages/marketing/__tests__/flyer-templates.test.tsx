@@ -1693,3 +1693,84 @@ describe("MeetingTemplate1", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("click-to-edit regions", () => {
+  it("tags the editable regions on every template", () => {
+    const cases = [
+      ["TopicalTemplate1", TopicalTemplate1],
+      ["TopicalTemplate2", TopicalTemplate2],
+      ["TopicalTemplate3", TopicalTemplate3],
+      ["TopicalTemplate4", TopicalTemplate4],
+      ["TopicalTemplate5", TopicalTemplate5],
+      ["MeetingTemplate1", MeetingTemplate1],
+      ["MeetingTemplate2", MeetingTemplate2],
+      ["MeetingTemplate3", MeetingTemplate3],
+    ] as const;
+    for (const [template, Component] of cases) {
+      const view = render(
+        <Component
+          {...baseProps}
+          flyerTemplate={template}
+          headline="Your benefits start here"
+          body="Explore your benefits."
+          flyerSubtitle="Retirement · Health"
+          flyerQrUrl="https://hub.example/benefits"
+        />,
+      );
+      const region = (name: string) =>
+        view.container.querySelector(`[data-flyer-field="${name}"]`);
+      expect(region("headline"), `${template} headline`).toBeTruthy();
+      expect(region("body"), `${template} body`).toBeTruthy();
+      expect(region("qrLink"), `${template} qrLink`).toBeTruthy();
+      expect(region("headerImage"), `${template} headerImage`).toBeTruthy();
+      expect(region("disclaimer"), `${template} disclaimer`).toBeTruthy();
+      if (
+        template === "TopicalTemplate1" ||
+        template === "TopicalTemplate5" ||
+        template === "MeetingTemplate2" ||
+        template === "MeetingTemplate3"
+      ) {
+        expect(region("headerLogos"), `${template} headerLogos`).toBeTruthy();
+      } else {
+        expect(region("headerLogos"), `${template} has no logo band`).toBeNull();
+      }
+      if (template !== "TopicalTemplate5" && template !== "MeetingTemplate3") {
+        expect(region("subtitle"), `${template} subtitle`).toBeTruthy();
+      }
+      view.unmount();
+    }
+  });
+
+  it("tags the footer phone and email as separate regions", () => {
+    const both = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        contactPhone="8777573263"
+        contactEmail="advisor@example.com"
+      />,
+    );
+    expect(
+      both.container.querySelector('[data-flyer-field="contactPhone"]')?.textContent,
+    ).toContain("Questions? (877) 757-3263");
+    expect(
+      both.container.querySelector('[data-flyer-field="contactEmail"]')?.textContent,
+    ).toBe("advisor@example.com");
+    both.unmount();
+
+    const emailOnly = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        contactPhone=""
+        contactEmail="advisor@example.com"
+      />,
+    );
+    expect(
+      emailOnly.container.querySelector('[data-flyer-field="contactEmail"]')?.textContent,
+    ).toContain("advisor@example.com");
+    expect(
+      emailOnly.container.querySelector('[data-flyer-field="contactPhone"]'),
+    ).toBeNull();
+  });
+});

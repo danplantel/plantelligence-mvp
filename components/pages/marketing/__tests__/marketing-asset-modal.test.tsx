@@ -76,6 +76,23 @@ vi.mock("../flyer-templates", () => ({
           ? "Listen in English"
           : "Ayuda en español"
         : null}
+      {[
+        "headline",
+        "subtitle",
+        "body",
+        "contactPhone",
+        "contactEmail",
+        "qrLink",
+        "headerImage",
+        "headerLogos",
+        "disclaimer",
+      ].map((field) => (
+        <span
+          key={field}
+          data-flyer-field={field}
+          data-testid={`flyer-hotspot-${field}`}
+        />
+      ))}
     </div>
   ),
   TemplateThumbnail: () => <div data-testid="template-thumbnail" />,
@@ -730,6 +747,143 @@ describe("MarketingAssetModal", () => {
       homepageBackgrounds[0].src,
     );
     expect(screen.queryByTestId("flyer-image-gallery")).toBeNull();
+  });
+
+  it("focuses the matching Step 4 field when a flyer region is clicked", async () => {
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-editable",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Open Enrollment",
+        body: "Body",
+        data: {
+          flyerTemplate: "TopicalTemplate1",
+          flyerCategory: "Retirement",
+          flyerSubtitle: "Subtitle",
+          disclaimerText: "Disclosure",
+          contactPhone: "8777573263",
+          contactEmail: "advisor@example.com",
+        },
+      },
+    });
+
+    // Step 4's preview waits out its brief loading skeleton.
+    await waitFor(() =>
+      expect(screen.getByTestId("flyer-preview")).toBeInTheDocument(),
+    );
+
+    const cases: [string, string][] = [
+      ["headline", "headline"],
+      ["subtitle", "subtitle"],
+      ["body", "body"],
+      ["contactPhone", "flyerContactPhone"],
+      ["contactEmail", "flyerContactEmail"],
+      ["qrLink", "flyerQrUrl"],
+      ["headerImage", "flyer-image"],
+      ["headerLogos", "flyer-header-logos"],
+      ["disclaimer", "disclaimer"],
+    ];
+    for (const [region, fieldId] of cases) {
+      fireEvent.click(screen.getByTestId(`flyer-hotspot-${region}`));
+      const target = document.getElementById(fieldId);
+      expect(target, fieldId).not.toBeNull();
+      // A section without its own input (custom header image) focuses a child control.
+      expect(
+        target === document.activeElement || target!.contains(document.activeElement),
+        fieldId,
+      ).toBe(true);
+    }
+  });
+
+  it("shows the blue Edit pencil on hover and focuses the field from it", async () => {
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-blue-button",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Open Enrollment",
+        body: "Body",
+        data: {
+          flyerTemplate: "TopicalTemplate1",
+          flyerCategory: "Retirement",
+          flyerSubtitle: "Subtitle",
+          disclaimerText: "Disclosure",
+          contactPhone: "8777573263",
+          contactEmail: "advisor@example.com",
+        },
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("flyer-preview")).toBeInTheDocument(),
+    );
+
+    const cases: [string, string, string][] = [
+      ["headline", "headline", "Edit headline"],
+      ["subtitle", "subtitle", "Edit subtitle"],
+      ["body", "body", "Edit body"],
+      ["contactPhone", "flyerContactPhone", "Edit phone number"],
+      ["contactEmail", "flyerContactEmail", "Edit email address"],
+      ["qrLink", "flyerQrUrl", "Edit QR code link"],
+      ["headerImage", "flyer-image", "Edit header image"],
+      ["headerLogos", "flyer-header-logos", "Edit header logos"],
+      ["disclaimer", "disclaimer", "Edit disclosure"],
+    ];
+    for (const [region, fieldId, label] of cases) {
+      fireEvent.mouseOver(screen.getByTestId(`flyer-hotspot-${region}`));
+      const pencil = screen.getByRole("button", { name: label });
+      expect(pencil.className).toContain("bg-blue-500");
+
+      fireEvent.click(pencil);
+      const target = document.getElementById(fieldId);
+      expect(target, fieldId).not.toBeNull();
+      expect(
+        target === document.activeElement || target!.contains(document.activeElement),
+        fieldId,
+      ).toBe(true);
+
+      fireEvent.mouseLeave(screen.getByTestId("flyer-preview-frame"));
+      expect(screen.queryByRole("button", { name: label })).toBeNull();
+    }
+  });
+
+  it("exits Full view to focus the field behind a clicked flyer region", async () => {
+    const user = userEvent.setup();
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-editable-full",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Open Enrollment",
+        body: "Body",
+        data: {
+          flyerTemplate: "TopicalTemplate1",
+          flyerCategory: "Retirement",
+          flyerSubtitle: "Subtitle",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("flyer-preview")).toBeInTheDocument(),
+    );
+    await user.click(screen.getByRole("button", { name: "Full view" }));
+    expect(document.getElementById("headline")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("flyer-hotspot-headline"));
+
+    await waitFor(() => {
+      expect(document.getElementById("headline")).not.toBeNull();
+      expect(document.getElementById("headline")).toHaveFocus();
+    });
   });
 
   it("puts the flyer theme above the custom header image", () => {

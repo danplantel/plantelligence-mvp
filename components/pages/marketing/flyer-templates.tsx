@@ -5,6 +5,21 @@ import { formatPhoneWithExtension } from "@/lib/phone-utils";
 
 export type FlyerTemplateId = "TopicalTemplate1" | "TopicalTemplate2" | "TopicalTemplate3" | "TopicalTemplate4" | "TopicalTemplate5" | "MeetingTemplate1" | "MeetingTemplate2" | "MeetingTemplate3";
 
+/**
+ * Regions of the flyer that map to an editor field. Preview-only chrome reads
+ * `data-flyer-field` from a click to scroll/focus the matching Step 4 field.
+ */
+export type FlyerEditableField =
+  | "headline"
+  | "subtitle"
+  | "body"
+  | "contactPhone"
+  | "contactEmail"
+  | "qrLink"
+  | "headerImage"
+  | "headerLogos"
+  | "disclaimer";
+
 /** Percentage-based focal point (0-100) for the custom flyer header image. */
 export interface FlyerImagePosition {
   x: number;
@@ -864,14 +879,14 @@ function FlyerDisclaimer({ text }: { text?: string }) {
   const lineHeight = 11;
   const startY = 808 - ((lines.length - 1) * lineHeight) / 2;
   return (
-    <>
+    <g data-flyer-field="disclaimer">
       <rect x="0" y="792" width="612" height="28" fill="#f8f8f8" />
       {lines.map((line, i) => (
         <text key={i} x="306" y={startY + i * lineHeight} textAnchor="middle" fill="#111" fontSize="9" fontWeight="700">
           {line}
         </text>
       ))}
-    </>
+    </g>
   );
 }
 
@@ -995,19 +1010,21 @@ function DarkFooter({
         <path d="M0 0 C3.91606575 0.53400897 6.39338934 1.19669467 10 3 C7.03 3 4.06 3 1 3 C0.67 2.01 0.34 1.02 0 0 Z" fill={accentColor} transform="translate(30,17)" />
       </g>
 
-      {/* QR code box */}
-      <rect x={qrX} y={qrY} width={qrSize} height={qrSize} rx="4" fill="white" />
-      {flyerQrDataUrl ? (
-        <image href={flyerQrDataUrl} x={qrX + 4} y={qrY + 4} width={qrSize - 8} height={qrSize - 8} preserveAspectRatio="xMidYMid meet" />
-      ) : flyerQrUrl ? (
-        <image
-          href={`https://api.qrserver.com/v1/create-qr-code/?size=${qrSize}x${qrSize}&data=${encodeURIComponent(flyerQrUrl)}`}
-          x={qrX + 4} y={qrY + 4} width={qrSize - 8} height={qrSize - 8}
-          preserveAspectRatio="xMidYMid meet"
-        />
-      ) : (
-        <rect x={qrX + 10} y={qrY + 10} width={qrSize - 20} height={qrSize - 20} rx="2" fill="none" stroke="#ccc" strokeWidth="1" strokeDasharray="4,4" />
-      )}
+      {/* QR code box — click-to-edit opens the QR code link field */}
+      <g data-flyer-field="qrLink">
+        <rect x={qrX} y={qrY} width={qrSize} height={qrSize} rx="4" fill="white" />
+        {flyerQrDataUrl ? (
+          <image href={flyerQrDataUrl} x={qrX + 4} y={qrY + 4} width={qrSize - 8} height={qrSize - 8} preserveAspectRatio="xMidYMid meet" />
+        ) : flyerQrUrl ? (
+          <image
+            href={`https://api.qrserver.com/v1/create-qr-code/?size=${qrSize}x${qrSize}&data=${encodeURIComponent(flyerQrUrl)}`}
+            x={qrX + 4} y={qrY + 4} width={qrSize - 8} height={qrSize - 8}
+            preserveAspectRatio="xMidYMid meet"
+          />
+        ) : (
+          <rect x={qrX + 10} y={qrY + 10} width={qrSize - 20} height={qrSize - 20} rx="2" fill="none" stroke="#ccc" strokeWidth="1" strokeDasharray="4,4" />
+        )}
+      </g>
 
     </>
   );
@@ -1130,15 +1147,24 @@ function DarkFooter2({
         ? formatPhoneWithExtension(phone)
         : "";
   const contactPrefix = isSpanish ? "\u00bfPreguntas?" : "Questions?";
-  const contactLines: string[] = contactLine !== undefined
-    ? contactLine
-      ? [contactLine]
-      : []
-    : phoneText && email
-      ? [`${contactPrefix} ${phoneText}`, email]
-      : phoneText || email
-        ? [`${contactPrefix} ${phoneText || email}`]
-        : [];
+  const contactLines: { text: string; field: FlyerEditableField }[] =
+    contactLine !== undefined
+      ? contactLine
+        ? [{ text: contactLine, field: "contactPhone" }]
+        : []
+      : phoneText && email
+        ? [
+            { text: `${contactPrefix} ${phoneText}`, field: "contactPhone" },
+            { text: email, field: "contactEmail" },
+          ]
+        : phoneText || email
+          ? [
+              {
+                text: `${contactPrefix} ${phoneText || email}`,
+                field: phoneText ? "contactPhone" : "contactEmail",
+              },
+            ]
+          : [];
 
   const displayUrl =
     showUrl && flyerQrUrl
@@ -1254,39 +1280,41 @@ function DarkFooter2({
       {/* Band background */}
       <rect x="0" y={footerY} width="612" height={footerH} fill={barFill} />
 
-      {/* QR card */}
-      <rect x={qrX} y={qrY} width={qrSize} height={qrSize} rx="6" fill="#ffffff" />
-      {flyerQrDataUrl ? (
-        <image
-          href={flyerQrDataUrl}
-          x={qrX + 12}
-          y={qrY + 12}
-          width={qrSize - 24}
-          height={qrSize - 24}
-          preserveAspectRatio="xMidYMid meet"
-        />
-      ) : flyerQrUrl ? (
-        <image
-          href={`https://api.qrserver.com/v1/create-qr-code/?size=${qrSize - 24}x${qrSize - 24}&data=${encodeURIComponent(flyerQrUrl)}`}
-          x={qrX + 12}
-          y={qrY + 12}
-          width={qrSize - 24}
-          height={qrSize - 24}
-          preserveAspectRatio="xMidYMid meet"
-        />
-      ) : (
-        <rect
-          x={qrX + 24}
-          y={qrY + 24}
-          width={qrSize - 48}
-          height={qrSize - 48}
-          rx="2"
-          fill="none"
-          stroke="#cccccc"
-          strokeWidth="1"
-          strokeDasharray="4,4"
-        />
-      )}
+      {/* QR card — click-to-edit opens the QR code link field */}
+      <g data-flyer-field="qrLink">
+        <rect x={qrX} y={qrY} width={qrSize} height={qrSize} rx="6" fill="#ffffff" />
+        {flyerQrDataUrl ? (
+          <image
+            href={flyerQrDataUrl}
+            x={qrX + 12}
+            y={qrY + 12}
+            width={qrSize - 24}
+            height={qrSize - 24}
+            preserveAspectRatio="xMidYMid meet"
+          />
+        ) : flyerQrUrl ? (
+          <image
+            href={`https://api.qrserver.com/v1/create-qr-code/?size=${qrSize - 24}x${qrSize - 24}&data=${encodeURIComponent(flyerQrUrl)}`}
+            x={qrX + 12}
+            y={qrY + 12}
+            width={qrSize - 24}
+            height={qrSize - 24}
+            preserveAspectRatio="xMidYMid meet"
+          />
+        ) : (
+          <rect
+            x={qrX + 24}
+            y={qrY + 24}
+            width={qrSize - 48}
+            height={qrSize - 48}
+            rx="2"
+            fill="none"
+            stroke="#cccccc"
+            strokeWidth="1"
+            strokeDasharray="4,4"
+          />
+        )}
+      </g>
 
       {/* Copy block — wrapped so long copy (the Spanish defaults) stays inside */}
       {line1Fit.lines.map((text, i) => (
@@ -1328,10 +1356,11 @@ function DarkFooter2({
       )}
       {showRule && <rect x={copyX} y={ruleRowY} width="42" height="3" rx="1.5" fill={ruleColor} />}
       {contactLines.map((line, i) => {
-        const fitted = fitContactLine(line, i === 0 ? 13 : 12);
+        const fitted = fitContactLine(line.text, i === 0 ? 13 : 12);
         return (
           <text
             key={`contact-${i}`}
+            data-flyer-field={line.field}
             x={copyX}
             y={contactRowY + i * 16}
             fontSize={fitted.font}
@@ -1847,6 +1876,7 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
       <g clipPath={`url(#t4-photoClip${sid})`}>
         {flyerImage ? (
           <image
+            data-flyer-field="headerImage"
             href={flyerImage}
             x={heroImgX}
             y={heroImgY}
@@ -1856,6 +1886,7 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
           />
         ) : (
           <image
+            data-flyer-field="headerImage"
             href="/create-flyer-images/topical/template_05/hero.jpg"
             x={HERO_X}
             y={HERO_Y}
@@ -1869,88 +1900,94 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
       {/* Header logo band — always on white, whatever the theme. The plan
           sponsor's mark is the hero of the band; the advisor's extra logos sit
           smaller beside it so the brand never competes with them. */}
-      {resolvedPlanLogo ? (
-        <image
-          href={resolvedPlanLogo}
-          x="42"
-          y="22"
-          width="172"
-          height="88"
-          preserveAspectRatio="xMidYMid meet"
-        />
-      ) : (
-        <text x="42" y="80" fill={NAVY} fontSize="22" fontWeight="700" fontFamily="'Playfair Display', Georgia, serif">
-          {truncateText(planName, 18)}
-        </text>
-      )}
+      <g data-flyer-field="headerLogos">
+        {resolvedPlanLogo ? (
+          <image
+            href={resolvedPlanLogo}
+            x="42"
+            y="22"
+            width="172"
+            height="88"
+            preserveAspectRatio="xMidYMid meet"
+          />
+        ) : (
+          <text x="42" y="80" fill={NAVY} fontSize="22" fontWeight="700" fontFamily="'Playfair Display', Georgia, serif">
+            {truncateText(planName, 18)}
+          </text>
+        )}
 
-      {/* Divider + up to three additional logos (divider only when logos exist) */}
-      {additional.length > 0 && (
-        <>
-          <line x1="230" y1="32" x2="230" y2="100" stroke={DIVIDER} strokeWidth="1.2" />
-          {additional.map((logo, i) => {
-            const slotW = 346 / additional.length;
-            const cx = 242 + slotW * i + slotW / 2;
-            const w = Math.min(80, slotW - 12);
-            return (
-              <AdditionalLogo
-                key={`logo-${i}`}
-                src={logo}
-                x={cx - w / 2}
-                y={44}
-                width={w}
-                height={44}
-              />
-            );
-          })}
-        </>
-      )}
+        {/* Divider + up to three additional logos (divider only when logos exist) */}
+        {additional.length > 0 && (
+          <>
+            <line x1="230" y1="32" x2="230" y2="100" stroke={DIVIDER} strokeWidth="1.2" />
+            {additional.map((logo, i) => {
+              const slotW = 346 / additional.length;
+              const cx = 242 + slotW * i + slotW / 2;
+              const w = Math.min(80, slotW - 12);
+              return (
+                <AdditionalLogo
+                  key={`logo-${i}`}
+                  src={logo}
+                  x={cx - w / 2}
+                  y={44}
+                  width={w}
+                  height={44}
+                />
+              );
+            })}
+          </>
+        )}
+      </g>
 
       {/* Headline — sized to the text column, last line in gold */}
-      {headlineLines.map((line, i) => (
-        <text
-          key={`hl-${i}`}
-          x={HEADLINE_X}
-          y={199 + i * headlineLineGap}
-          fill={i === goldLineIndex ? GOLD : NAVY}
-          fontSize={headlineFont}
-          fontWeight="500"
-          letterSpacing="-0.5"
-          fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
-          data-headline-fit={headlineFont}
-        >
-          {renderFormattedText(line)}
-        </text>
-      ))}
+      <g data-flyer-field="headline">
+        {headlineLines.map((line, i) => (
+          <text
+            key={`hl-${i}`}
+            x={HEADLINE_X}
+            y={199 + i * headlineLineGap}
+            fill={i === goldLineIndex ? GOLD : NAVY}
+            fontSize={headlineFont}
+            fontWeight="500"
+            letterSpacing="-0.5"
+            fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
+            data-headline-fit={headlineFont}
+          >
+            {renderFormattedText(line)}
+          </text>
+        ))}
+      </g>
 
       {/* Short rule under the headline */}
       <line x1="68" y1="332" x2="127" y2="332" stroke={DIVIDER} strokeWidth="1.5" />
 
       {/* Body copy */}
-      {bodyLines.length > 0 ? (
-        bodyLines.map((line, i) => (
-          <text
-            key={`b-${i}`}
-            x="68"
-            y={369 + i * 17.5}
-            fill={NAVY}
-            fontSize="16"
-            fontWeight="400"
-            fontFamily="'Poppins', 'Helvetica Neue', Arial, sans-serif"
-          >
-            {renderFormattedText(line)}
+      <g data-flyer-field="body">
+        {bodyLines.length > 0 ? (
+          bodyLines.map((line, i) => (
+            <text
+              key={`b-${i}`}
+              x="68"
+              y={369 + i * 17.5}
+              fill={NAVY}
+              fontSize="16"
+              fontWeight="400"
+              fontFamily="'Poppins', 'Helvetica Neue', Arial, sans-serif"
+            >
+              {renderFormattedText(line)}
+            </text>
+          ))
+        ) : (
+          <text x="68" y="369" fill={NAVY} fontSize="16" fontWeight="400">
+            Explore your benefits and helpful resources.
           </text>
-        ))
-      ) : (
-        <text x="68" y="369" fill={NAVY} fontSize="16" fontWeight="400">
-          Explore your benefits and helpful resources.
-        </text>
-      )}
+        )}
+      </g>
 
       {/* Category / benefit line — wears the flyer theme colour (the same
           accent as the headline's coloured line, or the template gold). */}
       {subtitleText && (
-        <text x="68" y="481" fill={GOLD} fontSize="16" fontWeight="500" fontFamily="'Poppins', 'Helvetica Neue', Arial, sans-serif">
+        <text data-flyer-field="subtitle" x="68" y="481" fill={GOLD} fontSize="16" fontWeight="500" fontFamily="'Poppins', 'Helvetica Neue', Arial, sans-serif">
           {subtitleText}
         </text>
       )}
@@ -1969,11 +2006,13 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
       />
 
       {/* Disclaimer on the cream band below the footer */}
-      {disclaimerLines.map((line, i) => (
-        <text key={`d-${i}`} x="68" y={700 + i * 11} fill={DIVIDER} fontSize="9.5" fontWeight="400">
-          {line}
-        </text>
-      ))}
+      <g data-flyer-field="disclaimer">
+        {disclaimerLines.map((line, i) => (
+          <text key={`d-${i}`} x="68" y={700 + i * 11} fill={DIVIDER} fontSize="9.5" fontWeight="400">
+            {line}
+          </text>
+        ))}
+      </g>
 
       {/* Powered by PLANtelligence */}
       <text x="544" y="748" textAnchor="end" fill="#b9b8c4" fontSize="9" fontWeight="400" letterSpacing="0.5">
@@ -2028,6 +2067,7 @@ export function TopicalTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
 
       {/* Large bold headline — top center (Bebas Neue font) */}
       <text
+        data-flyer-field="headline"
         x="306" y="120"
         textAnchor="middle"
         fill="#ED1C24"
@@ -2040,11 +2080,13 @@ export function TopicalTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
       </text>
 
       {/* Subtitle lines — word-wrapped (no truncation, Montserrat Light) */}
-      {subtitleWrapped.slice(0, 3).map((line, i) => (
-        <text key={`sl-${i}`} x="306" y={156 + i * 26} textAnchor="middle" fill="#111" fontSize="24" >
-          {renderFormattedText(line)}
-        </text>
-      ))}
+      <g data-flyer-field="subtitle">
+        {subtitleWrapped.slice(0, 3).map((line, i) => (
+          <text key={`sl-${i}`} x="306" y={156 + i * 26} textAnchor="middle" fill="#111" fontSize="24" >
+            {renderFormattedText(line)}
+          </text>
+        ))}
+      </g>
 
       {/* Two images — horizontally aligned */}
       <defs>
@@ -2063,6 +2105,7 @@ export function TopicalTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
       <g clipPath={`url(#cl1-right${sid})`}>
         {flyerImage ? (
             <image
+              data-flyer-field="headerImage"
               href={flyerImage}
               x={piggyImgX}
               y={piggyImgY}
@@ -2072,7 +2115,7 @@ export function TopicalTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
             />
         ) : (
           // 10px top/bottom margin on the default piggy bank image
-          <image href={piggyBankUrl} x="270.75" y="210" width="211.5" height="216" preserveAspectRatio="xMidYMid meet" />
+          <image data-flyer-field="headerImage" href={piggyBankUrl} x="270.75" y="210" width="211.5" height="216" preserveAspectRatio="xMidYMid meet" />
         )}
       </g>
 
@@ -2102,26 +2145,28 @@ export function TopicalTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
       </text>
 
       {/* Body text below images — supports user-typed bullets (-, *, •) */}
-      {userBullets ? (
-        renderBodyParts(parts, {
-          x: 80, startY: 510, lineHeight: 24, maxChars: 68,
-          color: "#333", fontSize: 14, bulletColor: "#cc0000", maxLines: 6,
-          textAnchor: "start",
-        })
-      ) : bodyLines.length > 0 ? (
-        bodyLines.slice(0, 6).map((line, i) => (
-          <text key={i} x="306" y={510 + i * 24} textAnchor="middle" fill="#333" fontSize="14" fontWeight="400" fontFamily="'Montserrat', sans-serif" letterSpacing="-0.3">{renderFormattedText(line)}</text>
-        ))
-      ) : (
-        <>
-          <text x="306" y="510" textAnchor="middle" fill="#333" fontSize="15" fontWeight="600">
-            Retirement Savings
-          </text>
-          <text x="306" y="534" textAnchor="middle" fill="#333" fontSize="15" fontWeight="600">
-            From Your Former Employer
-          </text>
-        </>
-      )}
+      <g data-flyer-field="body">
+        {userBullets ? (
+          renderBodyParts(parts, {
+            x: 80, startY: 510, lineHeight: 24, maxChars: 68,
+            color: "#333", fontSize: 14, bulletColor: "#cc0000", maxLines: 6,
+            textAnchor: "start",
+          })
+        ) : bodyLines.length > 0 ? (
+          bodyLines.slice(0, 6).map((line, i) => (
+            <text key={i} x="306" y={510 + i * 24} textAnchor="middle" fill="#333" fontSize="14" fontWeight="400" fontFamily="'Montserrat', sans-serif" letterSpacing="-0.3">{renderFormattedText(line)}</text>
+          ))
+        ) : (
+          <>
+            <text x="306" y="510" textAnchor="middle" fill="#333" fontSize="15" fontWeight="600">
+              Retirement Savings
+            </text>
+            <text x="306" y="534" textAnchor="middle" fill="#333" fontSize="15" fontWeight="600">
+              From Your Former Employer
+            </text>
+          </>
+        )}
+      </g>
     </svg>
   );
 }
@@ -2254,6 +2299,7 @@ export function TopicalTemplate5(allProps: FlyerPreviewProps & { sid?: string; s
       <g clipPath={`url(#t2-photoClip${sid})`}>
         {flyerImage ? (
           <image
+            data-flyer-field="headerImage"
             href={flyerImage}
             x={heroImgX}
             y={heroImgY}
@@ -2263,6 +2309,7 @@ export function TopicalTemplate5(allProps: FlyerPreviewProps & { sid?: string; s
           />
         ) : (
           <image
+            data-flyer-field="headerImage"
             href="/create-flyer-images/meeting/template_05/hero.jpg"
             x="0"
             y={HERO_Y}
@@ -2271,82 +2318,88 @@ export function TopicalTemplate5(allProps: FlyerPreviewProps & { sid?: string; s
             preserveAspectRatio="xMidYMid slice"
           />
         )}
-        <rect x="0" y={HERO_Y} width={HERO_W} height={HERO_H} fill={`url(#t2-overlay${sid})`} />
+        <rect data-flyer-field="headerImage" x="0" y={HERO_Y} width={HERO_W} height={HERO_H} fill={`url(#t2-overlay${sid})`} />
       </g>
 
       {/* Header logo band — the plan sponsor leads, then the advisor's logos. */}
-      {resolvedPlanLogo ? (
-        <image
-          href={resolvedPlanLogo}
-          x="42"
-          y="22"
-          width="172"
-          height="88"
-          preserveAspectRatio="xMidYMid meet"
-        />
-      ) : (
-        <text x="42" y="80" fill={INK} fontSize="22" fontWeight="700" fontFamily="'Playfair Display', Georgia, serif">
-          {truncateText(planName, 18)}
-        </text>
-      )}
+      <g data-flyer-field="headerLogos">
+        {resolvedPlanLogo ? (
+          <image
+            href={resolvedPlanLogo}
+            x="42"
+            y="22"
+            width="172"
+            height="88"
+            preserveAspectRatio="xMidYMid meet"
+          />
+        ) : (
+          <text x="42" y="80" fill={INK} fontSize="22" fontWeight="700" fontFamily="'Playfair Display', Georgia, serif">
+            {truncateText(planName, 18)}
+          </text>
+        )}
 
-      {/* Divider + up to three additional logos (divider only when logos exist) */}
-      {additional.length > 0 && (
-        <>
-          <line x1="230" y1="32" x2="230" y2="100" stroke={DIVIDER} strokeWidth="1.2" />
-          {additional.map((logo, i) => {
-            const slotW = 346 / additional.length;
-            const cx = 242 + slotW * i + slotW / 2;
-            const w = Math.min(80, slotW - 12);
-            return (
-              <AdditionalLogo
-                key={`logo-${i}`}
-                src={logo}
-                x={cx - w / 2}
-                y={44}
-                width={w}
-                height={44}
-              />
-            );
-          })}
-        </>
-      )}
+        {/* Divider + up to three additional logos (divider only when logos exist) */}
+        {additional.length > 0 && (
+          <>
+            <line x1="230" y1="32" x2="230" y2="100" stroke={DIVIDER} strokeWidth="1.2" />
+            {additional.map((logo, i) => {
+              const slotW = 346 / additional.length;
+              const cx = 242 + slotW * i + slotW / 2;
+              const w = Math.min(80, slotW - 12);
+              return (
+                <AdditionalLogo
+                  key={`logo-${i}`}
+                  src={logo}
+                  x={cx - w / 2}
+                  y={44}
+                  width={w}
+                  height={44}
+                />
+              );
+            })}
+          </>
+        )}
+      </g>
 
       {/* Serif headline over the photograph — the closing words take the accent. */}
-      {headlineSegments.map((segment, i) => (
-        <text
-          key={`hl-${i}`}
-          x="41"
-          y={headlineTop + i * headlineLineGap}
-          fontSize={headlineFont}
-          fontWeight="500"
-          letterSpacing="-0.5"
-          fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
-          data-headline-fit={headlineFont}
-        >
-          {segment.lead && <tspan fill={WHITE}>{segment.lead}</tspan>}
-          {segment.tail && (
-            <tspan fill={ACCENT}>
-              {segment.lead ? ` ${segment.tail}` : segment.tail}
-            </tspan>
-          )}
-        </text>
-      ))}
+      <g data-flyer-field="headline">
+        {headlineSegments.map((segment, i) => (
+          <text
+            key={`hl-${i}`}
+            x="41"
+            y={headlineTop + i * headlineLineGap}
+            fontSize={headlineFont}
+            fontWeight="500"
+            letterSpacing="-0.5"
+            fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
+            data-headline-fit={headlineFont}
+          >
+            {segment.lead && <tspan fill={WHITE}>{segment.lead}</tspan>}
+            {segment.tail && (
+              <tspan fill={ACCENT}>
+                {segment.lead ? ` ${segment.tail}` : segment.tail}
+              </tspan>
+            )}
+          </text>
+        ))}
+      </g>
 
       {/* Body copy on the white band under the photo */}
-      {bodyLines.map((line, i) => (
-        <text
-          key={`b-${i}`}
-          x="41"
-          y={352 + i * 18.5}
-          fill={BODY_INK}
-          fontSize="15.5"
-          fontWeight="500"
-          fontFamily="'Poppins', 'Helvetica Neue', Arial, sans-serif"
-        >
-          {renderFormattedText(line)}
-        </text>
-      ))}
+      <g data-flyer-field="body">
+        {bodyLines.map((line, i) => (
+          <text
+            key={`b-${i}`}
+            x="41"
+            y={352 + i * 18.5}
+            fill={BODY_INK}
+            fontSize="15.5"
+            fontWeight="500"
+            fontFamily="'Poppins', 'Helvetica Neue', Arial, sans-serif"
+          >
+            {renderFormattedText(line)}
+          </text>
+        ))}
+      </g>
 
       {/* Benefit capsules — outlined pills with their glyphs */}
       {chips.map((chip, i) => {
@@ -2396,11 +2449,13 @@ export function TopicalTemplate5(allProps: FlyerPreviewProps & { sid?: string; s
       />
 
       {/* Disclaimer below the footer band */}
-      {disclaimerLines.map((line, i) => (
-        <text key={`d-${i}`} x="41" y={660 + i * 11} fill="#8f8f8f" fontSize="9" fontWeight="400">
-          {line}
-        </text>
-      ))}
+      <g data-flyer-field="disclaimer">
+        {disclaimerLines.map((line, i) => (
+          <text key={`d-${i}`} x="41" y={660 + i * 11} fill="#8f8f8f" fontSize="9" fontWeight="400">
+            {line}
+          </text>
+        ))}
+      </g>
 
       {/* Powered by PLANtelligence */}
       <text x="571" y="776" textAnchor="end" fill="#8f8f8f" fontSize="9" fontWeight="500" letterSpacing="0.4">
@@ -2460,6 +2515,7 @@ export function TopicalTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
       {/* Hero image — parent_outline.png (overridable via a custom header image) */}
       <g clipPath={`url(#b2-photoClip${sid})`}>
           <image
+            data-flyer-field="headerImage"
             href={flyerImage || parentOutlineUrl}
             x={heroImgX}
             y={heroImgY}
@@ -2470,31 +2526,35 @@ export function TopicalTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
       </g>
 
       {/* Bold headline — below photo */}
-      <text x="306" y="468" textAnchor="middle" fill="#111" fontSize="30" fontWeight="900" letterSpacing="-0.5">
+      <text data-flyer-field="headline" x="306" y="468" textAnchor="middle" fill="#111" fontSize="30" fontWeight="900" letterSpacing="-0.5">
         {renderFormattedText(truncateText(headline, 32))}
       </text>
-      {subtitleWrapped.slice(0, 3).map((line, i) => (
-        <text key={`sl-${i}`} x="306" y={500 + i * 26} textAnchor="middle" fill="#444" fontSize="17" fontWeight="500">
-          {renderFormattedText(line)}
-        </text>
-      ))}
+      <g data-flyer-field="subtitle">
+        {subtitleWrapped.slice(0, 3).map((line, i) => (
+          <text key={`sl-${i}`} x="306" y={500 + i * 26} textAnchor="middle" fill="#444" fontSize="17" fontWeight="500">
+            {renderFormattedText(line)}
+          </text>
+        ))}
+      </g>
 
       {/* Body — respects user-typed bullet markers (-, *, •) */}
-      {userBullets ? (
-        renderBodyParts(parts, {
-          x: 80, startY: 530, lineHeight: 28, maxChars: 66,
-          color: "#333", fontSize: 14, bulletColor: bgColor, maxLines: 6,
-        })
-      ) : bodyLines.length > 0 ? (
-        bodyLines.slice(0, 6).map((line, i) => (
-          <text key={i} x="80" y={530 + i * 28 + 11} fill="#333" fontSize="14" fontWeight="400">{renderFormattedText(line)}</text>
-        ))
-      ) : (
-        renderBodyParts(defaultBodyParts, {
-          x: 80, startY: 530, lineHeight: 28, maxChars: 66,
-          color: "#333", fontSize: 14, bulletColor: bgColor, maxLines: 6,
-        })
-      )}
+      <g data-flyer-field="body">
+        {userBullets ? (
+          renderBodyParts(parts, {
+            x: 80, startY: 530, lineHeight: 28, maxChars: 66,
+            color: "#333", fontSize: 14, bulletColor: bgColor, maxLines: 6,
+          })
+        ) : bodyLines.length > 0 ? (
+          bodyLines.slice(0, 6).map((line, i) => (
+            <text key={i} x="80" y={530 + i * 28 + 11} fill="#333" fontSize="14" fontWeight="400">{renderFormattedText(line)}</text>
+          ))
+        ) : (
+          renderBodyParts(defaultBodyParts, {
+            x: 80, startY: 530, lineHeight: 28, maxChars: 66,
+            color: "#333", fontSize: 14, bulletColor: bgColor, maxLines: 6,
+          })
+        )}
+      </g>
 
       {/* Centered advisor logo */}
       <LogoRow planLogo={planLogo} planName={planName} y={395} bgColor={bgColor} />
@@ -2576,6 +2636,7 @@ export function TopicalTemplate4(allProps: FlyerPreviewProps & { sid?: string; s
       {/* Hero image — holding_a_compass.png with overlay and headline (overridable via a custom header image) */}
       <g clipPath={`url(#c3-photoClip${sid})`}>
           <image
+            data-flyer-field="headerImage"
             href={flyerImage || holdingCompassUrl}
             x={heroImgX}
             y={heroImgY}
@@ -2583,40 +2644,46 @@ export function TopicalTemplate4(allProps: FlyerPreviewProps & { sid?: string; s
             height={heroImgH}
             preserveAspectRatio="xMinYMin slice"
           />
-        <rect width="612" height="240" fill={`url(#c3-overlay${sid})`} />
-        {headlineWrapped.slice(0, 4).map((line, i) => (
-          <text key={`hl-${i}`} x="40" y={90 + i * 32} textAnchor="start" fill="white" fontSize="22" fontWeight="800" letterSpacing="-0.5">
-            {renderFormattedText(line)}
-          </text>
-        ))}
+        <rect data-flyer-field="headerImage" width="612" height="240" fill={`url(#c3-overlay${sid})`} />
+        <g data-flyer-field="headline">
+          {headlineWrapped.slice(0, 4).map((line, i) => (
+            <text key={`hl-${i}`} x="40" y={90 + i * 32} textAnchor="start" fill="white" fontSize="22" fontWeight="800" letterSpacing="-0.5">
+              {renderFormattedText(line)}
+            </text>
+          ))}
+        </g>
       </g>
 
       {/* Centered plan logo */}
       <CenteredLogo planLogo={planLogo} planName={planName} y={260} />
 
       {/* Subtitle — right below the logo */}
-      {subtitleWrapped.slice(0, 3).map((line, i) => (
-        <text key={`sl-${i}`} x="306" y={350 + i * 24} textAnchor="middle" fill="#444" fontSize="17" fontWeight="600">
-          {renderFormattedText(line)}
-        </text>
-      ))}
+      <g data-flyer-field="subtitle">
+        {subtitleWrapped.slice(0, 3).map((line, i) => (
+          <text key={`sl-${i}`} x="306" y={350 + i * 24} textAnchor="middle" fill="#444" fontSize="17" fontWeight="600">
+            {renderFormattedText(line)}
+          </text>
+        ))}
+      </g>
 
       {/* Body paragraphs — supports user-typed bullets (-, *, •) */}
-      {userBullets ? (
-        renderBodyParts(parts, {
-          x: 48, startY: 400, lineHeight: 18, maxChars: 92,
-          color: "#333", fontSize: 13, bulletColor: bgColor, maxLines: 16,
-        })
-      ) : bodyLines.length > 0 ? (
-        bodyLines.slice(0, 16).map((line, i) => (
-          <text key={i} x="48" y={400 + i * 18} fill="#333" fontSize="13" fontWeight="400">{renderFormattedText(line)}</text>
-        ))
-      ) : (
-        <>
-          <text x="48" y="400" fill="#333" fontSize="13">Join us for this important event.</text>
-          <text x="48" y="422" fill="#333" fontSize="13">Details will be shared with registered attendees.</text>
-        </>
-      )}
+      <g data-flyer-field="body">
+        {userBullets ? (
+          renderBodyParts(parts, {
+            x: 48, startY: 400, lineHeight: 18, maxChars: 92,
+            color: "#333", fontSize: 13, bulletColor: bgColor, maxLines: 16,
+          })
+        ) : bodyLines.length > 0 ? (
+          bodyLines.slice(0, 16).map((line, i) => (
+            <text key={i} x="48" y={400 + i * 18} fill="#333" fontSize="13" fontWeight="400">{renderFormattedText(line)}</text>
+          ))
+        ) : (
+          <>
+            <text x="48" y="400" fill="#333" fontSize="13">Join us for this important event.</text>
+            <text x="48" y="422" fill="#333" fontSize="13">Details will be shared with registered attendees.</text>
+          </>
+        )}
+      </g>
 
       <DarkFooter
         footerY={footerY}
@@ -2695,6 +2762,7 @@ export function MeetingTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
       {/* Hero image — counting_money.jpg with overlay and headline (overridable via a custom flyer image) */}
       <g clipPath={`url(#e4-photoClip${sid})`}>
         <image
+          data-flyer-field="headerImage"
           href={flyerImage || countingMoneyUrl}
           x={heroImgX}
           y={heroImgY}
@@ -2702,23 +2770,27 @@ export function MeetingTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
           height={heroImgH}
           preserveAspectRatio="xMinYMin slice"
         />
-        <rect width="612" height="260" fill={`url(#e4-overlay${sid})`} />
-        {headlineWrapped.slice(0, 4).map((line, i) => (
-          <text key={`hl-${i}`} x="306" y={95 + i * 40} textAnchor="middle" fill="white" fontSize="32" fontWeight="800" letterSpacing="-0.5">
-            {renderFormattedText(line)}
-          </text>
-        ))}
+        <rect data-flyer-field="headerImage" width="612" height="260" fill={`url(#e4-overlay${sid})`} />
+        <g data-flyer-field="headline">
+          {headlineWrapped.slice(0, 4).map((line, i) => (
+            <text key={`hl-${i}`} x="306" y={95 + i * 40} textAnchor="middle" fill="white" fontSize="32" fontWeight="800" letterSpacing="-0.5">
+              {renderFormattedText(line)}
+            </text>
+          ))}
+        </g>
       </g>
 
       {/* Centered plan logo below header — headline and subtitle appear below the image to avoid overlap/duplication */}
       <CenteredLogo planLogo={planLogo} planName={planName} y={276} />
 
       {/* Bold centered subheadline — word-wrapped */}
-      {subtitleWrapped.slice(0, 3).map((line, i) => (
-        <text key={`sl-${i}`} x="306" y={360 + i * 24} textAnchor="middle" fill="#111" fontSize="20" fontWeight="600">
-          {renderFormattedText(line)}
-        </text>
-      ))}
+      <g data-flyer-field="subtitle">
+        {subtitleWrapped.slice(0, 3).map((line, i) => (
+          <text key={`sl-${i}`} x="306" y={360 + i * 24} textAnchor="middle" fill="#111" fontSize="20" fontWeight="600">
+            {renderFormattedText(line)}
+          </text>
+        ))}
+      </g>
 
       {/* Location icon + text */}
       <g transform="translate(60, 425)">
@@ -2744,16 +2816,18 @@ export function MeetingTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
         <text x="50" y="30" fill="#333" fontSize="16">
           {formattedDate ? `${formattedDate}${formattedTime ? ` at ${formattedTime}` : ""}` : "Date & time TBD"}
         </text>
-        {userBullets ? (
-          renderBodyParts(parts, {
-            x: 50, startY: 46, lineHeight: 18, maxChars: 66,
-            color: "#333", fontSize: 16, bulletColor: bgColor, maxLines: 3,
-          })
-        ) : (
-          bodyLines.slice(0, 3).map((line, i) => (
-            <text key={i} x="50" y={46 + i * 18} fill="#333" fontSize="16" fontWeight="400">{renderFormattedText(line)}</text>
-          ))
-        )}
+        <g data-flyer-field="body">
+          {userBullets ? (
+            renderBodyParts(parts, {
+              x: 50, startY: 46, lineHeight: 18, maxChars: 66,
+              color: "#333", fontSize: 16, bulletColor: bgColor, maxLines: 3,
+            })
+          ) : (
+            bodyLines.slice(0, 3).map((line, i) => (
+              <text key={i} x="50" y={46 + i * 18} fill="#333" fontSize="16" fontWeight="400">{renderFormattedText(line)}</text>
+            ))
+          )}
+        </g>
       </g>
 
       <DarkFooter
@@ -3012,6 +3086,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
       <g clipPath={`url(#m2-heroClip${sid})`}>
         {flyerImage ? (
           <image
+            data-flyer-field="headerImage"
             href={flyerImage}
             x={heroImgX}
             y={heroImgY}
@@ -3021,6 +3096,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
           />
         ) : (
           <image
+            data-flyer-field="headerImage"
             href="/create-flyer-images/meeting/template_05/hero.jpg"
             x="0"
             y={HERO_Y}
@@ -3029,66 +3105,70 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
             preserveAspectRatio="xMidYMid slice"
           />
         )}
-        <rect x="0" y={HERO_Y} width={HERO_W} height={HERO_H} fill={`url(#m2-overlay${sid})`} />
+        <rect data-flyer-field="headerImage" x="0" y={HERO_Y} width={HERO_W} height={HERO_H} fill={`url(#m2-overlay${sid})`} />
         {/* Printed exactly as typed — no "Join Us for" is added by the template.
             The last two words take the accent, the rest stays white. */}
-        {heroSegments.map((segment, i) => (
-          <text
-            key={`hero-line-${i}`}
-            x="45"
-            y={heroFirstBaseline + i * heroLineGap}
-            fontSize="40"
-            fontWeight="600"
-            letterSpacing="-0.5"
-            fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
-          >
-            {segment.lead && <tspan fill={WHITE}>{segment.lead}</tspan>}
-            {segment.tail && (
-              <tspan fill={HERO_ACCENT}>
-                {segment.lead ? ` ${segment.tail}` : segment.tail}
-              </tspan>
-            )}
-          </text>
-        ))}
+        <g data-flyer-field="headline">
+          {heroSegments.map((segment, i) => (
+            <text
+              key={`hero-line-${i}`}
+              x="45"
+              y={heroFirstBaseline + i * heroLineGap}
+              fontSize="40"
+              fontWeight="600"
+              letterSpacing="-0.5"
+              fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
+            >
+              {segment.lead && <tspan fill={WHITE}>{segment.lead}</tspan>}
+              {segment.tail && (
+                <tspan fill={HERO_ACCENT}>
+                  {segment.lead ? ` ${segment.tail}` : segment.tail}
+                </tspan>
+              )}
+            </text>
+          ))}
+        </g>
       </g>
 
       {/* Header logo band — always on white, whatever the theme. The plan
           sponsor's mark is the hero of the band; the advisor's extra logos sit
           smaller beside it so the brand never competes with them. */}
-      {resolvedPlanLogo ? (
-        <image
-          href={resolvedPlanLogo}
-          x="42"
-          y="22"
-          width="172"
-          height="88"
-          preserveAspectRatio="xMidYMid meet"
-        />
-      ) : (
-        <text x="42" y="80" fill={NAVY} fontSize="22" fontWeight="700" fontFamily="'Playfair Display', Georgia, serif">
-          {truncateText(planName, 18)}
-        </text>
-      )}
-      {extraLogos.length > 0 && (
-        <>
-          <line x1="230" y1="32" x2="230" y2="100" stroke="#605d7a" strokeWidth="1.2" />
-          {extraLogos.map((logo, i) => {
-            const slotW = 346 / extraLogos.length;
-            const cx = 242 + slotW * i + slotW / 2;
-            const w = Math.min(80, slotW - 12);
-            return (
-              <AdditionalLogo
-                key={`logo-${i}`}
-                src={logo}
-                x={cx - w / 2}
-                y={44}
-                width={w}
-                height={44}
-              />
-            );
-          })}
-        </>
-      )}
+      <g data-flyer-field="headerLogos">
+        {resolvedPlanLogo ? (
+          <image
+            href={resolvedPlanLogo}
+            x="42"
+            y="22"
+            width="172"
+            height="88"
+            preserveAspectRatio="xMidYMid meet"
+          />
+        ) : (
+          <text x="42" y="80" fill={NAVY} fontSize="22" fontWeight="700" fontFamily="'Playfair Display', Georgia, serif">
+            {truncateText(planName, 18)}
+          </text>
+        )}
+        {extraLogos.length > 0 && (
+          <>
+            <line x1="230" y1="32" x2="230" y2="100" stroke="#605d7a" strokeWidth="1.2" />
+            {extraLogos.map((logo, i) => {
+              const slotW = 346 / extraLogos.length;
+              const cx = 242 + slotW * i + slotW / 2;
+              const w = Math.min(80, slotW - 12);
+              return (
+                <AdditionalLogo
+                  key={`logo-${i}`}
+                  src={logo}
+                  x={cx - w / 2}
+                  y={44}
+                  width={w}
+                  height={44}
+                />
+              );
+            })}
+          </>
+        )}
+      </g>
 
       {/* Date badge — wears the flyer theme, one stacked row per meeting date */}
       <g>
@@ -3179,7 +3259,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
       </g>
 
       {/* Details block */}
-      <text x="40" y="406" fill={ACCENT} fontSize="12.5" fontWeight="700" letterSpacing="2.2">
+      <text data-flyer-field="subtitle" x="40" y="406" fill={ACCENT} fontSize="12.5" fontWeight="700" letterSpacing="2.2">
         {renderFormattedText(eyebrow)}
       </text>
       <text x="40" y="433" fill={NAVY} fontSize="26" fontWeight="800" letterSpacing="-0.3">
@@ -3199,7 +3279,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
         <tspan dx={singleBenefit ? 7 : 0}>{locationText}</tspan>
       </text>
       {bodyLines.length > 0 && (
-        <g>
+        <g data-flyer-field="body">
           {bodyLines.map((line, i) => (
             <text key={`b-${i}`} x="40" y={488 + i * 18} fill="#1f2937" fontSize="14.5" fontWeight="400">
               {renderFormattedText(line)}
@@ -3333,11 +3413,13 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
       />
 
       {/* Disclaimer on the white band below the footer */}
-      {disclaimerLines.map((line, i) => (
-        <text key={`d-${i}`} x="40" y={737 + i * 10.5} fill="#605d7a" fontSize="8.5" fontWeight="400">
-          {line}
-        </text>
-      ))}
+      <g data-flyer-field="disclaimer">
+        {disclaimerLines.map((line, i) => (
+          <text key={`d-${i}`} x="40" y={737 + i * 10.5} fill="#605d7a" fontSize="8.5" fontWeight="400">
+            {line}
+          </text>
+        ))}
+      </g>
 
       {/* Powered by PLANtelligence */}
       <text x="572" y="782" textAnchor="end" fill="#b9b8c4" fontSize="9" fontWeight="400" letterSpacing="0.5">
@@ -3537,6 +3619,7 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
       {/* Hero photograph — custom image overrides the artboard photo */}
       <g clipPath={`url(#m3-heroClip${sid})`}>
         <image
+          data-flyer-field="headerImage"
           href={flyerImage || "/create-flyer-images/meeting/template_06/hero.jpg"}
           x={heroImgX}
           y={heroImgY}
@@ -3549,62 +3632,66 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
       {/* Header logo band — always on white, whatever the theme. The plan
           sponsor's mark is the hero of the band; the advisor's extra logos sit
           smaller beside it so the brand never competes with them. */}
-      {resolvedPlanLogo ? (
-        <image
-          href={resolvedPlanLogo}
-          x="42"
-          y="22"
-          width="172"
-          height="88"
-          preserveAspectRatio="xMidYMid meet"
-        />
-      ) : (
-        <text x="42" y="80" fill={NAVY} fontSize="22" fontWeight="700" fontFamily="'Playfair Display', Georgia, serif">
-          {truncateText(planName, 18)}
-        </text>
-      )}
-      {extraLogos.length > 0 && (
-        <>
-          <line x1="230" y1="32" x2="230" y2="100" stroke="#605d7a" strokeWidth="1.2" />
-          {extraLogos.map((logo, i) => {
-            const slotW = 346 / extraLogos.length;
-            const cx = 242 + slotW * i + slotW / 2;
-            const w = Math.min(80, slotW - 12);
-            return (
-              <AdditionalLogo
-                key={`logo-${i}`}
-                src={logo}
-                x={cx - w / 2}
-                y={44}
-                width={w}
-                height={44}
-              />
-            );
-          })}
-        </>
-      )}
+      <g data-flyer-field="headerLogos">
+        {resolvedPlanLogo ? (
+          <image
+            href={resolvedPlanLogo}
+            x="42"
+            y="22"
+            width="172"
+            height="88"
+            preserveAspectRatio="xMidYMid meet"
+          />
+        ) : (
+          <text x="42" y="80" fill={NAVY} fontSize="22" fontWeight="700" fontFamily="'Playfair Display', Georgia, serif">
+            {truncateText(planName, 18)}
+          </text>
+        )}
+        {extraLogos.length > 0 && (
+          <>
+            <line x1="230" y1="32" x2="230" y2="100" stroke="#605d7a" strokeWidth="1.2" />
+            {extraLogos.map((logo, i) => {
+              const slotW = 346 / extraLogos.length;
+              const cx = 242 + slotW * i + slotW / 2;
+              const w = Math.min(80, slotW - 12);
+              return (
+                <AdditionalLogo
+                  key={`logo-${i}`}
+                  src={logo}
+                  x={cx - w / 2}
+                  y={44}
+                  width={w}
+                  height={44}
+                />
+              );
+            })}
+          </>
+        )}
+      </g>
 
       {/* Serif headline — printed exactly as typed; the last two words carry the
           accent, the rest stays in flyer ink. */}
-      {headlineSegments.map((segment, i) => (
-        <text
-          key={`hl-${i}`}
-          x="34"
-          y={HEADLINE_Y + i * HEADLINE_LINE_GAP}
-          fontSize={HEADLINE_FONT}
-          fontWeight="500"
-          letterSpacing="-0.3"
-          fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
-          data-headline-fit={i === 0 ? HEADLINE_FONT : undefined}
-        >
-          {segment.lead && <tspan fill={NAVY}>{segment.lead}</tspan>}
-          {segment.tail && (
-            <tspan fill={ACCENT}>
-              {segment.lead ? ` ${segment.tail}` : segment.tail}
-            </tspan>
-          )}
-        </text>
-      ))}
+      <g data-flyer-field="headline">
+        {headlineSegments.map((segment, i) => (
+          <text
+            key={`hl-${i}`}
+            x="34"
+            y={HEADLINE_Y + i * HEADLINE_LINE_GAP}
+            fontSize={HEADLINE_FONT}
+            fontWeight="500"
+            letterSpacing="-0.3"
+            fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
+            data-headline-fit={i === 0 ? HEADLINE_FONT : undefined}
+          >
+            {segment.lead && <tspan fill={NAVY}>{segment.lead}</tspan>}
+            {segment.tail && (
+              <tspan fill={ACCENT}>
+                {segment.lead ? ` ${segment.tail}` : segment.tail}
+              </tspan>
+            )}
+          </text>
+        ))}
+      </g>
       <line x1="34" y1={ruleY} x2="92" y2={ruleY} stroke={NAVY} strokeWidth="2" />
 
       {multiSessions ? (
@@ -3682,11 +3769,13 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
             )}
             <tspan dx={singleBenefit ? 7 : 0}>{locationText}</tspan>
           </text>
-          {bodyLines.map((line, i) => (
-            <text key={`b-${i}`} x="34" y={contentTop + 51 + i * 20} fill="#1f2937" fontSize="16" fontWeight="400">
-              {renderFormattedText(line)}
-            </text>
-          ))}
+          <g data-flyer-field="body">
+            {bodyLines.map((line, i) => (
+              <text key={`b-${i}`} x="34" y={contentTop + 51 + i * 20} fill="#1f2937" fontSize="16" fontWeight="400">
+                {renderFormattedText(line)}
+              </text>
+            ))}
+          </g>
         </g>
       )}
 
@@ -3738,11 +3827,13 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
       />
 
       {/* Disclaimer on the white band below the footer */}
-      {disclaimerLines.map((line, i) => (
-        <text key={`d-${i}`} x="34" y={716 + i * 10.5} fill="#605d7a" fontSize="8.5" fontWeight="400">
-          {line}
-        </text>
-      ))}
+      <g data-flyer-field="disclaimer">
+        {disclaimerLines.map((line, i) => (
+          <text key={`d-${i}`} x="34" y={716 + i * 10.5} fill="#605d7a" fontSize="8.5" fontWeight="400">
+            {line}
+          </text>
+        ))}
+      </g>
 
       {/* Powered by PLANtelligence */}
       <text x="578" y="782" textAnchor="end" fill="#b9b8c4" fontSize="9" fontWeight="400" letterSpacing="0.5">

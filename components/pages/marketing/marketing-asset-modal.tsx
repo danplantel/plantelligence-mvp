@@ -37,6 +37,7 @@ import {
   GalleryHorizontalEnd,
   Maximize2,
   Minimize2,
+  Pencil,
 } from "lucide-react";
 import { ModalGallery } from "@/components/ui/modalGallery";
 import homepageBackgrounds from "@/data/gallery-homepage-backgrounds.json";
@@ -59,6 +60,7 @@ import {
   TopicalTemplate4,
   TopicalTemplate5,
   type FlyerTemplateId,
+  type FlyerEditableField,
   type FlyerImagePosition,
   type FlyerMeetingSession,
 } from "./flyer-templates";
@@ -338,6 +340,32 @@ const TOPICAL_TEMPLATE_DEFAULTS_ES: Record<string, FlyerTemplateDefaults> = {
 
 /** Flyer templates that support an optional custom header image. */
 const CUSTOM_FLYER_IMAGE_TEMPLATES = ["TopicalTemplate1", "TopicalTemplate2", "TopicalTemplate3", "TopicalTemplate4", "TopicalTemplate5", "MeetingTemplate1", "MeetingTemplate2", "MeetingTemplate3"];
+
+/** Step 4 control id for each clickable region of the flyer preview. */
+const FLYER_FIELD_INPUT_IDS: Record<FlyerEditableField, string> = {
+  headline: "headline",
+  subtitle: "subtitle",
+  body: "body",
+  contactPhone: "flyerContactPhone",
+  contactEmail: "flyerContactEmail",
+  qrLink: "flyerQrUrl",
+  headerImage: "flyer-image",
+  headerLogos: "flyer-header-logos",
+  disclaimer: "disclaimer",
+};
+
+/** Blue pencil affordance shown while hovering each editable flyer region. */
+const FLYER_FIELD_EDIT_LABELS: Record<FlyerEditableField, string> = {
+  headline: "Edit headline",
+  subtitle: "Edit subtitle",
+  body: "Edit body",
+  contactPhone: "Edit phone number",
+  contactEmail: "Edit email address",
+  qrLink: "Edit QR code link",
+  headerImage: "Edit header image",
+  headerLogos: "Edit header logos",
+  disclaimer: "Edit disclosure",
+};
 
 /** MeetingTemplate2 shows at most four session cards, so a flyer can pick four meetings. */
 const MAX_FLYER_MEETINGS = 4;
@@ -1419,6 +1447,64 @@ export default function MarketingAssetModal({
     reader.readAsDataURL(file);
   };
 
+  /**
+   * Click-to-edit on the flyer preview: clicking an editable region scrolls the
+   * form column to that field and focuses it, the way the Create/Edit Benefit
+   * and Client previews do. In Full view the form is folded away, so exit it
+   * and focus the field once it returns.
+   */
+  const focusFlyerField = useCallback(
+    (field: string) => {
+      const id = FLYER_FIELD_INPUT_IDS[field as FlyerEditableField];
+      if (!id) return;
+
+      const focusControl = (): boolean => {
+        const el = document.getElementById(id);
+        if (!el) return false;
+        let scroller: HTMLElement | null = el.parentElement;
+        while (scroller) {
+          const style = window.getComputedStyle(scroller);
+          if (
+            /(auto|scroll|overlay)/.test(style.overflowY) &&
+            scroller.scrollHeight > scroller.clientHeight
+          ) {
+            break;
+          }
+          scroller = scroller.parentElement;
+        }
+        const rect = el.getBoundingClientRect();
+        if (scroller) {
+          const scrollerRect = scroller.getBoundingClientRect();
+          const target =
+            scroller.scrollTop +
+            (rect.top - scrollerRect.top) -
+            scroller.clientHeight / 2 +
+            rect.height / 2;
+          scroller.scrollTo({ top: Math.max(0, target), behavior: "smooth" });
+        } else if (typeof el.scrollIntoView === "function") {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+        // A section (the custom header image) has no direct input — focus its
+        // first real control, skipping the hidden file picker.
+        const selector =
+          "input:not([type='file']), textarea, [contenteditable], button";
+        const focusable = el.matches(selector)
+          ? el
+          : ((el.querySelector("[data-flyer-focus]") ??
+              el.querySelector(selector)) as HTMLElement | null);
+        focusable?.focus({ preventScroll: true });
+        return true;
+      };
+
+      if (focusControl()) return;
+      if (previewExpanded) {
+        setPreviewExpanded(false);
+        window.setTimeout(focusControl, 0);
+      }
+    },
+    [previewExpanded],
+  );
+
   /** Append one of the (up to three) extra header logos for TopicalTemplate1. */
   const handleAddLogoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -2429,7 +2515,7 @@ export default function MarketingAssetModal({
           (divider auto-appears). Sits above the custom header image so the band's
           contents are set before its artwork. */}
       {showAdditionalLogos && (
-        <div className="space-y-2">
+        <div id="flyer-header-logos" className="space-y-2">
           <Label>
             Additional header logos
             <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">(optional · up to 3)</span>
@@ -2456,6 +2542,7 @@ export default function MarketingAssetModal({
                   ) : slot === additionalLogos.length ? (
                     <button
                       type="button"
+                      data-flyer-focus
                       className="flex h-full w-full flex-col items-center justify-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors"
                       onClick={() => addLogoInputRef.current?.click()}
                     >
@@ -2485,7 +2572,7 @@ export default function MarketingAssetModal({
       {/* Flyer: Custom header image (optional) — one of the templates with a
           hero artwork slot. */}
       {showCustomImage && (
-        <div className="space-y-1.5">
+        <div id="flyer-image" className="space-y-1.5">
           <Label htmlFor="flyer-image">
             Custom header image
             <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">(optional)</span>
@@ -3552,6 +3639,7 @@ export default function MarketingAssetModal({
                         bgImage={resolvedType === "news-post" ? selectedBgImage : undefined}
                         postCategory={postCategory}
                         previewMode="mobile"
+                        onFlyerFieldClick={previewOnly ? undefined : focusFlyerField}
                       />
                     </div>
                     {/* Home indicator */}
@@ -3599,6 +3687,7 @@ export default function MarketingAssetModal({
                   postCategory={postCategory}
                   previewMode={previewMode}
                   expanded={previewExpanded}
+                  onFlyerFieldClick={previewOnly ? undefined : focusFlyerField}
                 />
               )}
             </div>
@@ -4176,6 +4265,7 @@ function PreviewPane({
   postCategory,
   previewMode,
   expanded,
+  onFlyerFieldClick,
 }: {
   assetType: AssetType;
   portalElement?: PortalNoticeElement | null;
@@ -4221,6 +4311,8 @@ function PreviewPane({
   previewMode?: "desktop" | "mobile";
   /** Flyer "Full view": the preview pane is the whole dialog, so enlarge the page. */
   expanded?: boolean;
+  /** Click-to-edit: a flyer region was clicked; focus its Step 4 field. */
+  onFlyerFieldClick?: (field: string) => void;
 }) {
   const isMobile = previewMode === "mobile";
   const effectiveType: AssetType =
@@ -4233,6 +4325,13 @@ function PreviewPane({
   // ── Flyer preview loading skeleton ──
   const [flyerPreviewLoading, setFlyerPreviewLoading] = useState(true);
   const prevFlyerStep = useRef(flyerStep);
+  /** Editable flyer region under the pointer — drives the blue Edit pencil. */
+  const [flyerHover, setFlyerHover] = useState<{
+    field: string;
+    top: number;
+    left: number;
+  } | null>(null);
+  const flyerFrameRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (effectiveType === "flyer" && flyerStep !== undefined && flyerStep >= 3) {
       // When entering step 3 (or logos change), show skeleton briefly for images to load
@@ -4315,40 +4414,109 @@ function PreviewPane({
       }
 
       return (
-        <FlyerPreview
-          className={
-            expanded
-              ? "w-full h-auto max-w-[620px] rounded-xl shadow-sm border"
-              : undefined
-          }
-          headline={headline}
-          body={body}
-          ctaText={ctaText}
-          bgColor={bgColor}
-          startDate={startDate}
-          planName={planName}
-          planLogo={planLogo}
-          organizationLogo={organizationLogo}
-          additionalLogos={additionalLogos}
-          disclaimerText={disclaimerText}
-          flyerImage={flyerImage}
-          flyerImagePosition={flyerImagePosition}
-          flyerImageWidth={flyerImageWidth}
-          flyerImageHeight={flyerImageHeight}
-          flyerQrUrl={flyerQrUrl}
-          flyerQrDataUrl={flyerQrDataUrl}
-          meetingTime={meetingTime}
-          meetingLocation={meetingLocation}
-          meetingType={meetingType}
-          meetingSessions={meetingSessions}
-          flyerSubtitle={flyerSubtitle}
-          flyerTemplate={flyerTemplate as FlyerTemplateId}
-          flyerLanguage={flyerLanguage}
-          showHelpLine={showHelpLine}
-          accentColor={accentColor}
-          contactPhone={contactPhone}
-          contactEmail={contactEmail}
-        />
+        <div
+          ref={flyerFrameRef}
+          data-testid="flyer-preview-frame"
+          className={cn(
+            "relative w-full",
+            onFlyerFieldClick &&
+              "[&_[data-flyer-field]]:cursor-pointer [&_[data-flyer-field]]:transition-opacity [&_[data-flyer-field]]:hover:opacity-80",
+          )}
+          onMouseOver={(event) => {
+            if (!onFlyerFieldClick) return;
+            const target = event.target as Element | null;
+            // Keep the affordance while the pointer is on the pencil itself.
+            if (target?.closest?.("[data-flyer-edit-button]")) return;
+            const region = target?.closest?.("[data-flyer-field]");
+            if (!region) {
+              setFlyerHover(null);
+              return;
+            }
+            const field = region.getAttribute("data-flyer-field");
+            if (!field) return;
+            const frame = flyerFrameRef.current?.getBoundingClientRect();
+            const rect = region.getBoundingClientRect();
+            setFlyerHover({
+              field,
+              top: rect.top - (frame?.top ?? 0),
+              left: rect.left - (frame?.left ?? 0),
+            });
+          }}
+          onMouseLeave={() => setFlyerHover(null)}
+          onClick={(event) => {
+            if (!onFlyerFieldClick) return;
+            const target = (event.target as Element | null)?.closest?.(
+              "[data-flyer-field]",
+            );
+            const field = target?.getAttribute("data-flyer-field");
+            if (field) onFlyerFieldClick(field);
+          }}
+        >
+          <FlyerPreview
+            className={
+              expanded
+                ? "w-full h-auto max-w-[620px] rounded-xl shadow-sm border"
+                : undefined
+            }
+            headline={headline}
+            body={body}
+            ctaText={ctaText}
+            bgColor={bgColor}
+            startDate={startDate}
+            planName={planName}
+            planLogo={planLogo}
+            organizationLogo={organizationLogo}
+            additionalLogos={additionalLogos}
+            disclaimerText={disclaimerText}
+            flyerImage={flyerImage}
+            flyerImagePosition={flyerImagePosition}
+            flyerImageWidth={flyerImageWidth}
+            flyerImageHeight={flyerImageHeight}
+            flyerQrUrl={flyerQrUrl}
+            flyerQrDataUrl={flyerQrDataUrl}
+            meetingTime={meetingTime}
+            meetingLocation={meetingLocation}
+            meetingType={meetingType}
+            meetingSessions={meetingSessions}
+            flyerSubtitle={flyerSubtitle}
+            flyerTemplate={flyerTemplate as FlyerTemplateId}
+            flyerLanguage={flyerLanguage}
+            showHelpLine={showHelpLine}
+            accentColor={accentColor}
+            contactPhone={contactPhone}
+            contactEmail={contactEmail}
+          />
+          {/* The same blue pencil Create/Edit Benefit and Client previews use:
+              hovering an editable region raises a blue Edit button that opens
+              (focuses) its Step 4 field. */}
+          {flyerHover && onFlyerFieldClick && (
+            <button
+              type="button"
+              data-flyer-edit-button
+              aria-label={
+                FLYER_FIELD_EDIT_LABELS[flyerHover.field as FlyerEditableField] ??
+                "Edit flyer field"
+              }
+              title={
+                FLYER_FIELD_EDIT_LABELS[flyerHover.field as FlyerEditableField] ??
+                "Edit flyer field"
+              }
+              onClick={(event) => {
+                event.stopPropagation();
+                onFlyerFieldClick(flyerHover.field);
+              }}
+              className="absolute z-30 inline-flex items-center gap-1.5 rounded-full bg-blue-500 px-2.5 py-1.5 text-[11px] font-semibold leading-none text-white shadow-lg transition-colors hover:bg-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+              style={{
+                top: Math.max(0, flyerHover.top - 10),
+                left: Math.max(2, flyerHover.left - 10),
+              }}
+            >
+              <Pencil className="h-3 w-3" strokeWidth={2.5} aria-hidden />
+              {FLYER_FIELD_EDIT_LABELS[flyerHover.field as FlyerEditableField] ??
+                "Edit"}
+            </button>
+          )}
+        </div>
       );
     case "portal-notice":
       return (
