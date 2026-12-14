@@ -108,8 +108,10 @@ export interface FlyerSaveData {
   disclaimerText?: string;
   meetingTime?: string;
   meetingLocation?: string;
-  /** Footer contact number; an empty string hides the footer's contact line. */
+  /** Footer contact number; an empty string clears it from the footer. */
   contactPhone?: string;
+  /** Footer contact email; phone and email can be used alone, together, or not at all. */
+  contactEmail?: string;
   status: MarketingAssetStatus;
 }
 
@@ -537,8 +539,9 @@ export default function MarketingAssetModal({
   const [flyerImageHeight, setFlyerImageHeight] = useState<number | null>(null);
   const [flyerQrUrl, setFlyerQrUrl] = useState("");
   const [flyerQrDataUrl, setFlyerQrDataUrl] = useState<string>("");
-  /** Footer contact line. Empty hides "Questions? …" from the flyer footer. */
+  /** Footer contact line. Empty phone/email hides that channel from the footer. */
   const [contactPhone, setContactPhone] = useState(DEFAULT_CONTACT_PHONE);
+  const [contactEmail, setContactEmail] = useState("");
   const [qrGenerating, setQrGenerating] = useState(false);
   const [qrResult, setQrResult] = useState<QrCodeResult | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -1017,6 +1020,9 @@ export default function MarketingAssetModal({
             ? normalizePhoneNumber(d.contactPhone)
             : DEFAULT_CONTACT_PHONE,
         );
+        setContactEmail(
+          typeof d.contactEmail === "string" ? d.contactEmail.trim() : "",
+        );
         setDisclaimerText(
           (d.disclaimerText as string) ||
           getFlyerCategoryDisclaimer((d.flyerCategory as string) || "") ||
@@ -1047,6 +1053,7 @@ export default function MarketingAssetModal({
       setFlyerQrUrl("");
       setFlyerQrDataUrl("");
       setContactPhone(DEFAULT_CONTACT_PHONE);
+      setContactEmail("");
       setQrGenerating(false);
       setQrResult(null);
       setFlyerCategory("");
@@ -1102,6 +1109,7 @@ export default function MarketingAssetModal({
         assetStatus,
         flyerQrUrl,
         contactPhone,
+        contactEmail,
         disclaimerText,
         meetingTime,
         meetingPlatform,
@@ -1145,6 +1153,7 @@ export default function MarketingAssetModal({
       assetStatus,
       flyerQrUrl,
       contactPhone,
+      contactEmail,
       disclaimerText,
       meetingTime,
       meetingPlatform,
@@ -1669,8 +1678,10 @@ export default function MarketingAssetModal({
       data.flyerImageHeight = flyerImageHeight;
       data.flyerQrUrl = flyerQrUrl;
       data.flyerQrDataUrl = resolvedQrDataUrl || null;
-      // "" is meaningful here: it removes the footer's contact line.
+      // "" is meaningful here: it removes that channel from the footer's
+      // contact block (which needs a phone, an email, both, or neither).
       data.contactPhone = contactPhone.trim();
+      data.contactEmail = contactEmail.trim();
       data.flyerQrSource = resolvedQrResult?.source || null;
       data.flyerQrIoId = resolvedQrResult?.qrIoId || null;
       data.flyerCategory = flyerCategory || null;
@@ -2128,6 +2139,7 @@ export default function MarketingAssetModal({
                             flyerQrUrl={flyerQrUrl}
                             flyerQrDataUrl={flyerQrDataUrl}
                             contactPhone={contactPhone}
+                            contactEmail={contactEmail}
                             flyerTemplate={name as FlyerTemplateId}
                             flyerLanguage={flyerLanguage}
                             showHelpLine={flyerSpanishHelp}
@@ -2664,28 +2676,48 @@ export default function MarketingAssetModal({
         </div>
       )}
 
-      {/* Flyer: Footer contact phone — hidden when the field is cleared */}
+      {/* Flyer: Footer contact phone + email — either, both, or neither */}
       {atEditorStep && !noFlyerTemplates && (
-        <div className="space-y-1.5">
-          <Label htmlFor="flyerContactPhone">
-            Footer phone number
-            <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
-              (shown as &ldquo;Questions? &hellip;&rdquo; in the footer)
-            </span>
-          </Label>
-          <Input
-            id="flyerContactPhone"
-            type="tel"
-            inputMode="tel"
-            placeholder={formatPhoneInput(DEFAULT_CONTACT_PHONE)}
-            value={formatPhoneInput(contactPhone)}
-            onChange={(e) =>
-              setContactPhone(e.target.value.replace(/\D/g, "").slice(0, 10))
-            }
-            maxLength={14}
-          />
+        <div className="space-y-3">
+          <div className="space-y-1.5">
+            <Label htmlFor="flyerContactPhone">
+              Footer phone number
+              <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
+                (shown as &ldquo;Questions? &hellip;&rdquo; in the footer)
+              </span>
+            </Label>
+            <Input
+              id="flyerContactPhone"
+              type="tel"
+              inputMode="tel"
+              placeholder={formatPhoneInput(DEFAULT_CONTACT_PHONE)}
+              value={formatPhoneInput(contactPhone)}
+              onChange={(e) =>
+                setContactPhone(e.target.value.replace(/\D/g, "").slice(0, 10))
+              }
+              maxLength={14}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="flyerContactEmail">
+              Footer email address
+              <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
+                (printed under the phone, or alone after &ldquo;Questions?&rdquo;)
+              </span>
+            </Label>
+            <Input
+              id="flyerContactEmail"
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              placeholder="contact@example.com"
+              value={contactEmail}
+              onChange={(e) => setContactEmail(e.target.value)}
+              maxLength={80}
+            />
+          </div>
           <p className="text-[11px] text-muted-foreground">
-            Leave empty to hide the contact line from the footer
+            Add a phone, an email, or both — leave both empty to hide the contact line from the footer
           </p>
         </div>
       )}
@@ -3479,6 +3511,7 @@ export default function MarketingAssetModal({
                         showHelpLine={flyerSpanishHelp}
                         accentColor={themeAccent}
                         contactPhone={contactPhone}
+                        contactEmail={contactEmail}
                         noticeType={noticeType}
                         countdownTarget={countdownTarget}
                         portalCtaUrl={portalCtaUrl}
@@ -3524,6 +3557,7 @@ export default function MarketingAssetModal({
                   showHelpLine={flyerSpanishHelp}
                   accentColor={themeAccent}
                   contactPhone={contactPhone}
+                  contactEmail={contactEmail}
                   noticeType={noticeType}
                   countdownTarget={countdownTarget}
                   portalCtaUrl={portalCtaUrl}
@@ -4100,6 +4134,7 @@ function PreviewPane({
   showHelpLine,
   accentColor,
   contactPhone,
+  contactEmail,
   noticeType,
   countdownTarget,
   portalCtaUrl,
@@ -4140,8 +4175,10 @@ function PreviewPane({
   showHelpLine?: boolean;
   /** Brand accent for headline/subtitle text (undefined on Light/Dark). */
   accentColor?: string;
-  /** Footer contact phone; an empty string hides the footer's contact line. */
+  /** Footer contact phone; an empty string clears it from the footer. */
   contactPhone?: string;
+  /** Footer contact email; printed under the phone, or alone when no phone is set. */
+  contactEmail?: string;
   noticeType?: "text" | "countdown";
   countdownTarget?: string;
   portalCtaUrl?: string;
@@ -4277,6 +4314,7 @@ function PreviewPane({
           showHelpLine={showHelpLine}
           accentColor={accentColor}
           contactPhone={contactPhone}
+          contactEmail={contactEmail}
         />
       );
     case "portal-notice":

@@ -815,6 +815,89 @@ describe("TopicalTemplate1", () => {
       container.querySelector('image[href*="api.qrserver.com"]'),
     ).toBeInTheDocument();
   });
+
+  it("composes the footer contact block from a phone, an email, both, or neither", () => {
+    // Default: no props, the template's own number.
+    const defaults = render(
+      <TopicalTemplate1 {...baseProps} flyerTemplate="TopicalTemplate1" />,
+    );
+    expect(defaults.container.textContent).toContain("Questions? 877-757-3263");
+    defaults.unmount();
+
+    // Phone only.
+    const phoneOnly = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        contactPhone="8777573263"
+      />,
+    );
+    expect(phoneOnly.container.textContent).toContain("Questions? (877) 757-3263");
+    phoneOnly.unmount();
+
+    // Email only — no phone anywhere.
+    const emailOnly = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        contactPhone=""
+        contactEmail="advisor@example.com"
+      />,
+    );
+    expect(emailOnly.container.textContent).toContain(
+      "Questions? advisor@example.com",
+    );
+    expect(emailOnly.container.textContent).not.toContain("877");
+    emailOnly.unmount();
+
+    // Both: the phone on the "Questions?" line, the email on its own line.
+    const both = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        contactPhone="8777573263"
+        contactEmail="advisor@example.com"
+      />,
+    );
+    const lines = Array.from(both.container.querySelectorAll("text")).map(
+      (node) => node.textContent,
+    );
+    expect(lines).toContain("Questions? (877) 757-3263");
+    expect(lines).toContain("advisor@example.com");
+    both.unmount();
+
+    // Neither: the contact line disappears completely.
+    const empty = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        contactPhone=""
+        contactEmail=""
+      />,
+    );
+    expect(empty.container.textContent).not.toContain("Questions?");
+    expect(empty.container.textContent).not.toContain("877");
+    empty.unmount();
+
+    // A very long email shrinks and then ellipsizes so it never runs into the
+    // help-line badge or leaves the footer band.
+    const longEmail = "very.long.contact.address.for.brand.new.england@example-organization.com";
+    const long = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        contactPhone=""
+        contactEmail={longEmail}
+        showHelpLine
+      />,
+    );
+    const longLine = Array.from(long.container.querySelectorAll("text")).find(
+      (node) => (node.textContent ?? "").includes("Questions?"),
+    );
+    expect(longLine?.textContent).not.toContain(longEmail);
+    expect(longLine?.textContent).toContain("...");
+    expect(Number(longLine?.getAttribute("font-size"))).toBeLessThanOrEqual(13);
+  });
 });
 
 describe("MeetingTemplate2", () => {

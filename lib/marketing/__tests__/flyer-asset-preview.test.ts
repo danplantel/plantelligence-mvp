@@ -23,6 +23,7 @@ const asset = {
     additionalLogos: ["org/a.png", "", "org/b.png", "org/c.png", "org/d.png"],
     meetingSessions: [{ id: "m1", label: "SESSION 1" }],
     contactPhone: "",
+    contactEmail: "advisor@example.com",
   },
 };
 
@@ -54,6 +55,7 @@ describe("buildFlyerPreviewProps", () => {
       flyerImageWidth: 800,
       flyerImageHeight: 600,
       contactPhone: "",
+      contactEmail: "advisor@example.com",
       benefitsCategory: "Retirement",
     });
     // At most three extra logos, blanks dropped.

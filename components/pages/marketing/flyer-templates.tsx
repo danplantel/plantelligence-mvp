@@ -52,9 +52,15 @@ export interface FlyerPreviewProps {
   meetingType?: string;
   /**
    * Contact number for the footer's "Questions?" line. Left undefined the
-   * template shows its default number; an empty string hides the line.
+   * template shows its default number; an empty string hides it.
    */
   contactPhone?: string;
+  /**
+   * Contact email for the footer's "Questions?" block. A phone and an email can
+   * be printed together (email on the line beneath the phone), one on its own,
+   * or neither (the contact block disappears).
+   */
+  contactEmail?: string;
   /** Multiple selected meetings — MeetingTemplate2 renders them as session cards. */
   meetingSessions?: FlyerMeetingSession[];
   flyerSubtitle?: string;
@@ -1058,6 +1064,7 @@ function DarkFooter2({
   scanLine2,
   contactLine,
   contactPhone,
+  contactEmail,
   pillLabel,
   showUrl = true,
   showRule = true,
@@ -1078,6 +1085,8 @@ function DarkFooter2({
   contactLine?: string;
   /** Overrides the default "Questions? 877-757-3263" line; "" hides it. */
   contactPhone?: string;
+  /** Optional email printed under the phone (or alone after "Questions?"). */
+  contactEmail?: string;
   pillLabel?: string;
   showUrl?: boolean;
   showRule?: boolean;
@@ -1110,15 +1119,26 @@ function DarkFooter2({
   const line1 = scanLine1 ?? (isSpanish ? "Escanee para explorar" : "Scan to explore");
   const line2 = scanLine2 ?? (isSpanish ? "su Centro de Beneficios." : "your Benefits Hub.");
   const phone = contactPhone === undefined ? null : contactPhone.trim();
-  const contact =
-    contactLine ??
-    (phone === null
-      ? isSpanish
-        ? "\u00bfPreguntas? 877-757-3263"
-        : "Questions? 877-757-3263"
+  const email = (contactEmail ?? "").trim();
+  // Undefined phone keeps the template's default number; "" clears it. The
+  // contact block can print either channel, both (email on its own line under
+  // the phone), or nothing at all.
+  const phoneText =
+    phone === null
+      ? "877-757-3263"
       : phone
-        ? `${isSpanish ? "\u00bfPreguntas?" : "Questions?"} ${formatPhoneWithExtension(phone)}`
-        : "");
+        ? formatPhoneWithExtension(phone)
+        : "";
+  const contactPrefix = isSpanish ? "\u00bfPreguntas?" : "Questions?";
+  const contactLines: string[] = contactLine !== undefined
+    ? contactLine
+      ? [contactLine]
+      : []
+    : phoneText && email
+      ? [`${contactPrefix} ${phoneText}`, email]
+      : phoneText || email
+        ? [`${contactPrefix} ${phoneText || email}`]
+        : [];
 
   const displayUrl =
     showUrl && flyerQrUrl
@@ -1147,7 +1167,11 @@ function DarkFooter2({
   const urlY = footerY + 110;
   const ruleY = footerY + 123;
   const compactUrlY = footerY + 54;
-  const contactY = footerY + (rich ? 153 : hasCompactUrl ? 88 : 72);
+  // A second contact line (the email under the phone) needs 16px, so in the
+  // tight rich footer the block moves up just enough to stay inside the band.
+  const hasTwoContactLines = contactLines.length > 1;
+  const contactY =
+    footerY + (rich ? (hasTwoContactLines ? 141 : 153) : hasCompactUrl ? 88 : 72);
   const pillY = footerY + (rich ? 172 : hasCompactUrl ? 102 : 82);
   const pillW = pillLabel ? 42 + pillLabel.length * 7.6 + 14 : 0;
 
@@ -1185,7 +1209,9 @@ function DarkFooter2({
   // A wrapped scan line pushes the rows under it down — but only as far as the
   // band's bottom edge allows, so the copy never leaves the band.
   const bandBottom = footerY + footerH - 8;
-  const lastRow = pillLabel ? pillY + 30 : contactY;
+  const lastRow = pillLabel
+    ? pillY + 30
+    : contactY + (hasTwoContactLines ? 16 : 0);
   const wrapBudget = Math.max(0, bandBottom - lastRow - 6);
   const line1Fit = fitCopy(line1, rich ? 29 : 26, wrapBudget);
   const line1Extra = (line1Fit.lines.length - 1) * line1Fit.gap;
@@ -1210,6 +1236,18 @@ function DarkFooter2({
   const helpPillY = contactRowY - 15;
   // Navy on gold in both footers: the light band's own fill is too pale to read.
   const helpInk = "#05091f";
+  // A long email must never run into the help badge or past the band edge:
+  // step the size down first, then ellipsize what still does not fit.
+  const contactWidth = showHelpLine ? helpPillX - copyX - 8 : 592 - copyX;
+  const fitContactLine = (line: string, preferredFont: number) => {
+    let font = preferredFont;
+    while (font > 9 && line.length * font * 0.52 > contactWidth) font -= 1;
+    const maxChars = Math.max(6, Math.floor(contactWidth / (font * 0.52)));
+    return {
+      text: line.length > maxChars ? truncateText(line, maxChars) : line,
+      font,
+    };
+  };
 
   return (
     <>
@@ -1289,11 +1327,20 @@ function DarkFooter2({
         </text>
       )}
       {showRule && <rect x={copyX} y={ruleRowY} width="42" height="3" rx="1.5" fill={ruleColor} />}
-      {contact && (
-        <text x={copyX} y={contactRowY} fontSize="13" fill={mutedColor}>
-          {contact}
-        </text>
-      )}
+      {contactLines.map((line, i) => {
+        const fitted = fitContactLine(line, i === 0 ? 13 : 12);
+        return (
+          <text
+            key={`contact-${i}`}
+            x={copyX}
+            y={contactRowY + i * 16}
+            fontSize={fitted.font}
+            fill={mutedColor}
+          >
+            {fitted.text}
+          </text>
+        );
+      })}
       {/* Help-line badge — right-aligned on the contact row so it costs no extra
           height in the compact footers. The band's copy block always starts at
           x=232, so it can never collide with the QR card. */}
@@ -1712,7 +1759,7 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
   const {
     headline, body, bgColor, startDate, planName, planLogo,
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl, flyerSubtitle,
-    contactPhone, disclaimerText, flyerLanguage, additionalLogos,
+    contactPhone, contactEmail, disclaimerText, flyerLanguage, additionalLogos,
     showHelpLine, accentColor, benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
@@ -1917,6 +1964,7 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
         bgColor={bgColor}
         flyerLanguage={flyerLanguage}
         contactPhone={contactPhone}
+        contactEmail={contactEmail}
         showHelpLine={showHelpLine}
       />
 
@@ -2090,7 +2138,7 @@ export function TopicalTemplate5(allProps: FlyerPreviewProps & { sid?: string; s
   const {
     headline, body, bgColor, startDate, planName, planLogo,
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl,
-    contactPhone, disclaimerText, flyerLanguage, additionalLogos,
+    contactPhone, contactEmail, disclaimerText, flyerLanguage, additionalLogos,
     showHelpLine, accentColor, benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
@@ -2343,6 +2391,7 @@ export function TopicalTemplate5(allProps: FlyerPreviewProps & { sid?: string; s
         showRule={false}
         headingFontFamily="'Playfair Display', Georgia, serif"
         contactPhone={contactPhone}
+        contactEmail={contactEmail}
         showHelpLine={showHelpLine}
       />
 
@@ -2751,7 +2800,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
     headline, flyerSubtitle, body, bgColor, startDate, planName, planLogo,
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl,
     meetingTime, meetingLocation, meetingType, meetingSessions,
-    contactPhone, additionalLogos, disclaimerText, flyerLanguage,
+    contactPhone, contactEmail, additionalLogos, disclaimerText, flyerLanguage,
     showHelpLine, accentColor, benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
@@ -3276,6 +3325,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
         scanLine1={isEs ? "Escanee para reservar su lugar." : "Scan to save your seat."}
         scanLine2=""
         contactPhone={contactPhone}
+        contactEmail={contactEmail}
         urlLine={footerUrlLine}
         showUrl={false}
         showRule={false}
@@ -3314,7 +3364,7 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
     headline, body, bgColor, startDate, planName, planLogo,
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl,
     meetingTime, meetingLocation, meetingSessions,
-    contactPhone, additionalLogos, disclaimerText, flyerLanguage,
+    contactPhone, contactEmail, additionalLogos, disclaimerText, flyerLanguage,
     showHelpLine, accentColor, benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
@@ -3680,6 +3730,7 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
         scanLine1={isEs ? "Escanee para reservar su lugar." : "Scan to save your seat."}
         scanLine2=""
         contactPhone={contactPhone}
+        contactEmail={contactEmail}
         urlLine={footerUrlLine}
         showUrl={false}
         showRule={false}

@@ -55,12 +55,21 @@ vi.mock("../flyer-templates", () => ({
   // Reports the help-line flag (and the flyer's language) so the tests can see
   // what the editor hands the preview; the real footer treatment is pinned by
   // flyer-templates.test.tsx.
-  FlyerPreview: ({ showHelpLine, flyerLanguage, bgColor, accentColor }: any) => (
+  FlyerPreview: ({
+    showHelpLine,
+    flyerLanguage,
+    bgColor,
+    accentColor,
+    contactPhone,
+    contactEmail,
+  }: any) => (
     <div
       data-testid="flyer-preview"
       data-language={flyerLanguage}
       data-bg={bgColor}
       data-accent={accentColor}
+      data-contact-phone={contactPhone}
+      data-contact-email={contactEmail}
     >
       {showHelpLine
         ? flyerLanguage === "es"
@@ -586,6 +595,59 @@ describe("MarketingAssetModal", () => {
     });
 
     expect(screen.getByText("4/125")).toBeInTheDocument();
+  });
+
+  it("offers a footer email alongside the phone — either, both, or neither", async () => {
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-contact",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Open Enrollment",
+        body: "Body",
+        data: {
+          flyerTemplate: "TopicalTemplate1",
+          flyerCategory: "Retirement",
+          flyerSubtitle: "Subtitle",
+          disclaimerText: "Disclosure",
+          contactPhone: "8777573263",
+          contactEmail: "",
+        },
+      },
+    });
+
+    const email = document.querySelector("#flyerContactEmail") as HTMLInputElement;
+    expect(email).not.toBeNull();
+    expect(screen.getByDisplayValue("(877) 757-3263")).toBeInTheDocument();
+
+    // Typing an email sends both channels to the live preview (the preview
+    // shows a brief skeleton while a flyer step first loads).
+    fireEvent.change(email, { target: { value: "advisor@example.com" } });
+    await waitFor(() =>
+      expect(screen.getByTestId("flyer-preview")).toHaveAttribute(
+        "data-contact-email",
+        "advisor@example.com",
+      ),
+    );
+    expect(screen.getByTestId("flyer-preview")).toHaveAttribute(
+      "data-contact-phone",
+      "8777573263",
+    );
+
+    // Clearing the phone leaves the email on its own.
+    fireEvent.change(document.querySelector("#flyerContactPhone")!, {
+      target: { value: "" },
+    });
+    expect(screen.getByTestId("flyer-preview")).toHaveAttribute(
+      "data-contact-phone",
+      "",
+    );
+    expect(screen.getByTestId("flyer-preview")).toHaveAttribute(
+      "data-contact-email",
+      "advisor@example.com",
+    );
   });
 
   it("offers the Benefits Hub template in the topical picker", async () => {

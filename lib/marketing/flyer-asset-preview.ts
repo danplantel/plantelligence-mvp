@@ -100,6 +100,8 @@ export function buildFlyerPreviewProps(
       typeof data.flyerImageHeight === "number" ? data.flyerImageHeight : null,
     contactPhone:
       typeof data.contactPhone === "string" ? data.contactPhone : undefined,
+    contactEmail:
+      typeof data.contactEmail === "string" ? data.contactEmail : undefined,
     benefitsCategory: text(data.flyerCategory) || undefined,
   };
 }
