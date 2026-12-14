@@ -23,6 +23,7 @@ const marketingTests = [
   "lib/__tests__/marketing-flyer-pdf.test.ts",
   "components/pages/marketing/__tests__/marketing-asset-modal.test.tsx",
   "components/pages/marketing/__tests__/flyer-templates.test.tsx",
+  "components/pages/marketing/__tests__/flyer-body-editor.test.tsx",
   "components/pages/marketing/__tests__/flyer-image-position-editor.test.tsx",
 ];
 

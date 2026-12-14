@@ -48,6 +48,8 @@ import {
   FLYER_TEMPLATE_CHAR_LIMITS,
   FLYER_TEMPLATES_WITH_HEADER_LOGOS,
   FLYER_TEMPLATES_WITH_HELP_LINE,
+  clampFlyerText,
+  flyerTextLength,
   TopicalTemplate1,
   TopicalTemplate2,
   TopicalTemplate3,
@@ -58,6 +60,7 @@ import {
   type FlyerMeetingSession,
 } from "./flyer-templates";
 import { FlyerImagePositionEditor } from "./flyer-image-position-editor";
+import { FlyerBodyEditor } from "./flyer-body-editor";
 
 export type AssetType = "flyer" | "portal-notice" | "pop-up" | "news-post";
 
@@ -340,6 +343,15 @@ const MAX_FLYER_MEETINGS = 4;
  */
 function meetingDateKey(value?: string): string {
   return (value || "").split("T")[0].trim();
+}
+
+/**
+ * Trim flyer copy to `max` visible characters — the formatting markers (`**`,
+ * `{#hex}…{/}`, a bullet's leading `-`) are not counted as content.
+ */
+function clampFlyerField(value: string, max: number | undefined): string {
+  if (max == null) return value;
+  return flyerTextLength(value) > max ? clampFlyerText(value, max) : value;
 }
 
 /** Default footer contact number (digits); clearing the field hides the line. */
@@ -766,20 +778,21 @@ export default function MarketingAssetModal({
     resolvedType === "flyer" ? flyerHeadlineMax ?? headlineMax : headlineMax;
 
   // Re-clamp existing content when switching to a template with tighter limits
-  // (programmatic `setState` bypasses the input's `maxLength`).
+  // (programmatic `setState` bypasses the input guards). Formatting markers do
+  // not count toward the limit, so the clamp keeps them alongside the text.
   useEffect(() => {
     if (resolvedType !== "flyer" || !atEditorStep) return;
     if (flyerHeadlineMax != null) {
-      setHeadline((v) => (v.length > flyerHeadlineMax ? v.slice(0, flyerHeadlineMax) : v));
+      setHeadline((v) => clampFlyerField(v, flyerHeadlineMax));
     }
     if (flyerSubtitleMax != null) {
-      setFlyerSubtitle((v) => (v.length > flyerSubtitleMax ? v.slice(0, flyerSubtitleMax) : v));
+      setFlyerSubtitle((v) => clampFlyerField(v, flyerSubtitleMax));
     }
     if (flyerCharLimits?.body != null) {
       const max = flyerCharLimits.body;
-      setBody((v) => (v.length > max ? v.slice(0, max) : v));
+      setBody((v) => clampFlyerField(v, max));
     }
-    setDisclaimerText((v) => (v.length > flyerDisclaimerMax ? v.slice(0, flyerDisclaimerMax) : v));
+    setDisclaimerText((v) => clampFlyerField(v, flyerDisclaimerMax));
   }, [resolvedType, atEditorStep, flyerTemplate, flyerHeadlineMax, flyerSubtitleMax, flyerDisclaimerMax, flyerCharLimits]);
 
   const selectedMeetingId = selectedMeetingIds[0] ?? "";
@@ -1643,9 +1656,7 @@ export default function MarketingAssetModal({
 
     const data: Record<string, unknown> = {};
     if (resolvedType === "flyer") {
-      data.flyerSubtitle = flyerSubtitleMax != null
-        ? flyerSubtitle.slice(0, flyerSubtitleMax)
-        : flyerSubtitle;
+      data.flyerSubtitle = clampFlyerField(flyerSubtitle, flyerSubtitleMax);
       data.meetingTime = meetingTime;
       data.meetingLocation = meetingLocation;
       data.meetingType = meetingType || null;
@@ -1696,7 +1707,11 @@ export default function MarketingAssetModal({
     }
 
     const isEditing = !!editingAsset;
-    const savedBody = resolvedType === "flyer" ? body.slice(0, flyerBodyMax) : body;
+    const savedBody = resolvedType === "flyer" ? clampFlyerField(body, flyerBodyMax) : body;
+    const savedHeadline =
+      resolvedType === "flyer"
+        ? clampFlyerField(headline || meta.label, headlineLimit)
+        : clampAssetText(headline || meta.label, headlineLimit);
     const url = isEditing
       ? `/api/marketing/assets/${editingAsset.id}`
       : "/api/marketing/assets";
@@ -1710,7 +1725,7 @@ export default function MarketingAssetModal({
           isEditing
             ? {
                 status: assetStatus,
-                headline: clampAssetText(headline || meta.label, headlineLimit),
+                headline: savedHeadline,
                 body: savedBody,
                 ctaText: ctaText || "",
                 startDate: startDate || null,
@@ -1722,7 +1737,7 @@ export default function MarketingAssetModal({
                 clientId: planId,
                 type: resolvedType,
                 status: assetStatus,
-                headline: clampAssetText(headline || meta.label, headlineLimit),
+                headline: savedHeadline,
                 body: savedBody,
                 ctaText: ctaText || "",
                 startDate: startDate || null,
@@ -2582,12 +2597,17 @@ export default function MarketingAssetModal({
               id="headline"
               placeholder="Enter a headline…"
               value={headline}
-              onChange={(e) => setHeadline(e.target.value)}
-              maxLength={flyerHeadlineMax}
+              onChange={(e) => {
+                const next = e.target.value;
+                // Formatting markers (`**`, `{#hex}…{/}`, a bullet's `-`) do
+                // not count toward the limit, so enforce it on the visible text.
+                if (flyerHeadlineMax != null && flyerTextLength(next) > flyerHeadlineMax) return;
+                setHeadline(next);
+              }}
             />
             {flyerHeadlineMax != null && (
               <p className="text-[11px] text-muted-foreground text-right tabular-nums">
-                {headline.length}/{flyerHeadlineMax}
+                {flyerTextLength(headline)}/{flyerHeadlineMax}
               </p>
             )}
           </div>
@@ -2605,12 +2625,15 @@ export default function MarketingAssetModal({
             id="subtitle"
             placeholder="A short promotional tagline…"
             value={flyerSubtitle}
-            onChange={(e) => setFlyerSubtitle(e.target.value)}
-            maxLength={flyerSubtitleMax}
+            onChange={(e) => {
+              const next = e.target.value;
+              if (flyerSubtitleMax != null && flyerTextLength(next) > flyerSubtitleMax) return;
+              setFlyerSubtitle(next);
+            }}
           />
           {flyerSubtitleMax != null && (
             <p className="text-[11px] text-muted-foreground text-right tabular-nums">
-              {flyerSubtitle.length}/{flyerSubtitleMax}
+              {flyerTextLength(flyerSubtitle)}/{flyerSubtitleMax}
             </p>
           )}
         </div>
@@ -2624,23 +2647,20 @@ export default function MarketingAssetModal({
               Body text
               <span className="text-red-500 ml-0.5">*</span>
             </Label>
-            <span className="text-[11px] text-muted-foreground tabular-nums">{body.length}/{flyerBodyMax}</span>
+            <span className="text-[11px] text-muted-foreground tabular-nums">
+              {flyerTextLength(body)}/{flyerBodyMax}
+            </span>
           </div>
-          <Textarea
+          {/* Rich editor: bold, italic and bullets render in place, while the
+              value stays in the marker text the flyer templates print. */}
+          <FlyerBodyEditor
             id="body"
-            rows={4}
-            placeholder="Write your message…"
             value={body}
-            onChange={(e) => setBody(e.target.value)}
+            onChange={setBody}
             maxLength={flyerBodyMax}
+            placeholder="Write your message…"
             className="dark:bg-gray-800"
           />
-          <p className="text-[11px] text-muted-foreground">
-            Tip: start a line with <kbd className="rounded border bg-muted px-1 font-mono text-[10px]">-</kbd> to create a bullet point
-          </p>
-          <p className="text-[11px] text-muted-foreground">
-            Tip: wrap text with <kbd className="rounded border bg-muted px-1 font-mono text-[10px]">**</kbd> to make it <strong>bold</strong>
-          </p>
         </div>
       )}
 

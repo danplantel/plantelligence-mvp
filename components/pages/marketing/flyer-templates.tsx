@@ -442,7 +442,10 @@ function useFlyerHelpers(startDate: string, meetingTime?: string) {
     // ── 2. Wrap the clean plain text ──
     const paragraphs = plainText.split("\n");
     const plainLines: string[] = [];
-    for (const paragraph of paragraphs) {
+    for (const rawParagraph of paragraphs) {
+      // A line opened with "- " is the advisor's bullet marker: print it as a
+      // real bullet glyph. One character for one, so the span offsets above hold.
+      const paragraph = rawParagraph.replace(/^(\s*)-\s+/, "$1\u2022 ");
       if (paragraph === "") { plainLines.push(""); continue; }
       const words = paragraph.split(" ");
       let current = "";
@@ -536,13 +539,213 @@ export function wrapSingleLine(text: string, maxChars: number): string[] {
   return lines.length ? lines : [text];
 }
 
-/** Parse **bold** markers and render as SVG tspan elements */
+type FlyerCopyToken = {
+  raw: string;
+  width: number;
+  kind: "bold" | "italic" | "colorOpen" | "colorClose" | "bullet" | "text";
+};
+
+/**
+ * Split flyer copy into content characters and the marker tokens that only
+ * format it: `**` bold, `_…_` italic, `{#rrggbb}…{/}` color, the leading `- `
+ * of a bullet line, and line breaks themselves. Content tokens carry width 1;
+ * markers carry width 0.
+ */
+function flyerCopyTokens(text: string): FlyerCopyToken[] {
+  const tokens: FlyerCopyToken[] = [];
+  let italicOpen = false;
+  for (let i = 0; i < text.length; ) {
+    const rest = text.slice(i);
+    if (rest.startsWith("**")) {
+      tokens.push({ raw: "**", width: 0, kind: "bold" });
+      i += 2;
+      continue;
+    }
+    if (rest.startsWith("{/}")) {
+      tokens.push({ raw: "{/}", width: 0, kind: "colorClose" });
+      i += 3;
+      continue;
+    }
+    const color = rest.match(/^\{#[0-9a-fA-F]{6}\}/);
+    if (color) {
+      tokens.push({ raw: color[0], width: 0, kind: "colorOpen" });
+      i += color[0].length;
+      continue;
+    }
+    const atLineStart = i === 0 || text[i - 1] === "\n";
+    if (atLineStart && text[i] === "-" && /[ \t]/.test(text[i + 1] ?? "")) {
+      // The dash AND the space after it are the bullet marker — neither counts.
+      const spaces = text.slice(i + 1).match(/^[ \t]+/)?.[0].length ?? 0;
+      const raw = text.slice(i, i + 1 + spaces);
+      tokens.push({ raw, width: 0, kind: "bullet" });
+      i += raw.length;
+      continue;
+    }
+    if (text[i] === "_") {
+      // An underscore is an italic marker when it opens a pair on this line or
+      // closes the pair already opened.
+      const lineEnd = text.indexOf("\n", i);
+      const lineRest = text.slice(i + 1, lineEnd === -1 ? undefined : lineEnd);
+      if (italicOpen || lineRest.includes("_")) {
+        italicOpen = !italicOpen;
+        tokens.push({ raw: "_", width: 0, kind: "italic" });
+        i += 1;
+        continue;
+      }
+    }
+    if (text[i] === "\n") {
+      // Line breaks (Enter / new bullets) are structure, not typed content.
+      italicOpen = false;
+      tokens.push({ raw: "\n", width: 0, kind: "text" });
+      i += 1;
+      continue;
+    }
+    tokens.push({ raw: text[i], width: 1, kind: "text" });
+    i += 1;
+  }
+  return tokens;
+}
+
+/**
+ * Count a flyer copy field the way the advisor reads it. The marker characters
+ * that only format the text — `**` around bold, `_` around italic,
+ * `{#rrggbb}…{/}` around color, and the leading `-` of a bullet line — do not
+ * count toward the limit.
+ */
+export function flyerTextLength(text: string): number {
+  if (!text) return 0;
+  return flyerCopyTokens(text).reduce((sum, token) => sum + token.width, 0);
+}
+
+/**
+ * Trim a flyer copy field to at most `max` visible characters, keeping the
+ * formatting markers intact (and closing any that the cut left open so the
+ * flyer still renders the surviving text correctly).
+ */
+export function clampFlyerText(text: string, max: number): string {
+  if (!text || flyerTextLength(text) <= max) return text;
+  let visible = 0;
+  let out = "";
+  let openBold = false;
+  let openItalic = false;
+  let openColor = false;
+  for (const token of flyerCopyTokens(text)) {
+    if (token.kind === "bold") {
+      openBold = !openBold;
+      out += token.raw;
+      continue;
+    }
+    if (token.kind === "italic") {
+      openItalic = !openItalic;
+      out += token.raw;
+      continue;
+    }
+    if (token.kind === "colorOpen") {
+      openColor = true;
+      out += token.raw;
+      continue;
+    }
+    if (token.kind === "colorClose") {
+      openColor = false;
+      out += token.raw;
+      continue;
+    }
+    if (token.kind === "bullet") {
+      out += token.raw;
+      continue;
+    }
+    if (token.width > 0 && visible >= max) break;
+    out += token.raw;
+    visible += token.width;
+  }
+  if (openColor) out += "{/}";
+  if (openItalic) out += "_";
+  if (openBold) out += "**";
+  return out;
+}
+
+/**
+ * Toggle a formatting marker (`**` bold, `_` italic) around the current
+ * selection. A collapsed caret inserts an empty pair with the caret parked in
+ * the middle, so the advisor can just keep typing.
+ */
+export function toggleFlyerMarker(
+  value: string,
+  start: number,
+  end: number,
+  marker: string,
+): { value: string; start: number; end: number } {
+  const before = value.slice(0, start);
+  const selected = value.slice(start, end);
+  const after = value.slice(end);
+  if (
+    selected.length >= marker.length * 2 &&
+    selected.startsWith(marker) &&
+    selected.endsWith(marker)
+  ) {
+    const inner = selected.slice(marker.length, selected.length - marker.length);
+    return { value: before + inner + after, start, end: start + inner.length };
+  }
+  if (before.endsWith(marker) && after.startsWith(marker)) {
+    return {
+      value: before.slice(0, -marker.length) + selected + after.slice(marker.length),
+      start: start - marker.length,
+      end: end - marker.length,
+    };
+  }
+  if (start === end) {
+    return {
+      value: before + marker + marker + after,
+      start: start + marker.length,
+      end: start + marker.length,
+    };
+  }
+  return {
+    value: before + marker + selected + marker + after,
+    start: start + marker.length,
+    end: end + marker.length,
+  };
+}
+
+/**
+ * Toggle a `- ` bullet on every line the selection touches. If every touched
+ * line already carries one, the bullets are removed instead.
+ */
+export function toggleFlyerBullets(
+  value: string,
+  start: number,
+  end: number,
+): { value: string; start: number; end: number } {
+  const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+  const rawEnd = value.indexOf("\n", end);
+  const lineEnd = rawEnd === -1 ? value.length : rawEnd;
+  const lines = value.slice(lineStart, lineEnd).split("\n");
+  const allBulleted = lines.every(
+    (line) => line.trim() === "" || /^(\s*)-\s/.test(line),
+  );
+  const nextLines = lines.map((line) => {
+    if (line.trim() === "") return line;
+    if (allBulleted) return line.replace(/^(\s*)-\s/, "$1");
+    return /^(\s*)-\s/.test(line) ? line : `- ${line}`;
+  });
+  const nextBlock = nextLines.join("\n");
+  return {
+    value: value.slice(0, lineStart) + nextBlock + value.slice(lineEnd),
+    start: lineStart,
+    end: lineStart + nextBlock.length,
+  };
+}
+
+/** Parse **bold**, _italic_ and {#hex} color markers as SVG tspan elements */
 export function renderFormattedText(line: string): React.ReactNode[] {
-  if (!line.includes("**") && !line.includes("{#")) return [line];
-  const parts = line.split(/(\*\*[^*]+\*\*|\{[^}]+\}[^{]*\{\/\})/g);
+  if (!line.includes("**") && !line.includes("_") && !line.includes("{#")) return [line];
+  const parts = line.split(/(\*\*[^*]+\*\*|_[^_]+_|\{[^}]+\}[^{]*\{\/\})/g);
   return parts.filter(Boolean).map((part, i) => {
-    if (part.startsWith("**") && part.endsWith("**")) {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       return <tspan key={i} fontWeight="bold">{part.slice(2, -2)}</tspan>;
+    }
+    if (part.startsWith("_") && part.endsWith("_") && part.length > 2) {
+      return <tspan key={i} fontStyle="italic">{part.slice(1, -1)}</tspan>;
     }
     const colorMatch = part.match(/^\{#([0-9a-fA-F]{6})\}(.*)\{\/\}$/);
     if (colorMatch) {
@@ -1515,7 +1718,7 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
   const { url: resolvedPlanLogo } = useBrandingImageUrl(planLogo);
   const additional = (additionalLogos ?? []).filter((logo) => !!logo).slice(0, 3);
   const limits = FLYER_TEMPLATE_CHAR_LIMITS.TopicalTemplate1;
-  const limitedBody = limits?.body ? body.slice(0, limits.body) : body;
+  const limitedBody = limits?.body ? clampFlyerText(body, limits.body) : body;
 
   const NAVY = "#08091a";
   // A brand theme moves the headline's coloured line to the plan's colour.
@@ -1537,7 +1740,7 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
   // headline steps its point size down until every line clears that edge, so
   // text can never run underneath the photograph on the right.
   const limitedHeadline = limits?.headline
-    ? (headline || "").slice(0, limits.headline)
+    ? clampFlyerText(headline || "", limits.headline)
     : headline || "";
   const HEADLINE_X = 68;
   // The hero's left edge (350) minus the gutter, less a breathing gap.
@@ -1555,7 +1758,7 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
   const goldLineIndex = headlineLines.length > 1 ? headlineLines.length - 1 : -1;
   const bodyLines = limitedBody ? wrapText(limitedBody, 27).slice(0, 6) : [];
   const subtitleText = flyerSubtitle
-    ? flyerSubtitle.slice(0, limits?.subtitle ?? 44)
+    ? clampFlyerText(flyerSubtitle, limits?.subtitle ?? 44)
     : "";
 
   // Hero photo — right-hand column, from y=137 to the footer (515).
@@ -1891,8 +2094,8 @@ export function TopicalTemplate5(allProps: FlyerPreviewProps & { sid?: string; s
   const { wrapText } = useFlyerHelpers(startDate);
   const { url: resolvedPlanLogo } = useBrandingImageUrl(planLogo);
   const additional = (additionalLogos ?? []).filter((logo) => !!logo).slice(0, 3);
-  const limits = FLYER_TEMPLATE_CHAR_LIMITS.TopicalTemplate2;
-  const limitedBody = limits?.body ? body.slice(0, limits.body) : body;
+  const limits = FLYER_TEMPLATE_CHAR_LIMITS.TopicalTemplate5;
+  const limitedBody = limits?.body ? clampFlyerText(body, limits.body) : body;
 
   const isEs = flyerLanguage === "es";
   const INK = "#0b1733";
@@ -1919,7 +2122,7 @@ export function TopicalTemplate5(allProps: FlyerPreviewProps & { sid?: string; s
 
   // Headline — honour explicit breaks, then wrap/shrink inside the gutters.
   const limitedHeadline = limits?.headline
-    ? (headline || "").slice(0, limits.headline)
+    ? clampFlyerText(headline || "", limits.headline)
     : headline || "";
   const headlineFit = fitHeadlineLines(limitedHeadline, {
     maxWidth: 612 - 41 - 36,
@@ -1965,7 +2168,7 @@ export function TopicalTemplate5(allProps: FlyerPreviewProps & { sid?: string; s
   // Disclaimer under the footer band.
   const disclaimerSource = disclaimerText || FLYER_DISCLAIMER_DEFAULT;
   const disclaimerLines = wrapSingleLine(
-    limits?.disclaimer ? disclaimerSource.slice(0, limits.disclaimer) : disclaimerSource,
+    limits?.disclaimer ? clampFlyerText(disclaimerSource, limits.disclaimer) : disclaimerSource,
     104,
   ).slice(0, 4);
 

@@ -1,0 +1,246 @@
+import React from "react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import { FlyerBodyEditor, flyerBodyToHtml, htmlToFlyerBody } from "../flyer-body-editor";
+
+/** Park a collapsed caret inside a text node (jsdom supports DOM ranges). */
+function placeCaret(node: Node, offset: number) {
+  const range = document.createRange();
+  range.setStart(node, offset);
+  range.collapse(true);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+describe("flyer body editor", () => {
+  it("renders markers as rich formatting", () => {
+    expect(flyerBodyToHtml("Hello **bold** and _italic_")).toBe(
+      "<div>Hello <strong>bold</strong> and <em>italic</em></div>",
+    );
+    expect(flyerBodyToHtml("- One\n- Two")).toBe(
+      "<ul><li>One</li><li>Two</li></ul>",
+    );
+    expect(flyerBodyToHtml("{#ff0000}Red{/}")).toBe(
+      '<div><span style="color:#ff0000">Red</span></div>',
+    );
+    // User markup is escaped, never executed.
+    expect(flyerBodyToHtml("<b>x</b>")).toBe(
+      "<div><b>x</b></div>",
+    );
+  });
+
+  it("serializes editor HTML back to marker text", () => {
+    expect(
+      htmlToFlyerBody("<div>Hello <strong>bold</strong> and <em>italic</em></div>"),
+    ).toBe("Hello **bold** and _italic_");
+    // Inline elements at the editor root stay on the same line (Chrome emits
+    // `Alpha <b>Beta</b>` after bolding a word of a fresh line).
+    expect(htmlToFlyerBody("Alpha <b>Beta</b>")).toBe("Alpha **Beta**");
+    expect(htmlToFlyerBody("Alpha <b><i>Beta</i></b>")).toBe("Alpha **_Beta_**");
+    expect(htmlToFlyerBody("<ul><li>One</li><li>Two</li></ul>")).toBe(
+      "- One\n- Two",
+    );
+    // A new line created inside a bullet item starts its own bullet — browsers
+    // wrap that line in a div, and each inner line becomes a `- ` line.
+    expect(
+      htmlToFlyerBody("<ul><li>First<div>Second</div></li></ul>"),
+    ).toBe("- First\n- Second");
+    expect(
+      htmlToFlyerBody("<ul><li>First<br>Second</li></ul>"),
+    ).toBe("- First\n- Second");
+    // An empty trailing item (Enter at the end of the list) adds no stray bullet.
+    expect(htmlToFlyerBody("<ul><li>One</li><li><br></li></ul>")).toBe("- One");
+    expect(
+      htmlToFlyerBody("<div>Line one</div><div>Line two</div>"),
+    ).toBe("Line one\nLine two");
+    expect(
+      htmlToFlyerBody('<div><span style="color:#ff0000">Red</span></div>'),
+    ).toBe("{#ff0000}Red{/}");
+  });
+
+  it("shows formatted copy and emits marker text on input", () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <FlyerBodyEditor value={"Hello **world**\n- First"} onChange={onChange} />,
+    );
+    const editor = container.querySelector('[role="textbox"]') as HTMLDivElement;
+
+    expect(editor.querySelector("strong")?.textContent).toBe("world");
+    expect(editor.querySelector("li")?.textContent).toBe("First");
+    expect(editor.textContent).not.toContain("**");
+
+    editor.innerHTML = "<div>Hi <em>there</em></div>";
+    fireEvent.input(editor);
+    expect(onChange).toHaveBeenCalledWith("Hi _there_");
+  });
+
+  it("refuses an edit that exceeds the visible cap", () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <FlyerBodyEditor value="Okay" onChange={onChange} maxLength={5} />,
+    );
+    const editor = container.querySelector('[role="textbox"]') as HTMLDivElement;
+
+    editor.innerHTML = "<div>Too long</div>";
+    fireEvent.input(editor);
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(editor.textContent).toBe("Okay");
+  });
+
+  it("splits a bullet at the caret into a new bullet", () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <FlyerBodyEditor value={"- One\n- Two"} onChange={onChange} />,
+    );
+    const editor = container.querySelector('[role="textbox"]') as HTMLDivElement;
+    const secondBullet = editor.querySelectorAll("li")[1].firstChild!;
+    placeCaret(secondBullet, 1); // "T|wo"
+
+    fireEvent.keyDown(editor, { key: "Enter" });
+
+    expect(
+      Array.from(editor.querySelectorAll("li")).map((li) => li.textContent),
+    ).toEqual(["One", "T", "wo"]);
+    expect(onChange).toHaveBeenLastCalledWith("- One\n- T\n- wo");
+  });
+
+  it("keeps the text in the first bullet when Enter is pressed with the bullet selected", () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <FlyerBodyEditor value="- Hello world" onChange={onChange} />,
+    );
+    const editor = container.querySelector('[role="textbox"]') as HTMLDivElement;
+    const text = editor.querySelector("li")!.firstChild!;
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, 11);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    fireEvent.keyDown(editor, { key: "Enter" });
+
+    // A selected bullet splits at the selection's END: text stays in the
+    // first bullet and a new empty bullet is created for the caret.
+    expect(
+      Array.from(editor.querySelectorAll("li")).map((li) => li.textContent),
+    ).toEqual(["Hello world", ""]);
+    expect(
+      editor.querySelectorAll("li")[1].contains(selection.anchorNode),
+    ).toBe(true);
+  });
+
+  it("adds a third bullet when Enter is pressed at the end of the second bullet", () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <FlyerBodyEditor value={"- One\n- Two"} onChange={onChange} />,
+    );
+    const editor = container.querySelector('[role="textbox"]') as HTMLDivElement;
+    const secondBullet = editor.querySelectorAll("li")[1].firstChild!;
+    placeCaret(secondBullet, 3); // end of the second bullet: "Two|"
+
+    fireEvent.keyDown(editor, { key: "Enter" });
+
+    const items = Array.from(editor.querySelectorAll("li"));
+    expect(items).toHaveLength(3);
+    // The caret lands in the new bullet so typing fills it.
+    const selection = window.getSelection()!;
+    expect(items[2].contains(selection.anchorNode)).toBe(true);
+
+    items[2].textContent = "Three";
+    fireEvent.input(editor);
+    expect(onChange).toHaveBeenLastCalledWith("- One\n- Two\n- Three");
+  });
+
+  it("starts a new bullet from the toolbar instead of toggling the list off", () => {
+    const onChange = vi.fn();
+    const execCommand = vi.fn();
+    const doc = document as unknown as { execCommand?: unknown };
+    doc.execCommand = execCommand;
+    try {
+      const { container, getByRole } = render(
+        <FlyerBodyEditor value={"- Alpha\n- Beta"} onChange={onChange} />,
+      );
+      const editor = container.querySelector('[role="textbox"]') as HTMLDivElement;
+      const secondBullet = editor.querySelectorAll("li")[1].firstChild!;
+      placeCaret(secondBullet, 2); // "Be|ta"
+
+      fireEvent.click(getByRole("button", { name: "Bullet point" }));
+
+      // No toggle-out: the command never reaches the browser's list toggling.
+      expect(execCommand).not.toHaveBeenCalled();
+      expect(
+        Array.from(editor.querySelectorAll("li")).map((li) => li.textContent),
+      ).toEqual(["Alpha", "Be", "ta"]);
+      expect(onChange).toHaveBeenLastCalledWith("- Alpha\n- Be\n- ta");
+    } finally {
+      delete doc.execCommand;
+    }
+  });
+
+  it("splits a long bulletized paragraph without tripping the character limit", () => {
+    const onChange = vi.fn();
+    const body =
+      "Explore your benefits, discover helpful resources, and access plan documents and important contacts whenever you need them.";
+    const { container } = render(
+      <FlyerBodyEditor value={`- ${body}`} onChange={onChange} maxLength={125} />,
+    );
+    const editor = container.querySelector('[role="textbox"]') as HTMLDivElement;
+
+    // Caret right before "discover" in the single bullet.
+    const firstText = editor.querySelector("li")!.firstChild!;
+    placeCaret(firstText, body.indexOf("discover"));
+    fireEvent.keyDown(editor, { key: "Enter" });
+
+    expect(editor.querySelectorAll("li")).toHaveLength(2);
+    expect(onChange).toHaveBeenLastCalledWith(
+      "- Explore your benefits,\n- discover helpful resources, and access plan documents and important contacts whenever you need them.",
+    );
+
+    // Caret right before "access" in the second bullet — bullet markers and
+    // the line break it creates must not count against the 125-char cap.
+    const secondText = editor.querySelectorAll("li")[1].firstChild!;
+    placeCaret(secondText, (secondText.textContent ?? "").indexOf("access"));
+    fireEvent.keyDown(editor, { key: "Enter" });
+
+    expect(editor.querySelectorAll("li")).toHaveLength(3);
+    expect(onChange).toHaveBeenLastCalledWith(
+      "- Explore your benefits,\n- discover helpful resources, and\n- access plan documents and important contacts whenever you need them.",
+    );
+    // Typing at the start of the third bullet is accepted too (still ≤ 125).
+    const thirdText = editor.querySelectorAll("li")[2].firstChild!;
+    placeCaret(thirdText, 0);
+    thirdText.textContent = `x${thirdText.textContent ?? ""}`;
+    fireEvent.input(editor);
+    expect(onChange).toHaveBeenLastCalledWith(
+      "- Explore your benefits,\n- discover helpful resources, and\n- xaccess plan documents and important contacts whenever you need them.",
+    );
+  });
+
+  it("runs the toolbar commands on the editor", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const { container } = render(
+      <FlyerBodyEditor value="Hello world" onChange={onChange} />,
+    );
+    const editor = container.querySelector('[role="textbox"]') as HTMLDivElement;
+    const execCommand = vi.fn(() => {
+      editor.innerHTML = "<div>Hello <strong>world</strong></div>";
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+      return true;
+    });
+    const doc = document as unknown as { execCommand?: unknown };
+    doc.execCommand = execCommand;
+    try {
+      await user.click(screen.getByRole("button", { name: "Bold" }));
+      expect(execCommand).toHaveBeenCalledWith("bold", false);
+      expect(onChange).toHaveBeenCalledWith("Hello **world**");
+    } finally {
+      delete doc.execCommand;
+    }
+  });
+});

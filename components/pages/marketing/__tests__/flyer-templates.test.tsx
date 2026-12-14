@@ -11,6 +11,10 @@ import {
   FLYER_TEMPLATE_CHAR_LIMITS,
   FLYER_TEMPLATES_WITH_HEADER_LOGOS,
   FLYER_TEMPLATES_WITH_HELP_LINE,
+  clampFlyerText,
+  flyerTextLength,
+  toggleFlyerBullets,
+  toggleFlyerMarker,
   FlyerPreview,
   MeetingTemplate1,
   MeetingTemplate2,
@@ -312,6 +316,78 @@ describe("flyer template shared helpers", () => {
     });
   });
 
+  it("counts flyer copy without its formatting markers", () => {
+    expect(flyerTextLength("")).toBe(0);
+    expect(flyerTextLength("**Bold**")).toBe(4);
+    expect(flyerTextLength("_Italic_")).toBe(6);
+    expect(flyerTextLength("{#ff0000}Red{/}")).toBe(3);
+    // A bullet's dash AND its trailing space are markers, and line breaks are
+    // structure — splitting a line into bullets never eats into the limit.
+    expect(flyerTextLength("- Item")).toBe(4);
+    expect(flyerTextLength("One\n- Two")).toBe(6);
+    expect(flyerTextLength("A\nB")).toBe(2);
+    expect(flyerTextLength("Plain")).toBe(5);
+  });
+
+  it("does not charge the limit for bulletizing or splitting a paragraph", () => {
+    const body =
+      "Explore your benefits, discover helpful resources, and access plan documents and important contacts whenever you need them.";
+    const bulletized = `- ${body}`;
+    const split = `- Explore your benefits,\n- discover helpful resources, and access plan documents and important contacts whenever you need them.`;
+    expect(flyerTextLength(bulletized)).toBe(flyerTextLength(body));
+    // Splitting on a word boundary turns the separating space into the line
+    // break, so the split copy can only ever be shorter than the original.
+    expect(flyerTextLength(split)).toBe(flyerTextLength(body) - 1);
+  });
+
+  it("clamps flyer copy without breaking its formatting markers", () => {
+    expect(clampFlyerText("abcdef", 20)).toBe("abcdef");
+    expect(clampFlyerText("abcdef", 3)).toBe("abc");
+    expect(clampFlyerText("**abcdef**", 3)).toBe("**abc**");
+    expect(clampFlyerText("_abcdef_", 3)).toBe("_abc_");
+    expect(clampFlyerText("{#ff0000}abcd{/}", 2)).toBe("{#ff0000}ab{/}");
+    expect(clampFlyerText("- abcdef", 3)).toBe("- abc");
+  });
+
+  it("toggles bold/italic markers around the selection", () => {
+    // Wrapping a selection marks the text and keeps it selected inside them.
+    expect(toggleFlyerMarker("Hello world", 6, 11, "**")).toEqual({
+      value: "Hello **world**",
+      start: 8,
+      end: 13,
+    });
+    // Toggling again unwraps it.
+    expect(toggleFlyerMarker("Hello **world**", 8, 13, "**")).toEqual({
+      value: "Hello world",
+      start: 6,
+      end: 11,
+    });
+    // A collapsed caret parks itself between the markers.
+    expect(toggleFlyerMarker("Hi", 2, 2, "_")).toEqual({
+      value: "Hi__",
+      start: 3,
+      end: 3,
+    });
+    expect(toggleFlyerMarker("Hi", 2, 2, "**")).toEqual({
+      value: "Hi****",
+      start: 4,
+      end: 4,
+    });
+  });
+
+  it("toggles a bullet on every line the selection touches", () => {
+    expect(toggleFlyerBullets("One\nTwo", 0, 7)).toEqual({
+      value: "- One\n- Two",
+      start: 0,
+      end: 11,
+    });
+    expect(toggleFlyerBullets("- One\n- Two", 0, 11)).toEqual({
+      value: "One\nTwo",
+      start: 0,
+      end: 7,
+    });
+  });
+
   it("declares the templates whose header band takes extra logos", () => {
     // These render `AdditionalLogo` beside the plan sponsor's mark, so the
     // editor can offer the "Additional header logos" section for them.
@@ -351,6 +427,13 @@ describe("flyer template shared helpers", () => {
 
     expect(content).toBe("Plain headline");
     expect(html).toBe("Plain headline");
+  });
+
+  it("renders italic markers as an italic tspan", () => {
+    expect(renderFormatted("Try _this_ today")).toEqual({
+      html: 'Try <tspan font-style="italic">this</tspan> today',
+      content: "Try this today",
+    });
   });
 
   it("renders bold markers as a bold tspan", () => {
@@ -590,6 +673,20 @@ describe("TopicalTemplate1", () => {
         'image[href="/create-flyer-images/topical/template_05/hero.jpg"]',
       ),
     ).toBeInTheDocument();
+  });
+
+  it("prints a line that starts with a dash as a bullet point", () => {
+    const { container } = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        body={"- First tip\n- Second tip"}
+      />,
+    );
+
+    expect(container.textContent).toContain("\u2022 First tip");
+    expect(container.textContent).toContain("\u2022 Second tip");
+    expect(container.textContent).not.toContain("- First tip");
   });
 
   it("only shows the header divider once additional logos are supplied", () => {

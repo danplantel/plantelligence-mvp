@@ -102,6 +102,59 @@ vi.mock("../flyer-templates", () => ({
     "MeetingTemplate2",
     "MeetingTemplate3",
   ],
+  // Mirrors the real helpers: formatting markers (`**`, `*…*`, `{#hex}…{/}`, a
+  // bullet's leading `-`) are not counted as content.
+  flyerTextLength: (text: string) =>
+    text
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/_([^_]+)_/g, "$1")
+      .replace(/\{#[0-9a-fA-F]{6}\}|\{\/\}/g, "")
+      .replace(/^-\s+/gm, "")
+      .replace(/\n/g, "").length,
+  clampFlyerText: (text: string, max: number) => text.slice(0, max),
+  toggleFlyerMarker: (value: string, start: number, end: number, marker: string) => {
+    const before = value.slice(0, start);
+    const selected = value.slice(start, end);
+    const after = value.slice(end);
+    if (
+      selected.length >= marker.length * 2 &&
+      selected.startsWith(marker) &&
+      selected.endsWith(marker)
+    ) {
+      const inner = selected.slice(marker.length, selected.length - marker.length);
+      return { value: before + inner + after, start, end: start + inner.length };
+    }
+    if (start === end) {
+      return {
+        value: before + marker + marker + after,
+        start: start + marker.length,
+        end: start + marker.length,
+      };
+    }
+    return {
+      value: before + marker + selected + marker + after,
+      start: start + marker.length,
+      end: end + marker.length,
+    };
+  },
+  toggleFlyerBullets: (value: string, start: number, end: number) => {
+    const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+    const rawEnd = value.indexOf("\n", end);
+    const lineEnd = rawEnd === -1 ? value.length : rawEnd;
+    const lines = value.slice(lineStart, lineEnd).split("\n");
+    const allBulleted = lines.every((line) => line.trim() === "" || /^(\s*)-\s/.test(line));
+    const nextLines = lines.map((line) => {
+      if (line.trim() === "") return line;
+      if (allBulleted) return line.replace(/^(\s*)-\s/, "$1");
+      return /^(\s*)-\s/.test(line) ? line : `- ${line}`;
+    });
+    const nextBlock = nextLines.join("\n");
+    return {
+      value: value.slice(0, lineStart) + nextBlock + value.slice(lineEnd),
+      start: lineStart,
+      end: lineStart + nextBlock.length,
+    };
+  },
 }));
 
 vi.mock("@/components/ui/dialog", () => ({
@@ -452,7 +505,7 @@ describe("MarketingAssetModal", () => {
     // The header sits outside the scrolling pane, so it never scrolls away.
     expect(stepperRow.closest(".overflow-y-auto")).toBeNull();
     // Meeting flyers cap their copy (and so show counters per template).
-    expect(document.querySelector("#headline")?.getAttribute("maxlength")).toBe("44");
+    expect(screen.getByText(/\/44$/)).toBeInTheDocument();
     // The footer phone is prefilled and formatted as it is typed.
     expect(screen.getByDisplayValue("(877) 757-3263")).toBeInTheDocument();
     // One Back button for the whole step, and it lives in that header.
@@ -1037,7 +1090,7 @@ describe("MarketingAssetModal", () => {
     expect(screen.getByRole("button", { name: /Save Portal Notice/ })).toBeInTheDocument();
   });
 
-  it("applies TopicalTemplate1 character limits to the flyer fields", async () => {
+  it("caps flyer fields on their visible text, ignoring formatting markers", async () => {
     const user = userEvent.setup();
     renderModal();
 
@@ -1045,10 +1098,29 @@ describe("MarketingAssetModal", () => {
     await user.click(screen.getByText("Next"));
     await user.click(screen.getByText("All Your Benefits, One Place"));
 
-    expect(document.getElementById("headline")).toHaveAttribute("maxLength", "30");
-    expect(document.getElementById("subtitle")).toHaveAttribute("maxLength", "30");
-    expect(document.getElementById("body")).toHaveAttribute("maxLength", "125");
+    // The capped fields enforce the limit themselves so markers can never push
+    // otherwise-valid copy out of the field.
+    expect(document.getElementById("headline")?.getAttribute("maxlength")).toBeNull();
+    expect(document.getElementById("subtitle")?.getAttribute("maxlength")).toBeNull();
     expect(document.getElementById("disclaimer")).toHaveAttribute("maxLength", "425");
+
+    const body = document.getElementById("body") as HTMLDivElement;
+    expect(body.getAttribute("contenteditable")).toBe("true");
+
+    body.innerHTML = `<div><strong>${"a".repeat(29)}</strong></div>`;
+    fireEvent.input(body);
+    expect(screen.getByText("29/125")).toBeInTheDocument();
+
+    // A bullet list is a marker, not content.
+    body.innerHTML = `<ul><li>${"a".repeat(20)}</li></ul>`;
+    fireEvent.input(body);
+    expect(screen.getByText("20/125")).toBeInTheDocument();
+
+    // Over the visible cap is refused outright and the editor is restored.
+    body.innerHTML = `<div>${"b".repeat(126)}</div>`;
+    fireEvent.input(body);
+    expect(body.textContent).toContain("a".repeat(20));
+    expect(screen.getByText("20/125")).toBeInTheDocument();
   });
 
   it("closes from Cancel", async () => {
@@ -1435,6 +1507,57 @@ describe("MarketingAssetModal", () => {
     expect(
       screen.queryByRole("button", { name: "Full view" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows bold, italic and bullet formatting in the body editor", async () => {
+    const user = userEvent.setup();
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-11",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Open Enrollment",
+        body: "Hello **world**\n_This_ line\n- First",
+        data: {
+          flyerTemplate: "TopicalTemplate1",
+          flyerCategory: "Retirement",
+          flyerSubtitle: "Subtitle",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+
+    const body = document.getElementById("body") as HTMLDivElement;
+    // Real formatting in the editor, not raw markers.
+    expect(body.querySelector("strong")?.textContent).toBe("world");
+    expect(body.querySelector("em")?.textContent).toBe("This");
+    expect(body.querySelector("li")?.textContent).toBe("First");
+    expect(body.textContent).not.toContain("**");
+    expect(body.textContent).not.toContain("_This_");
+    expect(body.textContent).not.toContain("- First");
+
+    // Editor edits serialize back to marker text for the limit counter.
+    body.innerHTML = "<div>Hi <em>there</em></div>";
+    fireEvent.input(body);
+    expect(screen.getByText("8/125")).toBeInTheDocument();
+
+    // The toolbar commands apply to the edit surface itself.
+    const execCommand = vi.fn(() => {
+      body.innerHTML = "<div>Hi <strong>there</strong></div>";
+      body.dispatchEvent(new Event("input", { bubbles: true }));
+      return true;
+    });
+    const doc = document as unknown as { execCommand?: unknown };
+    doc.execCommand = execCommand;
+    try {
+      await user.click(screen.getByRole("button", { name: "Bold" }));
+      expect(execCommand).toHaveBeenCalledWith("bold", false);
+      expect(body.querySelector("strong")?.textContent).toBe("there");
+    } finally {
+      delete doc.execCommand;
+    }
   });
 
   it("widens the desktop preview by folding the form away", async () => {

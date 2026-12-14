@@ -1,0 +1,555 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Bold, Italic, List } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { flyerTextLength } from "./flyer-templates";
+
+/** Escape the characters HTML treats as markup. */
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&")
+    .replace(/</g, "<")
+    .replace(/>/g, ">")
+    .replace(/"/g, "\u0022");
+}
+
+/** Render the inline markers (`**bold**`, `_italic_`, `{#hex}…{/}`) as HTML. */
+function inlineToHtml(line: string): string {
+  const escaped = escapeHtml(line);
+  return escaped
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/_([^_]+)_/g, "<em>$1</em>")
+    .replace(/\{#([0-9a-fA-F]{6})\}([^{]*)\{\/\}/g, '<span style="color:#$1">$2</span>');
+}
+
+/**
+ * Convert the marker text the flyer renders from into the rich HTML the editor
+ * shows: `**bold**` becomes `<strong>`, `_italic_` becomes `<em>`, and `- `
+ * lines become a `<ul><li>…</li></ul>` list.
+ */
+export function flyerBodyToHtml(markers: string): string {
+  const text = (markers || "").replace(/\r\n/g, "\n");
+  if (!text) return "";
+  const lines = text.split("\n");
+  const blocks: string[] = [];
+  let listItems: string[] = [];
+  const flushList = () => {
+    if (listItems.length === 0) return;
+    blocks.push(`<ul>${listItems.map((item) => `<li>${item}</li>`).join("")}</ul>`);
+    listItems = [];
+  };
+  for (const line of lines) {
+    const bullet = line.match(/^\s*-\s+(.*)$/);
+    if (bullet) {
+      listItems.push(inlineToHtml(bullet[1]));
+      continue;
+    }
+    flushList();
+    const html = inlineToHtml(line);
+    blocks.push(`<div>${html || "<br>"}</div>`);
+  }
+  flushList();
+  return blocks.join("");
+}
+
+/** Toggle the marker around inline children, dropping empty wrappers. */
+function wrapMarker(inner: string, marker: string): string {
+  return inner ? `${marker}${inner}${marker}` : "";
+}
+
+/** Serialize the inline children of a node back to marker text. */
+function inlineFromNode(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
+  if (node.nodeType !== Node.ELEMENT_NODE) return "";
+  const el = node as HTMLElement;
+  const tag = el.tagName.toLowerCase();
+  if (tag === "br") return "\n";
+  let inner = "";
+  for (const child of Array.from(el.childNodes)) inner += inlineFromNode(child);
+  if (tag === "strong" || tag === "b") return wrapMarker(inner, "**");
+  if (tag === "em" || tag === "i") return wrapMarker(inner, "_");
+  if (tag === "ul" || tag === "ol") return listLines(el).join("\n");
+  if (tag === "li") return inner;
+  // A block nested inside a line (browsers wrap Enter-created lines in a div)
+  // is a line break, so bullet items split into one bullet per line.
+  if (tag === "div" || tag === "p") return inner ? `\n${inner}` : "\n";
+  if (tag === "span") {
+    const color = el.style.color || "";
+    const hex = color.startsWith("rgb")
+      ? color
+          .match(/\d+/g)
+          ?.slice(0, 3)
+          .map((n) => Number(n).toString(16).padStart(2, "0"))
+          .join("")
+      : color.replace(/^#/, "");
+    if (hex && /^[0-9a-fA-F]{6}$/.test(hex)) {
+      return `{#${hex}}${inner}{/}`;
+    }
+  }
+  return inner;
+}
+
+/**
+ * Turn a `<ul>`/`<ol>` into `- ` marker lines. Every line inside an item gets
+ * its own bullet — so pressing Enter inside a bulleted line keeps the next
+ * line bulleted instead of folding it into the first item.
+ */
+function listLines(list: Element): string[] {
+  const lines: string[] = [];
+  for (const li of Array.from(list.children)) {
+    const segments = inlineFromNode(li)
+      .split("\n")
+      .map((segment) => segment.trim())
+      .filter((segment) => segment.length > 0);
+    for (const segment of segments) lines.push(`- ${segment}`);
+  }
+  return lines;
+}
+
+/**
+ * Convert the editor's HTML back to the marker text the flyer prints. This is
+ * the inverse of {@link flyerBodyToHtml}: blocks become newline-separated
+ * lines, lists become `- ` lines, and inline wrappers become their markers.
+ */
+export function htmlToFlyerBody(html: string): string {
+  if (!html) return "";
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
+  const lines: string[] = [];
+  /** Inline content (text, <b>, <i>, <span>…) collected into the current line. */
+  let current = "";
+  const flush = () => {
+    lines.push(current.trim() === "" ? "" : current);
+    current = "";
+  };
+  for (const child of Array.from(doc.body.childNodes)) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      current += child.textContent ?? "";
+      continue;
+    }
+    if (child.nodeType !== Node.ELEMENT_NODE) continue;
+    const el = child as HTMLElement;
+    const tag = el.tagName.toLowerCase();
+    if (tag === "ul" || tag === "ol") {
+      if (current !== "") flush();
+      lines.push(...listLines(el));
+      continue;
+    }
+    if (tag === "div" || tag === "p") {
+      if (current !== "") flush();
+      // A line holding only <br> is an intentional blank line.
+      const onlyBreak =
+        el.childNodes.length === 1 && el.firstChild?.nodeName.toLowerCase() === "br";
+      const content = onlyBreak
+        ? ""
+        : inlineFromNode(el).replace(/^\n+/, "").replace(/\n+$/, "");
+      lines.push(content.trim() === "" ? "" : content);
+      continue;
+    }
+    if (tag === "br") {
+      flush();
+      continue;
+    }
+    // Inline element at the top level belongs to the current line.
+    current += inlineFromNode(el);
+  }
+  if (current !== "") flush();
+  // Drop the trailing blank lines browsers leave behind after a newline.
+  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  return lines.join("\n");
+}
+
+export interface FlyerBodyEditorProps {
+  id?: string;
+  value: string;
+  onChange: (next: string) => void;
+  /** Visible-character cap (formatting markers are not counted). */
+  maxLength?: number;
+  placeholder?: string;
+  className?: string;
+}
+
+/**
+ * WYSIWYG editor for the flyer body. The advisor sees real bold, italic and
+ * bullet lists, while the value stays in the marker text the flyer templates
+ * render (`**bold**`, `_italic_`, `- ` bullets) so saved flyers and the PDF
+ * pipeline need no changes.
+ */
+export function FlyerBodyEditor({
+  id,
+  value,
+  onChange,
+  maxLength,
+  placeholder,
+  className,
+}: FlyerBodyEditorProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  /** The last marker value mirrored into (or read out of) the DOM. */
+  const lastValueRef = useRef<string | null>(null);
+  const [state, setState] = useState({ bold: false, italic: false, bullet: false });
+
+  /**
+   * Text-content offsets of the current selection inside the editor. Browsers
+   * can collapse the caret to the start of the content after a formatting
+   * command (Chrome does this for `insertUnorderedList`), so we measure the
+   * selection before the command and put it back afterward.
+   */
+  const selectionTextRange = (el: HTMLElement): [number, number] | null => {
+    const sel = typeof window !== "undefined" ? window.getSelection() : null;
+    if (!sel || sel.rangeCount === 0) return null;
+    const range = sel.getRangeAt(0);
+    if (!el.contains(range.startContainer) || !el.contains(range.endContainer)) {
+      return null;
+    }
+    const measure = (container: Node, offset: number) => {
+      const pre = document.createRange();
+      pre.selectNodeContents(el);
+      pre.setEnd(container, offset);
+      return pre.toString().length;
+    };
+    return [
+      measure(range.startContainer, range.startOffset),
+      measure(range.endContainer, range.endOffset),
+    ];
+  };
+
+  /** Put the selection back at text offsets inside the editor. */
+  const restoreTextRange = (el: HTMLElement, start: number, end: number): void => {
+    const sel = typeof window !== "undefined" ? window.getSelection() : null;
+    if (!sel) return;
+    const locate = (offset: number): { node: Node; offset: number } => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let remaining = offset;
+      let last: Node | null = null;
+      let node = walker.nextNode();
+      while (node) {
+        const len = node.textContent?.length ?? 0;
+        if (remaining <= len) return { node, offset: remaining };
+        remaining -= len;
+        last = node;
+        node = walker.nextNode();
+      }
+      if (last) {
+        return { node: last, offset: last.textContent?.length ?? 0 };
+      }
+      return { node: el, offset: 0 };
+    };
+    const from = locate(start);
+    const to = locate(end);
+    const range = document.createRange();
+    range.setStart(from.node, from.offset);
+    range.setEnd(to.node, to.offset);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  };
+
+  // Mirror external changes (template switches, language swaps) into the DOM.
+  // If the DOM already matches (e.g. after our own edit), leave it — and if the
+  // content really must be replaced while focused, keep the caret where it was
+  // instead of letting the browser reset it to the start of the first line.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (lastValueRef.current === value) return;
+    if (htmlToFlyerBody(el.innerHTML) === value) {
+      lastValueRef.current = value;
+      return;
+    }
+    // While the advisor is typing, the DOM is the source of truth — replacing
+    // the content on a re-render would reset the caret to the first bullet.
+    // External changes (template/language switches) happen after the editor
+    // has lost focus, so they still apply below.
+    if (typeof document !== "undefined" && document.activeElement === el) {
+      return;
+    }
+    const saved =
+      typeof document !== "undefined" && document.activeElement === el
+        ? selectionTextRange(el)
+        : null;
+    el.innerHTML = flyerBodyToHtml(value);
+    lastValueRef.current = value;
+    if (saved) restoreTextRange(el, saved[0], saved[1]);
+  }, [value]);
+
+  const refreshToolbarState = () => {
+    if (typeof document.queryCommandState !== "function") return;
+    try {
+      setState({
+        bold: document.queryCommandState("bold"),
+        italic: document.queryCommandState("italic"),
+        bullet: document.queryCommandState("insertUnorderedList"),
+      });
+    } catch {
+      // Some engines refuse the query outside an editable selection.
+    }
+  };
+
+  const emit = () => {
+    const el = ref.current;
+    if (!el) return;
+    const next = htmlToFlyerBody(el.innerHTML);
+    if (maxLength != null && flyerTextLength(next) > maxLength) {
+      // Refuse the edit: restore the last accepted content and put the caret
+      // back where the advisor was typing — replacing innerHTML alone drops it
+      // to the start of the first line.
+      const caret = selectionTextRange(el);
+      el.innerHTML = flyerBodyToHtml(lastValueRef.current ?? "");
+      if (caret) restoreTextRange(el, caret[0], caret[0]);
+      return;
+    }
+    lastValueRef.current = next;
+    onChange(next);
+    refreshToolbarState();
+  };
+
+  /** Is the current selection anchored inside the editor? */
+  const selectionInEditor = (el: HTMLElement): boolean => {
+    const sel = typeof window !== "undefined" ? window.getSelection() : null;
+    if (!sel || sel.rangeCount === 0) return false;
+    const node = sel.getRangeAt(0).startContainer;
+    const target =
+      node.nodeType === Node.TEXT_NODE ? node.parentNode : node;
+    return !!target && el.contains(target);
+  };
+
+  /** The bullet item holding the current selection (null when not in a list). */
+  const selectionBullet = (): { li: HTMLLIElement; range: Range } | null => {
+    const el = ref.current;
+    const sel = typeof window !== "undefined" ? window.getSelection() : null;
+    if (!el || !sel || sel.rangeCount === 0) return null;
+    const range = sel.getRangeAt(0);
+    // Browsers anchor the caret on text nodes, elements, or the list itself —
+    // try the range, then both selection endpoints, then the list child.
+    for (const node of [range.startContainer, sel.anchorNode, sel.focusNode]) {
+      if (!node) continue;
+      const holder =
+        node.nodeType === Node.ELEMENT_NODE
+          ? (node as HTMLElement)
+          : node.parentElement;
+      const li = holder?.closest("li");
+      if (li && el.contains(li)) return { li, range };
+    }
+    const start = range.startContainer;
+    if (start.nodeType === Node.ELEMENT_NODE) {
+      const container = start as HTMLElement;
+      if (container.tagName === "UL" || container.tagName === "OL") {
+        const index = Math.max(
+          0,
+          Math.min(range.startOffset, container.children.length - 1),
+        );
+        const li = container.children[index] as HTMLLIElement | undefined;
+        if (li && li.tagName === "LI") return { li, range };
+      }
+    }
+    return null;
+  };
+
+  /**
+   * Inside a bullet item, Enter (or the Bullet point button) ALWAYS starts a
+   * new bullet at the caret — splitting the item and placing the caret in the
+   * new bullet. It never toggles the list off (which is what used to bounce the
+   * caret back to the first bullet). A non-collapsed selection splits at its
+   * END, so "select all → bullet → Enter" keeps the text in the first bullet and
+   * creates an empty second bullet. Selecting a whole item with the toolbar
+   * button still toggles the bullet off.
+   */
+  const splitBulletAtCaret = (mode: "split" | "enter"): boolean => {
+    const el = ref.current;
+    const sel = typeof window !== "undefined" ? window.getSelection() : null;
+    if (!el || !sel) return false;
+    const found = selectionBullet();
+    if (!found) return false;
+    const { li, range } = found;
+
+    const itemText = (li.textContent ?? "").trim();
+    // Selecting a whole item from the toolbar keeps the toggle-off behaviour.
+    if (
+      mode === "split" &&
+      !range.collapsed &&
+      itemText.length > 0 &&
+      sel.toString().trim() === itemText
+    ) {
+      return false;
+    }
+
+    const liveItems = Array.from(el.querySelectorAll("li"));
+    const liIndex = liveItems.indexOf(li);
+    if (liIndex < 0) return false;
+
+    // Split at the END of the selection (or the caret for a plain caret),
+    // measured as a character offset inside the bullet item.
+    const splitAt = range.cloneRange();
+    splitAt.collapse(false);
+    let offsetInLi = (li.textContent ?? "").length;
+    if (li.contains(splitAt.startContainer)) {
+      const pre = document.createRange();
+      pre.selectNodeContents(li);
+      pre.setEnd(splitAt.startContainer, splitAt.startOffset);
+      offsetInLi = pre.toString().length;
+    }
+
+    // Do the surgery on a CLONE, then swap the whole editor content and re-place
+    // the caret. Browser range extraction can leave the live selection in a
+    // strange state when the split crosses text/element boundaries (Chrome then
+    // dropped the caret to the top of the content) — doing it off-document keeps
+    // the live DOM and selection untouched until the replacement is ready.
+    const clone = el.cloneNode(true) as HTMLElement;
+    const cloneLi = clone.querySelectorAll("li")[liIndex] as HTMLLIElement | undefined;
+    if (!cloneLi) return false;
+
+    // Locate the split offset inside the clone's bullet item.
+    let splitNode: Node = cloneLi;
+    let splitOffset = cloneLi.childNodes.length;
+    {
+      const walker = document.createTreeWalker(cloneLi, NodeFilter.SHOW_TEXT);
+      let remaining = offsetInLi;
+      let lastText: Node | null = null;
+      let textNode = walker.nextNode();
+      while (textNode) {
+        const len = textNode.textContent?.length ?? 0;
+        if (remaining <= len) {
+          splitNode = textNode;
+          splitOffset = remaining;
+          break;
+        }
+        remaining -= len;
+        lastText = textNode;
+        textNode = walker.nextNode();
+      }
+      if (textNode === null && lastText) {
+        splitNode = lastText;
+        splitOffset = lastText.textContent?.length ?? 0;
+      }
+    }
+
+    const tailRange = document.createRange();
+    tailRange.setStart(splitNode, splitOffset);
+    tailRange.setEnd(cloneLi, cloneLi.childNodes.length);
+    const tail = tailRange.extractContents();
+    const newLi = document.createElement("li");
+    if ((tail.textContent ?? "") === "" && !tail.querySelector("br")) {
+      newLi.appendChild(document.createElement("br"));
+    } else {
+      newLi.appendChild(tail);
+    }
+    cloneLi.after(newLi);
+    if ((cloneLi.textContent ?? "").trim() === "" && !cloneLi.querySelector("br")) {
+      cloneLi.appendChild(document.createElement("br"));
+    }
+
+    // Swap the content, then park the caret at the start of the new bullet.
+    el.innerHTML = clone.innerHTML;
+    const liveNewLi = el.querySelectorAll("li")[liIndex + 1] as HTMLLIElement | undefined;
+    const liveSelection = window.getSelection();
+    if (liveNewLi && liveSelection) {
+      const caret = document.createRange();
+      caret.setStart(liveNewLi, 0);
+      caret.collapse(true);
+      liveSelection.removeAllRanges();
+      liveSelection.addRange(caret);
+    }
+    return true;
+  };
+
+  const run = (command: "bold" | "italic" | "insertUnorderedList") => {
+    const el = ref.current;
+    if (!el) return;
+    // Split an existing bullet BEFORE any focus change, so the caret inside the
+    // item is never lost.
+    if (command === "insertUnorderedList" && splitBulletAtCaret("split")) {
+      emit();
+      return;
+    }
+    if (!selectionInEditor(el)) {
+      // Refocusing a contenteditable can drop the caret at the very start of
+      // the content (the first bullet) — park it at the end instead.
+      el.focus();
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      range.collapse(false);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    }
+    if (typeof document.execCommand === "function") {
+      const saved = selectionTextRange(el);
+      document.execCommand(command, false);
+      // The list command collapses the caret to the first item; bold/italic can
+      // lose the selection. Restore what the advisor had selected.
+      if (saved) restoreTextRange(el, saved[0], saved[1]);
+      emit();
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Enter" || e.shiftKey) return;
+    // Only intercept when the caret really sits in a bullet; anything else
+    // keeps the browser's normal newline behaviour.
+    if (!selectionBullet()) return;
+    // Prevent the browser's own Enter BEFORE touching the DOM, so it can never
+    // run on a half-mutated list and throw the caret back to the first bullet.
+    e.preventDefault();
+    if (splitBulletAtCaret("enter")) emit();
+  };
+
+  const tools = [
+    { command: "insertUnorderedList" as const, label: "Bullet point", Icon: List, active: state.bullet },
+    { command: "italic" as const, label: "Italic", Icon: Italic, active: state.italic },
+    { command: "bold" as const, label: "Bold", Icon: Bold, active: state.bold },
+  ];
+
+  return (
+    <div className="space-y-1.5">
+      <div className="relative">
+        <div
+          id={id}
+          ref={ref}
+          role="textbox"
+          aria-multiline="true"
+          aria-label="Body text"
+          contentEditable
+          suppressContentEditableWarning
+          onInput={emit}
+          onKeyDown={handleKeyDown}
+          onKeyUp={refreshToolbarState}
+          onMouseUp={refreshToolbarState}
+          className={cn(
+            "min-h-[104px] w-full rounded-md border border-input bg-white px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring dark:bg-gray-800 [&_ul]:list-disc [&_ul]:pl-5 [&_li]:my-0.5",
+            className,
+          )}
+        />
+        {!value && placeholder && (
+          <span className="pointer-events-none absolute left-3 top-2 text-sm text-muted-foreground">
+            {placeholder}
+          </span>
+        )}
+      </div>
+      {/* Toolbar — applies real formatting inside the editor (Discord/Slack-style).
+          `onMouseDown` prevents the editor selection from collapsing on click. */}
+      <div className="flex flex-wrap items-center gap-1">
+        {tools.map(({ command, label, Icon, active }) => (
+          <button
+            key={command}
+            type="button"
+            aria-label={label}
+            aria-pressed={active}
+            title={label}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => run(command)}
+            className={cn(
+              "flex h-7 w-7 items-center justify-center rounded-md border transition-colors",
+              active
+                ? "border-[var(--accent-blue)] bg-[var(--accent-blue)]/10 text-[var(--accent-blue)]"
+                : "border-gray-200 text-gray-600 hover:border-[var(--accent-blue)] hover:text-[var(--accent-blue)] dark:border-gray-700 dark:text-gray-300",
+            )}
+          >
+            <Icon className="h-3.5 w-3.5" />
+          </button>
+        ))}
+        <span className="ml-1 text-[11px] text-muted-foreground">
+          Select text, then format it — click again to remove the formatting.
+        </span>
+      </div>
+    </div>
+  );
+}
