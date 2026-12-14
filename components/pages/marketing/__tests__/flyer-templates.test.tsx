@@ -129,6 +129,33 @@ describe("flyer theme", () => {
     expect(plainLines.at(-1)).toHaveAttribute("fill", "#ce8c2b");
   });
 
+  it("paints the TopicalTemplate1 subtitle with the flyer theme colour", () => {
+    const branded = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        flyerSubtitle="Retirement · Health"
+        accentColor="#123456"
+      />,
+    );
+    expect(
+      branded.container.querySelector('text[fill="#123456"]')?.textContent,
+    ).toBe("Retirement · Health");
+    branded.unmount();
+
+    // Light and Dark pass no accent, so the subtitle keeps the template gold.
+    const plain = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        flyerSubtitle="Retirement · Health"
+      />,
+    );
+    expect(
+      plain.container.querySelector('text[fill="#ce8c2b"]')?.textContent,
+    ).toBe("Retirement · Health");
+  });
+
   it("recolours a meeting template's headline accent too", () => {
     const { container } = render(
       <MeetingTemplate3

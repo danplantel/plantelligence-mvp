@@ -1897,9 +1897,10 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
         </text>
       )}
 
-      {/* Category / benefit line */}
+      {/* Category / benefit line — wears the flyer theme colour (the same
+          accent as the headline's coloured line, or the template gold). */}
       {subtitleText && (
-        <text x="68" y="481" fill={NAVY} fontSize="16" fontWeight="500" fontFamily="'Poppins', 'Helvetica Neue', Arial, sans-serif">
+        <text x="68" y="481" fill={GOLD} fontSize="16" fontWeight="500" fontFamily="'Poppins', 'Helvetica Neue', Arial, sans-serif">
           {subtitleText}
         </text>
       )}
