@@ -383,10 +383,9 @@ export function BenefitsListPage({
   /**
    * Restore the plan this page was last on.
    *
-   * Precedence: this module's own last pick → a plan touched anywhere (the shared MRU) →
-   * the first selectable plan. The per-module key is the one the picker itself persists,
-   * so coming back to Benefits restores the plan you were working on rather than whichever
-   * plan another module touched most recently.
+   * Precedence: the dashboard-wide selection (shared across every page) → the shared MRU →
+   * the first selectable plan. `getLastPlanId` also falls back to this module's legacy key
+   * when no shared selection exists yet.
    */
   useEffect(() => {
     if (selectedPlanId || selectablePlans.length === 0) return;

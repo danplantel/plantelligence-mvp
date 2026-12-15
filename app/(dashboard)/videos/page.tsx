@@ -23,10 +23,15 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import {
+  getLastPlanId,
+  persistPlanSelection,
+} from "@/lib/plan-selector-storage";
 
 type PlanOption = {
   id: string;
   name: string;
+  clientId?: string; // Client record id (matches the other dashboard pickers)
   videoIds: string[];
   allPlanIds?: string[]; // All plan IDs for this client
 };
@@ -159,6 +164,8 @@ export default function ContentLibraryPage() {
   const [planOptions, setPlanOptions] =
     useState<PlanOption[]>(DEFAULT_PLAN_OPTIONS);
   const [isFetchingPlans, setIsFetchingPlans] = useState(false);
+  const [hasLoadedPlans, setHasLoadedPlans] = useState(false);
+  const restoredVideoPlanRef = useRef(false);
   const [summaryVideos, setSummaryVideos] = useState<PlanVideo[]>([]);
   const [isCheckingVideos, setIsCheckingVideos] = useState(false);
   // Track videos that are currently being checked to avoid duplicate checks
@@ -464,6 +471,7 @@ export default function ContentLibraryPage() {
 
             return {
               id: String(planId), // Use first plan ID as the main ID for selection
+              clientId: String(client.id || planId),
               name: client.companyName || "Unnamed Plan",
               videoIds:
                 clientPlans.length > 0
@@ -560,6 +568,7 @@ export default function ContentLibraryPage() {
       } finally {
         if (isMounted) {
           setIsFetchingPlans(false);
+          setHasLoadedPlans(true);
         }
       }
     };
@@ -765,6 +774,31 @@ export default function ContentLibraryPage() {
     }
   }, [planOptions, selectedPlan]);
 
+  // Cross-page plan selection: once the real plans arrive, restore the plan
+  // chosen on any other dashboard page (matching by plan id, client id, or any
+  // of the client's plan ids).
+  useEffect(() => {
+    if (restoredVideoPlanRef.current || !hasLoadedPlans) return;
+    restoredVideoPlanRef.current = true;
+    if (selectedPlan !== "all") return;
+    const stored = getLastPlanId("video");
+    if (!stored) return;
+    const match = planOptions.find(
+      (plan) =>
+        plan.id === stored ||
+        plan.clientId === stored ||
+        (plan.allPlanIds?.includes(stored) ?? false),
+    );
+    if (match) setSelectedPlan(match.id);
+  }, [hasLoadedPlans, planOptions, selectedPlan]);
+
+  const handlePlanSelectionChange = (planId: string) => {
+    setSelectedPlan(planId);
+    if (planId === "all") return;
+    const option = planOptions.find((plan) => plan.id === planId);
+    persistPlanSelection("video", option?.clientId || option?.id || planId);
+  };
+
   // Check video for selected plan when plan changes
   useEffect(() => {
 
@@ -950,7 +984,7 @@ export default function ContentLibraryPage() {
                 ))}
               </SelectContent>
             </Select>
-            <Select value={selectedPlan} onValueChange={setSelectedPlan}>
+            <Select value={selectedPlan} onValueChange={handlePlanSelectionChange}>
               <SelectTrigger
                 className="w-48"
                 aria-busy={isFetchingPlans ? "true" : undefined}

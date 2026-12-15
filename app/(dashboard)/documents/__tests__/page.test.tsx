@@ -486,6 +486,35 @@ describe("Documents page shell", () => {
     );
   });
 
+  it("restores a plan selected on another dashboard page", async () => {
+    localStorage.setItem("lastSelectedPlanId", PLAN_2_ID);
+
+    render(<DocumentsPage />);
+
+    await waitFor(() =>
+      expect(
+        docListCalls().some(([url]) =>
+          String(url).includes(`clientId=${PLAN_2_ID}`),
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("prefers the shared selection over this module's older key", async () => {
+    localStorage.setItem("lastPlanId_documents", PLAN_ID);
+    localStorage.setItem("lastSelectedPlanId", PLAN_2_ID);
+
+    render(<DocumentsPage />);
+
+    await waitFor(() =>
+      expect(
+        docListCalls().some(([url]) =>
+          String(url).includes(`clientId=${PLAN_2_ID}`),
+        ),
+      ).toBe(true),
+    );
+  });
+
   it("selects the URL plan and persists the selection", async () => {
     await renderReady([]);
 

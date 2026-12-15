@@ -4,7 +4,7 @@ This document is the test inventory for the Documents surface: the page at [`app
 
 ## Summary
 
-- **Unit tests:** 305 passing in 16 files
+- **Unit tests:** 342 passing in 18 files
 - **Runner:** Vitest + React Testing Library + jsdom
 - **E2E:** 3 journeys in [`e2e/documents.spec.ts`](../../e2e/documents.spec.ts), gated by environment variables
 
@@ -13,7 +13,7 @@ This document is the test inventory for the Documents surface: the page at [`app
 Documents-only commands:
 
 ```bash
-pnpm test:documents           # all Documents unit suites (16 files, 305 tests)
+pnpm test:documents           # all Documents unit suites (18 files, 342 tests)
 pnpm test:documents:watch     # Documents unit tests in watch mode
 pnpm test:documents:coverage  # Documents unit tests + V8 coverage
 ```
@@ -51,8 +51,8 @@ Without those variables the tests skip cleanly.
 
 | # | Suite | Tests | Focus |
 | - | ----- | ----: | ----- |
-| 1 | `app/(dashboard)/documents/__tests__/page.test.tsx` | 68 | Plan picker/sticky selection, URL and company deep links, brute-force fetches, alerts, list/cards/calendar/preview, filters, upload guard, delete, preview/download/edit, order persistence, page edge cases |
-| 2 | `app/api/documents/__tests__/routes.test.ts` | 73 | All nine document API handlers: list/create/patch/delete/view, batch, client-scoped list, expiring, reorder |
+| 1 | `app/(dashboard)/documents/__tests__/page.test.tsx` | 71 | Plan picker/shared sticky selection, URL and company deep links, brute-force fetches, alerts, list/cards/calendar/preview, filters, upload guard, delete, preview/download/edit, order persistence, page edge cases |
+| 2 | `app/api/documents/__tests__/routes.test.ts` | 75 | All nine document API handlers: list/create/patch/delete/view, batch, client-scoped list, expiring, reorder |
 | 3 | `components/pages/documents/components/__tests__/compliance-documents-upload.test.tsx` | 18 | Category review, bulk assignment, save-handler registration, manual save contract, failure toasts, preview wiring |
 | 4 | `components/pages/documents/components/__tests__/document-edit-modal.test.tsx` | 13 | Prefill, validation, trimming, multiple categories, file replacement/removal, saving and rejection states |
 | 5 | `components/pages/documents/components/__tests__/document-preview-modal.test.tsx` | 7 | Loading/error/blob states, download, close/backdrop blob revocation |
@@ -67,6 +67,8 @@ Without those variables the tests skip cleanly.
 | 14 | `lib/__tests__/document-sort.test.ts` | 8 | Custom `sortOrder`, nulls last, newest-first fallback, immutability |
 | 15 | `lib/__tests__/notification-date-keys.test.ts` | 9 | Day-key validation, UTC/local conversion, offsets, timezone validation, ordering |
 | 16 | `lib/__tests__/portal-document-language.test.ts` | 7 | EN/ES normalization and fallbacks |
+| 17 | `lib/__tests__/profile-library.test.ts` | 28 | Advisor profile library: persisted document/image items, migration, add/remove, corrupt storage |
+| 18 | `lib/__tests__/zip-image-extract.test.ts` | 4 | Reading one .zip for document and image pickers, entry filtering, size limits, failure handling |
 
 ## Unit test inventory
 
@@ -80,6 +82,8 @@ The inventory below is generated from the suites' `describe`/`it` titles.
 - renders the plan picker title, module, and only non-archived clients
 - does not auto-select a plan without a URL id or a stored selection
 - restores the sticky plan selection from localStorage
+- restores a plan selected on another dashboard page
+- prefers the shared selection over this module's older key
 - selects the URL plan and persists the selection
 - falls back to the first plan for an unknown URL id without persisting it
 - resolves a company query param case-insensitively
@@ -542,7 +546,7 @@ Document ids and plan ids use realistic 24-hex Mongo ids, and API mocks use the 
 
 ## Coverage notes
 
-- Plan selection follows the sticky contract: URL id wins, then `lastPlanId_documents`, and an unknown URL id falls back to the first non-archived plan without persisting the fallback.
+- Plan selection follows the shared sticky contract: URL id wins, then the dashboard-wide `lastSelectedPlanId`, then this module's `lastPlanId_documents`, and an unknown URL id falls back to the first non-archived plan without persisting the fallback.
 - The page fetches documents directly (not through SWR), so every plan switch clears the previous rows and fetches the new plan; the suite asserts `search`, `type`, and `clientId` in the request.
 - Review-date math uses the app's US scheduling-day helpers, so date offsets are generated from `todayScheduleDayKey()` rather than from the host timezone.
 - Route suites verify tenant and teammate authorization on every handler, including the view route's portal-advisor path, R2 signed redirect, and legacy PDF validation.

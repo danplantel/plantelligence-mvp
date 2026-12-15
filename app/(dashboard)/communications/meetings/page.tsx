@@ -703,7 +703,10 @@ export default function MeetingsPage() {
       if (clientParam && formData.client !== clientParam) {
         const found = clients.find((c) => c.companyName.toLowerCase() === clientParam.toLowerCase());
         setFormData((prev) => ({ ...prev, client: found?.companyName ?? clientParam, clientId: found?.id ?? "" }));
-        if (found) setSelectedPlan(found.id);
+        if (found) {
+          setSelectedPlan(found.id);
+          persistPlanSelection("communications", found.id);
+        }
       }
     } else if (idFromUrl && clients.length > 0) {
       const client = clients.find((c) => c.id === idFromUrl);
@@ -773,6 +776,7 @@ export default function MeetingsPage() {
     setFormData((prev) => ({ ...prev, clientId, client: c?.companyName || "" }));
     if (c) setClientFilter(c.companyName);
     if (errors.client) setErrors((prev) => ({ ...prev, client: false }));
+    if (clientId) persistPlanSelection("communications", clientId);
     const params = new URLSearchParams(window.location.search);
     params.set("planId", clientId);
     router.replace(`/communications/meetings?${params.toString()}`);

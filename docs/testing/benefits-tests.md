@@ -6,7 +6,7 @@ It covers the server-side organization-category resolution, the client plan pick
 
 ## Summary
 
-- **Dedicated unit tests:** 176 passing in 13 files.
+- **Dedicated unit tests:** 179 passing in 13 files.
 - **Indirect unit coverage:** 3 additional suites touch adjacent behaviour (service-category mapping, `/benefits` middleware redirect, Benefits nav gating).
 - **Dedicated E2E:** 6 Playwright tests in [`e2e/benefits.spec.ts`](../../e2e/benefits.spec.ts:1), env-gated.
 - **Runner:** Vitest + React Testing Library + jsdom; Playwright for E2E.
@@ -16,7 +16,7 @@ The page changed shape in a way the suites pin: the "Your organization offers" s
 ## Running these tests
 
 ```bash
-pnpm test:benefits           # every Browse Benefits suite (176 tests)
+pnpm test:benefits           # every Browse Benefits suite (179 tests)
 pnpm test:benefits:watch     # watch mode
 pnpm test:benefits:coverage  # suite + V8 coverage
 ```
@@ -52,14 +52,14 @@ pnpm test:e2e e2e/benefits.spec.ts
 | #   | Suite                                                                 |      Tests | Status      | Focus                                                                                                              |
 | --- | --------------------------------------------------------------------- | ---------: | ----------- | ------------------------------------------------------------------------------------------------------------------ |
 | 1   | `app/(dashboard)/benefits/__tests__/page.test.tsx`                    |         15 | Implemented | Session lookup, own-category precedence, wizard-session fallback, organization-owner fallback, failure degradation |
-| 2   | `components/pages/benefits/__tests__/benefits-list.test.tsx`          |         53 | Implemented | SWR keys, plan selection, state ladder, rows, drafts, toggles (incl. overlapping rows and a missing map), roles    |
+| 2   | `components/pages/benefits/__tests__/benefits-list.test.tsx`          |         55 | Implemented | SWR keys, plan selection, state ladder, rows, drafts, toggles (incl. overlapping rows and a missing map), roles    |
 | 3   | `components/pages/benefits/__tests__/org-service-categories.test.tsx` |          5 | Implemented | Chips, empty copy, Settings edit/add affordance, server-fed rendering                                              |
 | 4   | `components/plan-selector/__tests__/plan-search-bar.test.tsx`         |         14 | Implemented | Active-only filtering, Draft retention for collaborators, recents, search, keyboard, portal link                   |
 | 5   | `app/api/benefits/__tests__/route.test.ts`                            |         20 | Implemented | Auth, accessible-plan scoping, category scoping, row shape, visibility, completeness, 500                          |
 | 6   | `app/api/clients/[id]/__tests__/route.visibility.test.ts`             |          8 | Implemented | Full-map visibility write, auth gate, normalization, omission preserves stored map                                 |
 | 7   | `app/api/teammates/plan-assignments/__tests__/route.test.ts`          |          7 | Implemented | Auth, required planId, view refusal, real-id lookup after slug entry                                               |
 | 8   | `lib/__tests__/service-categories.test.ts`                            |          9 | Implemented | `normalizePrimaryServiceCategories`, Step 2 ↔ category mapping, canonical ordering                                |
-| 9   | `lib/__tests__/plan-selector-storage.test.ts`                         |          7 | Implemented | Per-module sticky keys, MRU, corrupt storage, clear-on-logout                                                      |
+| 9   | `lib/__tests__/plan-selector-storage.test.ts`                         |          8 | Implemented | Shared dashboard selection, per-module fallback, MRU, corrupt storage, clear-on-logout                             |
 | 10  | `lib/__tests__/active-client-status.test.ts`                          |          9 | Implemented | Active/active casing, blank legacy status, Draft/Archived                                                          |
 | 11  | `lib/__tests__/benefit-category-slug.test.ts`                         |         10 | Implemented | Category ↔ slug round-trips, Custom alias, fallback, encoded input                                                |
 | 12  | `lib/__tests__/benefit-draft.test.ts`                                 |          7 | Implemented | Category key normalization, Custom→API mapping, persisted draft parsing                                            |
@@ -128,7 +128,7 @@ Mock the boundary (`next/navigation`, `sonner`, `useViewerAccess`, `usePageTitle
 
 **Plan selection**
 
-- restores the sticky plan from `getLastPlanId("benefits")` when it is selectable
+- restores the dashboard-wide plan from `getLastPlanId("benefits")` (shared `lastSelectedPlanId`, module key fallback) when it is selectable
 - falls back to the first selectable plan in the shared MRU when the sticky plan is gone
 - falls back to the first selectable plan when neither memory source matches
 - persists a new selection with `persistPlanSelection("benefits", id)`
@@ -313,7 +313,7 @@ Prepare these before running the checklist:
 - [ ] Recent-plan chips appear and selecting one changes the plan.
 - [ ] Typing filters by company name; **No plans match your search.** appears for no match.
 - [ ] Arrow keys move the highlight, Enter selects, Escape closes and clears the query.
-- [ ] The last-used Benefits plan is restored on return; the shared MRU is only the fallback.
+- [ ] The dashboard-wide last-used plan is restored on return; the shared MRU is only the fallback.
 - [ ] **Open Portal** opens the selected plan's Benefits Hub in a new tab with the Comments rail.
 - [ ] The picker is disabled when there are no selectable plans.
 

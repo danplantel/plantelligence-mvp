@@ -389,6 +389,7 @@ function renderPage() {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   mocks.resetEditClient();
   mocks.push.mockReset();
   mocks.setTitle.mockReset();
@@ -414,6 +415,22 @@ beforeEach(() => {
 });
 
 describe("EditClientPage states", () => {
+  it("records the opened plan as the dashboard-wide selection", async () => {
+    renderPage();
+
+    await waitFor(() =>
+      expect(localStorage.getItem("lastSelectedPlanId")).toBe("plan-1"),
+    );
+    expect(localStorage.getItem("lastPlanId_plans")).toBe("plan-1");
+  });
+
+  it("does not record a plan while the page is still loading", () => {
+    mocks.editClient.loading = true;
+    renderPage();
+
+    expect(localStorage.getItem("lastSelectedPlanId")).toBeNull();
+  });
+
   it("renders the loading state and back navigation", async () => {
     const user = userEvent.setup();
     mocks.editClient.loading = true;

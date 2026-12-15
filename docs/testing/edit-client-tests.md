@@ -6,13 +6,13 @@ It covers the page's orchestration (loading / error / preview branches, header a
 
 ## Summary
 
-- **Unit tests:** 210 passing in 10 files
+- **Unit tests:** 212 passing in 10 files
 - **E2E:** 5 Playwright journeys, env-gated (the two write journeys need `E2E_ALLOW_EDIT=1`)
 - **Runner:** Vitest + React Testing Library + jsdom
 
 | Layer              | What it proves                                                              |
 | ------------------ | --------------------------------------------------------------------------- |
-| Page               | The branches, header/title, portaled tabs, comment surface, save bar wiring |
+| Page               | The branches, header/title, portaled tabs, cross-page plan selection, comment surface, save bar wiring |
 | Header band        | Validation badges, Open Portal URL, delete-plan type-to-confirm gate        |
 | Header Benefits menu | Plan benefits dropdown to the right of Disclosures; Add vs Edit destination |
 | Save bar           | Whether a plan can be saved at all, and the busy/invalid affordances        |
@@ -28,7 +28,7 @@ It covers the page's orchestration (loading / error / preview branches, header a
 Edit Plan-only commands:
 
 ```bash
-pnpm test:edit-client           # all Edit Plan suites (210 tests)
+pnpm test:edit-client           # all Edit Plan suites (212 tests)
 pnpm test:edit-client:watch     # watch mode
 pnpm test:edit-client:coverage  # suites + V8 coverage
 ```
@@ -57,7 +57,7 @@ pnpm test:e2e             # Playwright E2E
 
 | #   | Suite                                                                | Tests | Focus                                                                                         |
 | --- | -------------------------------------------------------------------- | ----: | --------------------------------------------------------------------------------------------- |
-| 1   | `app/(dashboard)/edit-client/[id]/__tests__/page.test.tsx`           |    17 | Loading/error/preview branches, header + title, tab bar/deep links (Benefits menu right of Disclosures), comment surface, save bar (paused and refused-write states) |
+| 1   | `app/(dashboard)/edit-client/[id]/__tests__/page.test.tsx`           |    19 | Loading/error/preview branches, header + title, tab bar/deep links (Benefits menu right of Disclosures), cross-page plan selection persistence, comment surface, save bar (paused and refused-write states) |
 | 2   | `components/pages/edit-client/__tests__/edit-client-header.test.tsx` |    16 | Badges, status select, Open Portal, delete-plan gate and DELETE flow                          |
 | 3   | `components/pages/edit-client/__tests__/save-button.test.tsx`        |     8 | `canSave` matrix, invalid hint, busy label                                                    |
 | 4   | `components/pages/edit-client/__tests__/benefits-header-menu.test.tsx` |   5 | Header nav Benefits dropdown: plan-scoped rows, Adding/Editing captions, Add vs Edit routes, Custom hub naming, loading/empty/failed states |
@@ -74,6 +74,9 @@ pnpm test:e2e             # Playwright E2E
 **`app/(dashboard)/edit-client/[id]/__tests__/page.test.tsx`** — page orchestration
 
 **Page states**
+
+- records the opened plan under the shared `lastSelectedPlanId` and `lastPlanId_plans` keys so other dashboard pages open on it
+- does not record a plan while the page is loading
 
 - while `loading`, renders `EditClientLoading`; its back action pushes `/clients`
 - with an `error`, renders `EditClientError` with the message; back pushes `/clients`

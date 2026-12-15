@@ -4,7 +4,7 @@
  * Run every Documents page test.
  *
  * Uses `config/vitest/vitest.documents.config.mts`, which includes the Documents page, API,
- * component, and helper suites (305 tests across 16 files at the time of writing).
+ * component, and helper suites (342 tests across 18 files at the time of writing).
  *
  * Usage:
  *   node scripts/tests/run-documents-tests.mjs

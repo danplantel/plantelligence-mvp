@@ -265,6 +265,7 @@ import {
 } from "@/lib/disclaimer-constants";
 import { DisclaimerUpdateConfirmDialog } from "@/components/pages/settings/disclaimer-update-confirm-dialog";
 import { fetchProfileOnce } from "@/lib/fetch-profile";
+import { persistPlanSelection } from "@/lib/plan-selector-storage";
 
 // ============================================================================
 // Helper Components
@@ -3271,6 +3272,14 @@ export default function EditClientPage() {
     targetType: "plan",
     persisted: true,
   });
+
+  // Cross-page plan selection: opening a plan's Edit Plan page records it as
+  // the dashboard-wide selection, so navigating to Documents, Marketing,
+  // Meetings, Benefits, etc. opens on this same plan.
+  useEffect(() => {
+    if (!client || !clientId || loading || error) return;
+    persistPlanSelection("plans", clientId);
+  }, [client, clientId, loading, error]);
 
   const [activeTab, setActiveTab] = useState<EditTabId>("company");
   // Deep links may target a tab, e.g. "/edit-client/<id>?tab=disclaimers" from the
