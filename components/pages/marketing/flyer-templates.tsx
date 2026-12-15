@@ -2154,10 +2154,20 @@ export function TopicalTemplate5(allProps: FlyerPreviewProps & { sid?: string; s
         <clipPath id={`t2-photoClip${sid}`}>
           <rect x="0" y={HERO_Y} width={HERO_W} height={HERO_H} />
         </clipPath>
+        {/* Two scrims keep the headline legible over any photograph: a
+            left-weighted band held dark enough for the white + accent type,
+            plus a bottom-left shade that deepens the corner the headline
+            starts from. Both ease off toward the right so the photograph still
+            shows through. */}
         <linearGradient id={`t2-overlay${sid}`} x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor={HERO_SCRIM} stopOpacity="0.82" />
-          <stop offset="55%" stopColor={HERO_SCRIM} stopOpacity="0.55" />
-          <stop offset="100%" stopColor={HERO_SCRIM} stopOpacity="0.38" />
+          <stop offset="0%" stopColor={HERO_SCRIM} stopOpacity="0.92" />
+          <stop offset="55%" stopColor={HERO_SCRIM} stopOpacity="0.78" />
+          <stop offset="100%" stopColor={HERO_SCRIM} stopOpacity="0.5" />
+        </linearGradient>
+        <linearGradient id={`t2-shade${sid}`} x1="0" y1="1" x2="1" y2="0">
+          <stop offset="0%" stopColor={HERO_SCRIM} stopOpacity="0.55" />
+          <stop offset="45%" stopColor={HERO_SCRIM} stopOpacity="0.28" />
+          <stop offset="100%" stopColor={HERO_SCRIM} stopOpacity="0" />
         </linearGradient>
       </defs>
 
@@ -2188,6 +2198,7 @@ export function TopicalTemplate5(allProps: FlyerPreviewProps & { sid?: string; s
           />
         )}
         <rect data-flyer-field="headerImage" x="0" y={HERO_Y} width={HERO_W} height={HERO_H} fill={`url(#t2-overlay${sid})`} />
+        <rect data-flyer-field="headerImage" x="0" y={HERO_Y} width={HERO_W} height={HERO_H} fill={`url(#t2-shade${sid})`} />
       </g>
 
       {/* Header logo band — the plan sponsor leads, then the advisor's logos. */}
@@ -2959,9 +2970,19 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
         <clipPath id={`m2-heroClip${sid}`}>
           <rect x="0" y={HERO_Y} width={HERO_W} height={HERO_H} />
         </clipPath>
+        {/* Two scrims keep the headline legible over any photograph: a
+            left-weighted band held dark enough for the white + accent type,
+            plus a bottom-left shade that deepens the corner the headline
+            starts from. Both ease off toward the right so the photograph still
+            shows through. */}
         <linearGradient id={`m2-overlay${sid}`} x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor={HERO_SCRIM} stopOpacity="0.6" />
-          <stop offset="55%" stopColor={HERO_SCRIM} stopOpacity="0.14" />
+          <stop offset="0%" stopColor={HERO_SCRIM} stopOpacity="0.9" />
+          <stop offset="55%" stopColor={HERO_SCRIM} stopOpacity="0.66" />
+          <stop offset="100%" stopColor={HERO_SCRIM} stopOpacity="0.38" />
+        </linearGradient>
+        <linearGradient id={`m2-shade${sid}`} x1="0" y1="1" x2="1" y2="0">
+          <stop offset="0%" stopColor={HERO_SCRIM} stopOpacity="0.55" />
+          <stop offset="45%" stopColor={HERO_SCRIM} stopOpacity="0.28" />
           <stop offset="100%" stopColor={HERO_SCRIM} stopOpacity="0" />
         </linearGradient>
       </defs>
@@ -2993,6 +3014,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
           />
         )}
         <rect data-flyer-field="headerImage" x="0" y={HERO_Y} width={HERO_W} height={HERO_H} fill={`url(#m2-overlay${sid})`} />
+        <rect data-flyer-field="headerImage" x="0" y={HERO_Y} width={HERO_W} height={HERO_H} fill={`url(#m2-shade${sid})`} />
         {/* Printed exactly as typed — no "Join Us for" is added by the template.
             The last two words take the accent, the rest stays white. */}
         <g data-flyer-field="headline">

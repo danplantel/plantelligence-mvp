@@ -955,6 +955,47 @@ describe("MeetingTemplate2", () => {
     expect(container.textContent).toContain("Main Conference Room");
   });
 
+  it("darkens the hero gradient so the headline stays legible on any photo", () => {
+    const { container } = render(
+      <MeetingTemplate2
+        {...baseProps}
+        flyerTemplate="MeetingTemplate2"
+        headline="Open Enrollment"
+      />,
+    );
+
+    const overlay = Array.from(
+      container.querySelectorAll('linearGradient[id^="m2-overlay"] stop'),
+    ).map((stop) => Number(stop.getAttribute("stop-opacity")));
+    // The old band faded to fully transparent (0.6 → 0.14 → 0); the left side
+    // now stays dark enough to hold white type over a bright photograph while
+    // the right side still lets the photo show through.
+    expect(overlay).toHaveLength(3);
+    expect(overlay[0]).toBeGreaterThanOrEqual(0.85);
+    expect(overlay[1]).toBeGreaterThanOrEqual(0.6);
+    expect(overlay[2]).toBeGreaterThanOrEqual(0.3);
+    expect(overlay[2]).toBeLessThan(0.5);
+
+    const shade = Array.from(
+      container.querySelectorAll('linearGradient[id^="m2-shade"] stop'),
+    ).map((stop) => Number(stop.getAttribute("stop-opacity")));
+    // A second, bottom-left shade deepens the corner the headline starts from
+    // and eases off toward the top-right.
+    expect(shade).toHaveLength(3);
+    expect(shade[0]).toBeGreaterThanOrEqual(0.5);
+    expect(shade[0]).toBeGreaterThan(shade[shade.length - 1]);
+    const shadeGradient = container.querySelector(
+      'linearGradient[id^="m2-shade"]',
+    );
+    expect(shadeGradient).toHaveAttribute("x1", "0");
+    expect(shadeGradient).toHaveAttribute("y1", "1");
+    expect(shadeGradient).toHaveAttribute("x2", "1");
+    expect(shadeGradient).toHaveAttribute("y2", "0");
+    expect(
+      container.querySelector('rect[fill^="url(#m2-shade"]'),
+    ).toBeInTheDocument();
+  });
+
   it("renders the shared dark QR footer with the save-your-seat copy", () => {
     const { container } = render(
       <MeetingTemplate2
@@ -1562,6 +1603,45 @@ describe("TopicalTemplate5", () => {
     expect(container.querySelector('tspan[fill="#8cc3e6"]')?.textContent).toBe(
       "One Place.",
     );
+  });
+
+  it("darkens the hero gradient so the headline stays legible on any photo", () => {
+    const { container } = render(
+      <TopicalTemplate5
+        {...baseProps}
+        flyerTemplate="TopicalTemplate5"
+        headline={"All Your Benefits.\nOne Place."}
+      />,
+    );
+
+    const overlay = Array.from(
+      container.querySelectorAll('linearGradient[id^="t2-overlay"] stop'),
+    ).map((stop) => Number(stop.getAttribute("stop-opacity")));
+    // The old band dropped to 0.38 on the right, leaving the accent words at
+    // the mercy of a bright photo; the left side now stays dark while the
+    // right side still lets the photo show through.
+    expect(overlay).toHaveLength(3);
+    expect(overlay[0]).toBeGreaterThanOrEqual(0.85);
+    expect(overlay[1]).toBeGreaterThanOrEqual(0.7);
+    expect(overlay[2]).toBeGreaterThanOrEqual(0.4);
+    expect(overlay[2]).toBeLessThan(0.6);
+
+    const shade = Array.from(
+      container.querySelectorAll('linearGradient[id^="t2-shade"] stop'),
+    ).map((stop) => Number(stop.getAttribute("stop-opacity")));
+    expect(shade).toHaveLength(3);
+    expect(shade[0]).toBeGreaterThanOrEqual(0.5);
+    expect(shade[0]).toBeGreaterThan(shade[shade.length - 1]);
+    const shadeGradient = container.querySelector(
+      'linearGradient[id^="t2-shade"]',
+    );
+    expect(shadeGradient).toHaveAttribute("x1", "0");
+    expect(shadeGradient).toHaveAttribute("y1", "1");
+    expect(shadeGradient).toHaveAttribute("x2", "1");
+    expect(shadeGradient).toHaveAttribute("y2", "0");
+    expect(
+      container.querySelector('rect[fill^="url(#t2-shade"]'),
+    ).toBeInTheDocument();
   });
 
   it("swaps in a custom hero image", () => {
