@@ -61,6 +61,31 @@ describe("flyer body editor", () => {
     ).toBe("{#ff0000}Red{/}");
   });
 
+  it("ignores the editor's own inherited text colour when serializing", () => {
+    // Chrome copies the editor's computed colour onto spans when it removes a
+    // list. In dark mode that colour is white — it must never become a
+    // `{#fafafa}` marker (the flyer would print white body text).
+    expect(
+      htmlToFlyerBody(
+        '<div><span style="color: rgb(250, 250, 250)">White</span></div>',
+        "rgb(250, 250, 250)",
+      ),
+    ).toBe("White");
+    expect(
+      htmlToFlyerBody(
+        '<div><span style="color: #fafafa">White</span></div>',
+        "rgb(250, 250, 250)",
+      ),
+    ).toBe("White");
+    // A genuinely different colour still survives as a marker.
+    expect(
+      htmlToFlyerBody(
+        '<div><span style="color: rgb(255, 203, 10)">Gold</span></div>',
+        "rgb(250, 250, 250)",
+      ),
+    ).toBe("{#ffcb0a}Gold{/}");
+  });
+
   it("shows formatted copy and emits marker text on input", () => {
     const onChange = vi.fn();
     const { container } = render(
@@ -154,6 +179,40 @@ describe("flyer body editor", () => {
     items[2].textContent = "Three";
     fireEvent.input(editor);
     expect(onChange).toHaveBeenLastCalledWith("- One\n- Two\n- Three");
+  });
+
+  it("strips the computed colour Chrome adds when un-bulleting", () => {
+    const onChange = vi.fn();
+    const { container, getByRole } = render(
+      <FlyerBodyEditor value={"- One\n- Two"} onChange={onChange} />,
+    );
+    const editor = container.querySelector('[role="textbox"]') as HTMLDivElement;
+    editor.style.color = "rgb(250, 250, 250)";
+    const execCommand = vi.fn(() => {
+      // What Chrome does on un-bulleting with the app's CSS loaded: wraps the
+      // text in spans/strongs carrying the editor's own computed colour and
+      // font-size (white in dark mode).
+      editor.innerHTML =
+        '<strong style="font-size: 0.875rem; color: rgb(250, 250, 250);">One</strong>' +
+        '<span style="font-size: 0.875rem; color: rgb(250, 250, 250);"> tail</span><br>' +
+        '<span style="font-size: 0.875rem; color: rgb(250, 250, 250);">Two</span>';
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+      return true;
+    });
+    const doc = document as unknown as { execCommand?: unknown };
+    doc.execCommand = execCommand;
+    try {
+      const secondBullet = editor.querySelectorAll("li")[1].firstChild!;
+      placeCaret(secondBullet, 1); // "T|wo"
+
+      fireEvent.click(getByRole("button", { name: "Bullet point" }));
+
+      expect(onChange).toHaveBeenLastCalledWith("**One** tail\nTwo");
+      // The browser-copied inline styling is stripped from the editor DOM too.
+      expect(editor.querySelector("[style]")).toBeNull();
+    } finally {
+      delete doc.execCommand;
+    }
   });
 
   it("un-bullets from the toolbar instead of splitting the item again", () => {
