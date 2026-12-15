@@ -1,6 +1,6 @@
 import React from "react";
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -516,6 +516,26 @@ describe("EditClientPage header, title and tabs", () => {
     expect(screen.getByTestId("contact-card")).toHaveTextContent(
       "Ada Lovelace",
     );
+  });
+
+  it("adds the Benefits menu to the right of the Disclosures tab in the header nav bar", () => {
+    renderPage();
+
+    const portal = document.getElementById("header-tabs-portal")!;
+    expect(
+      within(portal).getByRole("button", { name: "Benefits" }),
+    ).toBeInTheDocument();
+    const labels = within(portal)
+      .getAllByRole("button")
+      .map((button) => button.textContent?.trim());
+    expect(labels).toEqual([
+      "Branding",
+      "Preview",
+      "Key Contacts",
+      "Documents",
+      "Disclosures",
+      "Benefits",
+    ]);
   });
 
   it("opens a tab from a ?tab= deep link and ignores unknown values", () => {

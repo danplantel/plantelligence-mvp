@@ -6,7 +6,7 @@ It covers the page's orchestration (loading / error / preview branches, header a
 
 ## Summary
 
-- **Unit tests:** 197 passing in 9 files
+- **Unit tests:** 210 passing in 10 files
 - **E2E:** 5 Playwright journeys, env-gated (the two write journeys need `E2E_ALLOW_EDIT=1`)
 - **Runner:** Vitest + React Testing Library + jsdom
 
@@ -14,6 +14,7 @@ It covers the page's orchestration (loading / error / preview branches, header a
 | ------------------ | --------------------------------------------------------------------------- |
 | Page               | The branches, header/title, portaled tabs, comment surface, save bar wiring |
 | Header band        | Validation badges, Open Portal URL, delete-plan type-to-confirm gate        |
+| Header Benefits menu | Plan benefits dropdown to the right of Disclosures; Add vs Edit destination |
 | Save bar           | Whether a plan can be saved at all, and the busy/invalid affordances        |
 | `useEditClient`    | API → form mapping, validation, the PUT payload                             |
 | Visibility helper  | Which hubs and contacts a plan publishes                                    |
@@ -27,7 +28,7 @@ It covers the page's orchestration (loading / error / preview branches, header a
 Edit Plan-only commands:
 
 ```bash
-pnpm test:edit-client           # all Edit Plan suites (197 tests)
+pnpm test:edit-client           # all Edit Plan suites (210 tests)
 pnpm test:edit-client:watch     # watch mode
 pnpm test:edit-client:coverage  # suites + V8 coverage
 ```
@@ -56,16 +57,17 @@ pnpm test:e2e             # Playwright E2E
 
 | #   | Suite                                                                | Tests | Focus                                                                                         |
 | --- | -------------------------------------------------------------------- | ----: | --------------------------------------------------------------------------------------------- |
-| 1   | `app/(dashboard)/edit-client/[id]/__tests__/page.test.tsx`           |    16 | Loading/error/preview branches, header + title, tab bar/deep links, comment surface, save bar (paused and refused-write states) |
+| 1   | `app/(dashboard)/edit-client/[id]/__tests__/page.test.tsx`           |    17 | Loading/error/preview branches, header + title, tab bar/deep links (Benefits menu right of Disclosures), comment surface, save bar (paused and refused-write states) |
 | 2   | `components/pages/edit-client/__tests__/edit-client-header.test.tsx` |    16 | Badges, status select, Open Portal, delete-plan gate and DELETE flow                          |
 | 3   | `components/pages/edit-client/__tests__/save-button.test.tsx`        |     8 | `canSave` matrix, invalid hint, busy label                                                    |
-| 4   | `hooks/__tests__/useEditClient.test.tsx`                             |    31 | Load mapping, validation, PUT payload, form helpers                                           |
-| 5   | `lib/__tests__/portal-category-visibility.test.ts`                   |    38 | Visibility normalization, hub/contact filtering                                               |
-| 6   | `lib/__tests__/slug-registry.test.ts`                                |    32 | Register, rename (alias kept), release, resolve                                               |
-| 7   | `app/api/clients/[id]/__tests__/put.test.ts`                         |    28 | Access matrix, optional-field safety, disclaimer precedence, slug rename, retries             |
-| 8   | `app/api/clients/[id]/__tests__/slugs.test.ts`                       |    13 | Previous URLs list and alias release                                                          |
-| 9   | `app/api/check-portal-url/__tests__/route.test.ts`                   |    17 | Sanitizer, own-client/session exclusion, registry reservation                                 |
-| 10  | `e2e/edit-client.spec.ts`                                            |     5 | Shell, deep link, delete gate, Save, Portal URL rename                                        |
+| 4   | `components/pages/edit-client/__tests__/benefits-header-menu.test.tsx` |   5 | Header nav Benefits dropdown: plan-scoped rows, Adding/Editing captions, Add vs Edit routes, Custom hub naming, loading/empty/failed states |
+| 5   | `hooks/__tests__/useEditClient.test.tsx`                             |    31 | Load mapping, validation, PUT payload, form helpers                                           |
+| 6   | `lib/__tests__/portal-category-visibility.test.ts`                   |    38 | Visibility normalization, hub/contact filtering                                               |
+| 7   | `lib/__tests__/slug-registry.test.ts`                                |    32 | Register, rename (alias kept), release, resolve                                               |
+| 8   | `app/api/clients/[id]/__tests__/put.test.ts`                         |    33 | Access matrix, optional-field safety, disclaimer precedence, slug rename, retries             |
+| 9   | `app/api/clients/[id]/__tests__/slugs.test.ts`                       |    13 | Previous URLs list and alias release                                                          |
+| 10  | `app/api/check-portal-url/__tests__/route.test.ts`                   |    17 | Sanitizer, own-client/session exclusion, registry reservation                                 |
+| 11  | `e2e/edit-client.spec.ts`                                            |     5 | Shell, deep link, delete gate, Save, Portal URL rename                                        |
 
 ## Unit test inventory
 
@@ -84,7 +86,7 @@ pnpm test:e2e             # Playwright E2E
 - passes status, plan name, `hasClient` and `isFormValid` to the header
 - delegates a status change and the header's back action
 - sets the title to `Edit Plan - <company>` and clears it on the Preview tab
-- portals the five tab triggers (Branding, Preview, Key Contacts, Documents, Disclosures) into `#header-tabs-portal`
+- portals the five tab triggers (Branding, Preview, Key Contacts, Documents, Disclosures) into `#header-tabs-portal`, with the Benefits menu button right after Disclosures
 - switching to Key Contacts renders that tab's content (with the plan's contacts)
 - `?tab=documents` opens the Documents tab; an unknown `?tab` leaves Branding selected
 - publishes the plan comment surface with `clientId`, `targetType: "plan"`, `persisted: true`
@@ -119,6 +121,14 @@ pnpm test:e2e             # Playwright E2E
 - while saving, the label is **Saving...** and a second click cannot fire
 - Archived plans never save, and never show the hint
 - the idle label is **Save Changes**
+
+**`components/pages/edit-client/__tests__/benefits-header-menu.test.tsx`**
+
+- lists only the current plan's benefits from `/api/benefits`, with "Editing a Benefit" for existing rows and "Adding a Benefit" for missing ones
+- clicking an existing benefit pushes `/edit-benefit/<planId>/<category-slug>`; a missing one pushes `/new-benefits?planId=…&category=…`
+- the Custom hub reads the advisor's own title once named, otherwise shows **Custom Benefit** (including when the stored title is the legacy "Wellness Programs" default); it edits at `company-plan-sponsor` and adds under the encoded `Company / Plan Sponsor` category
+- loading, empty and failed reads render disabled menu entries
+- no `/api/benefits` read until a plan id is present
 
 **`hooks/__tests__/useEditClient.test.tsx`**
 

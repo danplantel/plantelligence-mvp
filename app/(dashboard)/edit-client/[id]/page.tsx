@@ -62,6 +62,7 @@ import {
   CUSTOM_BENEFIT_CATEGORY,
   isPlaceholderBenefitName,
 } from "@/lib/benefit-custom-name";
+import { BenefitsHeaderMenu } from "@/components/pages/edit-client/benefits-header-menu";
 // "Give Team Seat" — the same seat grant the Edit Benefit Contacts tab offers, posting to the
 // same endpoint with the same access picker.
 import { GiveTeamSeatDialog } from "@/components/wizard/benefits-steps/give-team-seat-dialog";
@@ -4723,6 +4724,9 @@ export default function EditClientPage() {
                       {tab.label}
                     </TabsTrigger>
                   ))}
+                  {/* Add / edit any of the plan's benefits from the header nav
+                      bar, immediately to the right of the Disclosures tab. */}
+                  <BenefitsHeaderMenu planId={clientId} />
                 </TabsList>,
                 headerPortalTarget,
               )}

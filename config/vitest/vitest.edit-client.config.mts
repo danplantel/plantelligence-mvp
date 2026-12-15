@@ -13,6 +13,8 @@ const editClientTests = [
   "app/(dashboard)/edit-client/[id]/__tests__/page.test.tsx",
   // Header band: validation badges, Open Portal, delete-plan gate
   "components/pages/edit-client/__tests__/edit-client-header.test.tsx",
+  // Header nav bar Benefits menu: add/edit dropdown, routes, loading/empty states
+  "components/pages/edit-client/__tests__/benefits-header-menu.test.tsx",
   // Fixed save bar: canSave matrix, hint, busy label
   "components/pages/edit-client/__tests__/save-button.test.tsx",
   // Data layer: load mapping, validation, PUT payload, form helpers
