@@ -266,6 +266,10 @@ import {
 import { DisclaimerUpdateConfirmDialog } from "@/components/pages/settings/disclaimer-update-confirm-dialog";
 import { fetchProfileOnce } from "@/lib/fetch-profile";
 import { persistPlanSelection } from "@/lib/plan-selector-storage";
+import {
+  clampCompanyName,
+  COMPANY_NAME_MAX_LENGTH,
+} from "@/lib/company-name";
 
 // ============================================================================
 // Helper Components
@@ -4835,16 +4839,30 @@ export default function EditClientPage() {
                         data-field="companyName"
                         value={companyData.companyName}
                         onChange={(e) => {
-                          const value = e.target.value.slice(0, 65);
+                          const value = clampCompanyName(e.target.value);
                           handleInputChange("companyName", value);
                         }}
                         placeholder="Enter company name"
-                        maxLength={65}
+                        maxLength={COMPANY_NAME_MAX_LENGTH}
                         required
                         destructive={
                           getValidationErrors().companyName?.length > 0
                         }
                       />
+                      {companyData.companyName.length >= 45 && (
+                        <p
+                          className={cn(
+                            "text-right text-xs",
+                            companyData.companyName.length >=
+                              COMPANY_NAME_MAX_LENGTH
+                              ? "text-red-500"
+                              : "text-muted-foreground",
+                          )}
+                        >
+                          {companyData.companyName.length}/
+                          {COMPANY_NAME_MAX_LENGTH} characters
+                        </p>
+                      )}
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="companyWebsite">Company Website</Label>

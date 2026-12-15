@@ -18,6 +18,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { WelcomeStatementData } from "@/types/new-client-wizard";
+import { clampCompanyName, COMPANY_NAME_MAX_LENGTH } from "@/lib/company-name";
 
 type MissionFields = {
   missionHeadline?: string | null;
@@ -323,14 +324,13 @@ export function WelcomeMissionSection({
                   id="companyName"
                   value={editedCompanyName}
                   onChange={(e) => {
-                    const value = e.target.value.slice(0, 65);
-                    setEditedCompanyName(value);
+                    setEditedCompanyName(clampCompanyName(e.target.value));
                   }}
                   placeholder="Enter company name"
-                  maxLength={65}
+                  maxLength={COMPANY_NAME_MAX_LENGTH}
                 />
                 <p className="text-xs text-muted-foreground text-right dark:text-gray-400">
-                  {editedCompanyName.length}/65 characters
+                  {editedCompanyName.length}/{COMPANY_NAME_MAX_LENGTH} characters
                 </p>
               </div>
             </div>

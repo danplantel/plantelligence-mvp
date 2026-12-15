@@ -99,6 +99,13 @@ export default function Header({ stepper, stepTitle }: HeaderProps) {
   // Plan page sets "Edit Plan - {Company}"). Split it out so the company-name
   // portion renders in accent-blue, matching the accent-blue subtitle used
   // elsewhere (e.g. the Create Benefits page).
+  //
+  // The title column has a FIXED width whenever the stepper grid is not in use
+  // (and the editing panel has not hidden the title). A longer plan/company
+  // name then truncates inside that column instead of pushing the portalled
+  // tab strip to the right.
+  const TITLE_COLUMN_WIDTH_CLASS =
+    "w-[180px] shrink-0 xl:w-[240px] 2xl:w-[300px]";
   const TITLE_COMPANY_SEPARATOR = " - ";
   const companySeparatorIndex = title.indexOf(TITLE_COMPANY_SEPARATOR);
   const titleMain =
@@ -171,32 +178,25 @@ export default function Header({ stepper, stepTitle }: HeaderProps) {
         {/* Left: Title + Company Name + Step Title (hidden while the Editing Panel is open) */}
         <div
           className={cn(
-            "flex items-center gap-1 min-w-0 xl:gap-1.5 2xl:gap-2",
+            "flex items-center gap-1 min-w-0 overflow-hidden xl:gap-1.5 2xl:gap-2",
             editorOpen && portalHasContent
               ? "flex-none"
-              : // A page with a portalled tab strip (Edit Plan / Edit Benefit /
-                // Settings) or a wizard stepper gives this column its CONTENT width
-                // (`flex-none`). The title and the subtitle stay on ONE line and are
-                // never ellipsised — the type steps down instead (see below) — so
-                // neither piece of chrome beside them has to fight the title for
-                // space. `min-w-fit`/`min-w-0` here used to make the title compete
-                // with the strip, leaving the six-tab Edit Benefit strip roughly
-                // 190–200px; it also let a nowrap title overflow its share on the
-                // wizard pages.
-                //
-                // Pages with neither keep the previous behaviour: the symmetric
-                // `flex-[1]` share while the content fits, raised to the content's
-                // own width at `xl` where the room exists.
-                portalHasContent || stepper
-                ? "flex-none"
-                : "flex-[1] min-w-0 xl:min-w-fit",
+              : // Outside the wizard grid the title column keeps a fixed width
+                // so a long "Edit Plan - <Company>" truncates in place instead of
+                // shifting the tab strip. When the editing panel hides the title,
+                // no width is reserved so the tabs can align to the panel edge.
+                !editorOpen && !stepper
+                ? TITLE_COLUMN_WIDTH_CLASS
+                : portalHasContent || stepper
+                  ? "flex-none"
+                  : "flex-[1] min-w-0 xl:min-w-fit",
           )}
         >
           {!editorOpen && title && (
             <h1
-              // No `truncate`/wrapping: the full value is always shown on one
-              // line; the responsive type ramp is what makes it fit.
-              className="whitespace-nowrap text-[11px] font-semibold leading-none dark:text-white xl:text-xs 2xl:text-sm"
+              // The fixed column truncates a long company name; the full title
+              // stays available through the heading's title tooltip.
+              className="min-w-0 truncate whitespace-nowrap text-[11px] font-semibold leading-none dark:text-white xl:text-xs 2xl:text-sm"
               title={title}
             >
               {titleMain}
@@ -210,9 +210,9 @@ export default function Header({ stepper, stepTitle }: HeaderProps) {
           )}
           {!editorOpen && subtitle && (
             <>
-              <span className="text-[10px] leading-none text-muted-foreground/40 dark:text-gray-600 xl:text-[11px] 2xl:text-sm">/</span>
+              <span className="shrink-0 text-[10px] leading-none text-muted-foreground/40 dark:text-gray-600 xl:text-[11px] 2xl:text-sm">/</span>
               <span
-                className="whitespace-nowrap text-[10px] font-semibold leading-none text-accent-blue xl:text-[11px] 2xl:text-sm"
+                className="min-w-0 truncate whitespace-nowrap text-[10px] font-semibold leading-none text-accent-blue xl:text-[11px] 2xl:text-sm"
                 title={subtitle}
               >
                 {subtitle}
@@ -221,8 +221,11 @@ export default function Header({ stepper, stepTitle }: HeaderProps) {
           )}
           {!editorOpen && stepTitle && (
             <>
-              <span className="text-[10px] leading-none text-muted-foreground/40 dark:text-gray-600 xl:text-[11px] 2xl:text-base">/</span>
-              <span className="whitespace-nowrap text-[10px] font-medium leading-none text-muted-foreground xl:text-[11px] 2xl:text-sm">
+              <span className="shrink-0 text-[10px] leading-none text-muted-foreground/40 dark:text-gray-600 xl:text-[11px] 2xl:text-base">/</span>
+              <span
+                className="min-w-0 truncate whitespace-nowrap text-[10px] font-medium leading-none text-muted-foreground xl:text-[11px] 2xl:text-sm"
+                title={stepTitle}
+              >
                 {stepTitle}
               </span>
             </>

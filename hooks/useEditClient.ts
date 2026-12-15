@@ -16,6 +16,10 @@ import {
   DEFAULT_CATEGORY_PORTAL_VISIBILITY,
   type CategoryPortalVisibility,
 } from "@/lib/portal-category-visibility";
+import {
+  COMPANY_NAME_MAX_LENGTH,
+  COMPANY_NAME_TOO_LONG_MESSAGE,
+} from "@/lib/company-name";
 
 interface Client {
   id: string;
@@ -684,6 +688,10 @@ export function useEditClient() {
 
     if (!companyData.companyName.trim()) {
       errors.push("Company Name is required");
+    } else if (
+      companyData.companyName.trim().length > COMPANY_NAME_MAX_LENGTH
+    ) {
+      errors.push(COMPANY_NAME_TOO_LONG_MESSAGE);
     }
     if (!companyData.companyLogo) {
       errors.push("Company Logo is required");
@@ -741,6 +749,10 @@ export function useEditClient() {
     // Company Basics validation
     if (!companyData.companyName.trim()) {
       fieldErrors.companyName = ["Company Name is required"];
+    } else if (
+      companyData.companyName.trim().length > COMPANY_NAME_MAX_LENGTH
+    ) {
+      fieldErrors.companyName = [COMPANY_NAME_TOO_LONG_MESSAGE];
     }
     // Company Website is not required - removed validation
     if (!companyData.companyLogo) {

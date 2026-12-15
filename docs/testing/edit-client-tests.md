@@ -6,7 +6,7 @@ It covers the page's orchestration (loading / error / preview branches, header a
 
 ## Summary
 
-- **Unit tests:** 212 passing in 10 files
+- **Unit tests:** 214 passing in 10 files
 - **E2E:** 5 Playwright journeys, env-gated (the two write journeys need `E2E_ALLOW_EDIT=1`)
 - **Runner:** Vitest + React Testing Library + jsdom
 
@@ -28,7 +28,7 @@ It covers the page's orchestration (loading / error / preview branches, header a
 Edit Plan-only commands:
 
 ```bash
-pnpm test:edit-client           # all Edit Plan suites (212 tests)
+pnpm test:edit-client           # all Edit Plan suites (214 tests)
 pnpm test:edit-client:watch     # watch mode
 pnpm test:edit-client:coverage  # suites + V8 coverage
 ```
@@ -57,11 +57,11 @@ pnpm test:e2e             # Playwright E2E
 
 | #   | Suite                                                                | Tests | Focus                                                                                         |
 | --- | -------------------------------------------------------------------- | ----: | --------------------------------------------------------------------------------------------- |
-| 1   | `app/(dashboard)/edit-client/[id]/__tests__/page.test.tsx`           |    19 | Loading/error/preview branches, header + title, tab bar/deep links (Benefits menu right of Disclosures), cross-page plan selection persistence, comment surface, save bar (paused and refused-write states) |
+| 1   | `app/(dashboard)/edit-client/[id]/__tests__/page.test.tsx`           |    20 | Loading/error/preview branches, header + title, tab bar/deep links (Benefits menu right of Disclosures), cross-page plan selection persistence, comment surface, 65-character Company Name cap, save bar (paused and refused-write states) |
 | 2   | `components/pages/edit-client/__tests__/edit-client-header.test.tsx` |    16 | Badges, status select, Open Portal, delete-plan gate and DELETE flow                          |
 | 3   | `components/pages/edit-client/__tests__/save-button.test.tsx`        |     8 | `canSave` matrix, invalid hint, busy label                                                    |
 | 4   | `components/pages/edit-client/__tests__/benefits-header-menu.test.tsx` |   5 | Header nav Benefits dropdown: plan-scoped rows, Adding/Editing captions, Add vs Edit routes, Custom hub naming, loading/empty/failed states |
-| 5   | `hooks/__tests__/useEditClient.test.tsx`                             |    31 | Load mapping, validation, PUT payload, form helpers                                           |
+| 5   | `hooks/__tests__/useEditClient.test.tsx`                             |    32 | Load mapping, validation (including the Company Name length cap), PUT payload, form helpers   |
 | 6   | `lib/__tests__/portal-category-visibility.test.ts`                   |    38 | Visibility normalization, hub/contact filtering                                               |
 | 7   | `lib/__tests__/slug-registry.test.ts`                                |    32 | Register, rename (alias kept), release, resolve                                               |
 | 8   | `app/api/clients/[id]/__tests__/put.test.ts`                         |    33 | Access matrix, optional-field safety, disclaimer precedence, slug rename, retries             |
@@ -77,6 +77,7 @@ pnpm test:e2e             # Playwright E2E
 
 - records the opened plan under the shared `lastSelectedPlanId` and `lastPlanId_plans` keys so other dashboard pages open on it
 - does not record a plan while the page is loading
+- caps the Company Name input at 65 characters and shows its length near the limit
 
 - while `loading`, renders `EditClientLoading`; its back action pushes `/clients`
 - with an `error`, renders `EditClientError` with the message; back pushes `/clients`

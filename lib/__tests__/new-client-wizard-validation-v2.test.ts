@@ -125,6 +125,14 @@ describe("validateCompanyBasics", () => {
       validateCompanyBasics(validBasics({ organizationType: "" }) as any),
     ).toBe(true);
   });
+
+  it("rejects a company name over 65 characters", () => {
+    expect(() =>
+      validateCompanyBasics(
+        validBasics({ companyName: "A".repeat(66) }) as any,
+      ),
+    ).toThrow(/65 characters or fewer/);
+  });
 });
 
 describe("validateWelcomeStatement", () => {

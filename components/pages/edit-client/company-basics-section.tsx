@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { ChevronDown, ChevronUp, Building2, Palette } from "lucide-react";
 import { CompanyBasicsData } from "@/types/new-client-wizard";
+import { clampCompanyName, COMPANY_NAME_MAX_LENGTH } from "@/lib/company-name";
 import { CompanyLogoSection } from "@/components/wizard/new-client-steps/sections/company-logo-section";
 import { BrandImagesSection } from "@/components/wizard/new-client-steps/sections/brand-images-section";
 import { ColorPicker } from "@/components/ui/color-picker";
@@ -125,9 +126,13 @@ export function CompanyBasicsSection({
                     id="companyName"
                     value={companyData.companyName}
                     onChange={(e) =>
-                      onDataChange("companyName", e.target.value)
+                      onDataChange(
+                        "companyName",
+                        clampCompanyName(e.target.value),
+                      )
                     }
                     placeholder="Enter company name"
+                    maxLength={COMPANY_NAME_MAX_LENGTH}
                     className={`mt-2 ${
                       validationErrors.companyName
                         ? "border-red-500 focus:border-red-500"

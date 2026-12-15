@@ -4,8 +4,8 @@ This document is the test inventory for [`components/layout/header.tsx`](../../c
 
 ## Summary
 
-- **Unit tests:** 98 passing across 9 files
-- **Header:** 21 tests
+- **Unit tests:** 99 passing across 9 files
+- **Header:** 22 tests
 - **Sidebar:** 34 tests
 - **Layout client:** 6 tests
 - **Notifications menu:** 5 tests
@@ -22,7 +22,7 @@ This document is the test inventory for [`components/layout/header.tsx`](../../c
 Chrome-only commands:
 
 ```bash
-pnpm test:header-sidebar           # Header + Sidebar + layout + save-status suites (98 tests)
+pnpm test:header-sidebar           # Header + Sidebar + layout + save-status suites (99 tests)
 pnpm test:header-sidebar:watch     # watch mode
 pnpm test:header-sidebar:coverage  # suites + V8 coverage
 ```
@@ -61,7 +61,7 @@ Still worth adding: a Viewer-specific nav journey and a real Edit Plan/Edit Bene
 
 | #   | Suite                                                | Tests | Focus                                                                                                                                                                                                        |
 | --- | ---------------------------------------------------- | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | `components/layout/__tests__/header.test.tsx`        |    21 | Title/subtitle/company split, stepper/editor modes, header tab portal detection and mode switching, theme toggle, scroll chrome, listener cleanup                                                            |
+| 1   | `components/layout/__tests__/header.test.tsx`        |    22 | Title/subtitle/company split, fixed-width title column with truncation, stepper/editor modes, header tab portal detection and mode switching, theme toggle, scroll chrome, listener cleanup                                                            |
 | 2   | `components/layout/__tests__/sidebar.test.tsx`       |    34 | Persisted rail state (including storage failures), responsive widths, `--sidebar-width`, access skeleton, reactive access/media changes, collaborator filtering, logos, editor collapse, wizard step-2 width |
 | 3   | `components/layout/__tests__/layout-client.test.tsx` |     6 | Standalone onboarding/auth chrome, wizard steppers, path refusal, and the onboarding → dashboard hook-order transition                                                                                       |
 | 4   | `components/layout/__tests__/notifications-menu.test.tsx` | 5 | The bell's feed, folded by message type (Team / Meetings / Documents)                                                                                                                                     |
@@ -80,6 +80,7 @@ Still worth adding: a Viewer-specific nav journey and a real Edit Plan/Edit Bene
 - renders the page title, subtitle, step title, and action cluster
 - renders nothing for the title group when title, subtitle, and step are empty
 - splits a company name out of the page title
+- gives the title column a fixed width and truncates a long company name
 - keeps a title with no company separator intact
 - renders a subtitle separator
 - shows the in-flow stepper when the editor is closed

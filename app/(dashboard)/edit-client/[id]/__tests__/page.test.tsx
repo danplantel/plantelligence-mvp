@@ -1,6 +1,6 @@
 import React from "react";
 
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -420,6 +420,22 @@ beforeEach(() => {
 });
 
 describe("EditClientPage states", () => {
+  it("caps the Company Name input at 65 characters and shows its length near the limit", () => {
+    mocks.editClient.companyData.companyName = "A".repeat(50);
+    renderPage();
+
+    const input = document.getElementById("companyName") as HTMLInputElement;
+    expect(input).not.toBeNull();
+    expect(input).toHaveAttribute("maxlength", "65");
+    expect(screen.getByText("50/65 characters")).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "B".repeat(80) } });
+    expect(mocks.editClient.handleInputChange).toHaveBeenCalledWith(
+      "companyName",
+      "B".repeat(65),
+    );
+  });
+
   it("records the opened plan as the dashboard-wide selection", async () => {
     renderPage();
 

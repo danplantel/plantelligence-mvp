@@ -1,5 +1,9 @@
 import { CompanyBasicsData, KeyContact, DocumentData, OptionalDocumentsFormData, CompanyLogoData, BrandImagesData } from "@/types/new-client-wizard";
 import { isValidDomain, normalizeCleanDomain } from "./url-utils";
+import {
+  COMPANY_NAME_MAX_LENGTH,
+  COMPANY_NAME_TOO_LONG_MESSAGE,
+} from "./company-name";
 
 // Validation functions for each step
 export const validateCompanyBasics = (data: CompanyBasicsData) => {
@@ -8,6 +12,11 @@ export const validateCompanyBasics = (data: CompanyBasicsData) => {
   // Required company data fields
   if (!data.companyName || data.companyName.trim() === "") {
     errors.push({ field: "companyName", message: "Company name is required" });
+  } else if (data.companyName.trim().length > COMPANY_NAME_MAX_LENGTH) {
+    errors.push({
+      field: "companyName",
+      message: COMPANY_NAME_TOO_LONG_MESSAGE,
+    });
   }
 
   if (data.companyWebsite && data.companyWebsite.trim() !== "") {

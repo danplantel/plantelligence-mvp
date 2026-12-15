@@ -4,7 +4,7 @@ This document is the test inventory for [`app/(dashboard)/new-client/page.tsx`](
 
 ## Summary
 
-- **Unit tests:** 289 passing in 13 files
+- **Unit tests:** 302 passing in 15 files
 - **E2E:** 4 Playwright tests in [`e2e/new-client.spec.ts`](../../e2e/new-client.spec.ts), env-gated
 - **Runner:** Vitest + React Testing Library + jsdom; Playwright for E2E
 
@@ -15,7 +15,7 @@ The suites are layered on purpose. The page suite mocks the store and the step s
 Create Plan-only commands:
 
 ```bash
-pnpm test:new-client           # all 14 suites (291 tests)
+pnpm test:new-client           # all 15 suites (302 tests)
 pnpm test:new-client:watch     # watch mode
 pnpm test:new-client:coverage  # suite + V8 coverage
 ```
@@ -50,13 +50,13 @@ pnpm test:e2e
 | --- | ----------------------------------------------------------------------------------- | ----: | --------------------------------------------------------------------------------------------------------------- |
 | 1   | `app/(dashboard)/new-client/__tests__/page.test.tsx`                                |    54 | Page orchestration: init/resume (server-loaded, server-draft discovery), Complete, autosave + status toasts, the retry / save-draft escape hatches, leave guard, step wiring |
 | 2   | `components/wizard/__tests__/new-client-wizard.test.tsx`                            |    18 | Footer bar (including the page-supplied save action), step-3 gates, validation error UX, duplicate-name dialog, comment surface |
-| 3   | `components/wizard/new-client-steps/__tests__/step-1-company-basics.test.tsx`       |     7 | Plan type, company-name → portal slug, manual-edit latch, website normalisation, pre-Next flush                 |
+| 3   | `components/wizard/new-client-steps/__tests__/step-1-company-basics.test.tsx`       |     8 | Plan type, 65-character company-name cap, company-name → portal slug, manual-edit latch, website normalisation, pre-Next flush |
 | 4   | `components/wizard/new-client-steps/__tests__/step-3-key-contacts.test.tsx`         |    11 | Slide routing (prompt → form → categories → preview), persisted transitions, backward-only dots, invite refresh |
 | 5   | `components/wizard/new-client-steps/__tests__/step-4-compliance-documents.test.tsx` |    10 | Server document load, Skip for now, upload→list switch, the List tab's count, delete confirmation, category persistence |
 | 6   | `components/wizard/new-client-steps/__tests__/step-5-disclaimer.test.tsx`           |     7 | Disclaimer source priority, default seed, debounced inline save, footer background                              |
 | 7   | `components/wizard/new-client-steps/sections/utils/__tests__/utils.test.ts`         |    25 | Hero/thumbnail auto-crops, brand-image conversions, R2 URL resolution, full-resolution export                   |
 | 8   | `lib/__tests__/new-client-wizard-resume.test.ts`                                    |    34 | Snapshot ownership, pending pointer, `lookupDraft` three-state answer, saved-at formatting                      |
-| 9   | `lib/__tests__/new-client-wizard-validation-v2.test.ts`                             |    52 | Per-step validation, error fields/messages, step-3b contact rules, plan category limits, portal visibility      |
+| 9   | `lib/__tests__/new-client-wizard-validation-v2.test.ts`                             |    53 | Per-step validation, company-name length cap, error fields/messages, step-3b contact rules, plan category limits, portal visibility |
 | 10  | `lib/__tests__/new-client-wizard-store.test.ts`                                     |    20 | `enqueueDraftSave` serialization, transition flag, `getCompanyBasicsSubStep`, `saveAsDraft` duplicate/retry     |
 | 11  | `app/api/new-client-wizard/save-draft/__tests__/route.test.ts`                      |    20 | Draft persistence contract: sub-record upserts, client create/update, duplicate names, documents                |
 | 12  | `app/api/new-client-wizard/__tests__/session-lifecycle.test.ts`                     |    29 | Session GET/POST/PUT, `load-draft` transforms, `list-drafts`, `delete-draft`, `cleanup`                         |
@@ -226,6 +226,7 @@ Prepare these before running the manual checklist:
 ### 2. Step 1 — company basics
 
 - [ ] Choosing Client or Prospect persists the plan type.
+- [ ] The Company Name field caps at 65 characters and shows the `x/65 characters` counter near the limit.
 - [ ] Typing a company name fills the Portal URL with a slug; editing the URL by hand stops further updates.
 - [ ] The website field strips the scheme on blur and keeps `www.`.
 - [ ] Missing company name, portal URL or brand colours block Next with a field-specific toast.

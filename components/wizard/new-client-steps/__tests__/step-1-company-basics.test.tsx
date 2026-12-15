@@ -1,6 +1,6 @@
 import React from "react";
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -99,6 +99,17 @@ describe("NewClientStep1", () => {
     expect(portalUrlInput()).toBeInTheDocument();
     expect(screen.getByTestId("brand-colors-section")).toBeInTheDocument();
     expect(screen.getByTestId("brand-images-section")).toBeInTheDocument();
+  });
+
+  it("caps the company name at 65 characters", () => {
+    render(<NewClientStep1 />);
+    const input = screen.getByLabelText(/Company Name/) as HTMLInputElement;
+    expect(input).toHaveAttribute("maxlength", "65");
+
+    fireEvent.change(input, { target: { value: "A".repeat(80) } });
+
+    expect(input).toHaveValue("A".repeat(65));
+    expect(screen.getByText("65/65 characters")).toBeInTheDocument();
   });
 
   it("persists the chosen plan type", async () => {

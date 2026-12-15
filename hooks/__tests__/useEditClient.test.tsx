@@ -377,6 +377,15 @@ describe("validation", () => {
     ]);
   });
 
+  it("flags a company name longer than the shared 65-character cap", async () => {
+    const { result } = await loaded({ companyName: "A".repeat(66) });
+
+    expect(result.current.isFormValid()).toBe(false);
+    expect(result.current.getValidationErrors().companyName).toEqual([
+      "Company name must be 65 characters or fewer",
+    ]);
+  });
+
   it("decorates length rules the save gate does not enforce", async () => {
     const { result } = await loaded();
 

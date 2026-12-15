@@ -12,6 +12,11 @@ import { UniversalImageEditorModal } from "@/components/ui/universal-image-edito
 import { Building2, Globe, Image as ImageIcon, CheckCircle2, AlertCircle, Sparkles, Upload, Plus, X, AlertTriangle, Loader2, XCircle } from "lucide-react";
 import { isValidDomain, normalizeCleanDomain } from "@/lib/url-utils";
 import { clearResolvedErrors } from "@/lib/live-validation";
+import {
+  clampCompanyName,
+  COMPANY_NAME_MAX_LENGTH,
+  COMPANY_NAME_TOO_LONG_MESSAGE,
+} from "@/lib/company-name";
 import { deleteFromR2 } from "@/lib/upload-to-r2";
 import { BrandImagesSection } from "./sections/brand-images-section";
 import { BrandColorsSection } from "./sections/brand-colors-section";
@@ -290,6 +295,9 @@ export function NewClientStep1({
     const trimmed = value.trim();
     if (!trimmed) return "Company name is required";
     if (trimmed.length < 2) return "Company name must be at least 2 characters";
+    if (trimmed.length > COMPANY_NAME_MAX_LENGTH) {
+      return COMPANY_NAME_TOO_LONG_MESSAGE;
+    }
     return null;
   };
 
@@ -810,7 +818,7 @@ export function NewClientStep1({
                       data-field="companyName"
                       value={companyData.companyName}
                       onChange={(e) => {
-                        const value = e.target.value.slice(0, 65);
+                        const value = clampCompanyName(e.target.value);
                         if (touchedFields["companyName"]) {
                           setFieldError("companyName", validateCompanyName(value));
                         }
@@ -833,7 +841,7 @@ export function NewClientStep1({
                         setFieldError("companyName", validateCompanyName(companyData.companyName));
                       }}
                       placeholder="Enter company name"
-                      maxLength={65}
+                      maxLength={COMPANY_NAME_MAX_LENGTH}
                       required
                       destructive={isFieldInvalid("companyName")}
                     />
@@ -847,14 +855,14 @@ export function NewClientStep1({
                         }`}
                     >
                       <span
-                        className={`text-xs transition-colors duration-300 ${companyData.companyName.length >= 65
+                        className={`text-xs transition-colors duration-300 ${companyData.companyName.length >= COMPANY_NAME_MAX_LENGTH
                           ? "text-red-500 dark:text-red-400"
                           : "text-muted-foreground dark:text-gray-400"
                           }`}
                       >
-                        {companyData.companyName.length}/65 characters
+                        {companyData.companyName.length}/{COMPANY_NAME_MAX_LENGTH} characters
                       </span>
-                      {companyData.companyName.length >= 65 && (
+                      {companyData.companyName.length >= COMPANY_NAME_MAX_LENGTH && (
                         <Badge
                           variant="destructive"
                           className="text-xs animate-in fade-in slide-in-from-right-2 duration-500"

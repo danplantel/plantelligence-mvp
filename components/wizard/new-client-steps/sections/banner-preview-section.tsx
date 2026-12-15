@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useNewClientWizardStore } from "@/lib/new-client-wizard-store";
+import { clampCompanyName, COMPANY_NAME_MAX_LENGTH } from "@/lib/company-name";
 import type {
   BrandImageData,
   BrandImagesData,
@@ -1088,7 +1089,7 @@ export function BannerPreviewSection({
                 id="companyName"
                 value={editedCompanyName}
                 onChange={(e) => {
-                  const value = e.target.value.slice(0, 65);
+                  const value = clampCompanyName(e.target.value);
                   setEditedCompanyName(value);
                   // Update preview in real-time
                   if (value) {
@@ -1101,10 +1102,10 @@ export function BannerPreviewSection({
                   }
                 }}
                 placeholder="Enter company name"
-                maxLength={65}
+                maxLength={COMPANY_NAME_MAX_LENGTH}
               />
               <p className="text-xs text-muted-foreground text-right">
-                {editedCompanyName.length}/65 characters
+                {editedCompanyName.length}/{COMPANY_NAME_MAX_LENGTH} characters
               </p>
             </div>
           </div>

@@ -125,6 +125,24 @@ describe("Header", () => {
     expect(company).toHaveClass("text-accent-blue");
   });
 
+  it("gives the title column a fixed width and truncates a long company name", () => {
+    mocks.title = "Edit Plan - Acme International Holdings and Benefits Group";
+
+    render(<Header />);
+
+    const heading = screen.getByRole("heading", { level: 1 });
+    const titleColumn = heading.parentElement!;
+    expect(titleColumn.className).toContain("w-[180px]");
+    expect(titleColumn.className).toContain("xl:w-[240px]");
+    expect(titleColumn.className).toContain("2xl:w-[300px]");
+    expect(titleColumn.className).toContain("overflow-hidden");
+    expect(heading.className).toContain("truncate");
+    expect(heading).toHaveAttribute(
+      "title",
+      "Edit Plan - Acme International Holdings and Benefits Group",
+    );
+  });
+
   it("keeps a title with no company separator intact", () => {
     mocks.title = "Dashboard";
 
@@ -346,6 +364,8 @@ describe("Header", () => {
       "true",
     );
     expect(portal.parentElement?.className).toContain("justify-start");
+    const titleColumn = portal.closest("nav")!.firstElementChild as HTMLElement;
+    expect(titleColumn.className).not.toContain("w-[180px]");
   });
 
   it("clears the tab-strip allowance when switching to a stepper", async () => {

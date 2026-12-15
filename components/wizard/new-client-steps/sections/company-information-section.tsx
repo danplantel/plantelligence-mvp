@@ -9,6 +9,7 @@ import { InfoDialog } from "@/components/ui/info-dialog";
 import { Sparkles, Info } from "lucide-react";
 import { CompanyData } from "@/types/new-client-wizard";
 import { Button } from "@/components/ui/button";
+import { clampCompanyName, COMPANY_NAME_MAX_LENGTH } from "@/lib/company-name";
 
 interface CompanyInformationSectionProps {
   data: CompanyData;
@@ -48,11 +49,10 @@ export function CompanyInformationSection({
               <Input
                 value={data.companyName}
                 onChange={(e) => {
-                  const value = e.target.value.slice(0, 65);
-                  onDataChange("companyName", value);
+                  onDataChange("companyName", clampCompanyName(e.target.value));
                 }}
                 placeholder="Enter company name"
-                maxLength={65}
+                maxLength={COMPANY_NAME_MAX_LENGTH}
               />
             </div>
 

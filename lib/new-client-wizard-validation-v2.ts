@@ -19,6 +19,10 @@ import {
   toContactCtaOptions,
   toStoredCtaTypes,
 } from "@/lib/contact-cta";
+import {
+  COMPANY_NAME_MAX_LENGTH,
+  COMPANY_NAME_TOO_LONG_MESSAGE,
+} from "@/lib/company-name";
 
 const getFieldFromError = (message: string): string[] => {
   try {
@@ -80,6 +84,11 @@ export const validateCompanyBasics = (data: CompanyBasicsData) => {
   // Required company data fields
   if (!data.companyName || data.companyName.trim() === "") {
     errors.push({ field: "companyName", message: "Company name is required" });
+  } else if (data.companyName.trim().length > COMPANY_NAME_MAX_LENGTH) {
+    errors.push({
+      field: "companyName",
+      message: COMPANY_NAME_TOO_LONG_MESSAGE,
+    });
   }
 
   // Company website is optional in new structure
