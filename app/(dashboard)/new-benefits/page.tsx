@@ -8,7 +8,7 @@ import {
 import { persistPlanSelection } from "@/lib/plan-selector-storage";
 import { fetchProfileOnce } from "@/lib/fetch-profile";
 import { fetchBenefitRowsOnce } from "@/lib/fetch-client";
-import { HeaderSaveStatus } from "@/components/layout/header-save-status";
+import { SaveStatusToast } from "@/components/layout/save-status-toast";
 import type { SaveStatus } from "@/components/layout/save-status-badge";
 import {
   resetBenefitsSave,
@@ -129,13 +129,13 @@ function NewBenefitsPageInner() {
   } = useBenefitsWizardStore();
 
   /**
-   * What the header reports.
+   * What the page reports as a toast.
    *
    * The steps write to the Benefit row on their own debounce and report through
-   * `lib/benefits-save-status`; this page is the one place that knows there is a
-   * header to show it in. "Saved" is the resting state — the hub on screen is
-   * what the server holds — and the steps flip it to saving/error around THEIR
-   * write, so the pill never claims work the page has not sent yet.
+   * `lib/benefits-save-status`; this page is the one place that turns that into
+   * user feedback. "Saved" is the resting state — the hub on screen is what the
+   * server holds — and the steps flip it to saving/error around THEIR write, so
+   * the toast never claims work the page has not sent yet.
    */
   const benefitsSave = useBenefitsSaveStatus();
   const benefitsSaveStatus: {
@@ -962,7 +962,7 @@ function NewBenefitsPageInner() {
 
   return (
     <>
-      <HeaderSaveStatus
+      <SaveStatusToast
         status={benefitsSaveStatus.status}
         label={benefitsSaveStatus.label}
         title={benefitsSaveStatus.title}

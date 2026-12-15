@@ -56,6 +56,9 @@ const mocks = vi.hoisted(() => {
     push: vi.fn(),
     toastSuccess: vi.fn(),
     toastError: vi.fn(),
+    toastLoading: vi.fn(),
+    toastWarning: vi.fn(),
+    toastDismiss: vi.fn(),
     saveBenefit: vi.fn(
       async (): Promise<{ success: boolean; error?: string }> => ({
         success: true,
@@ -78,7 +81,13 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("sonner", () => ({
-  toast: { success: mocks.toastSuccess, error: mocks.toastError },
+  toast: {
+    success: mocks.toastSuccess,
+    error: mocks.toastError,
+    loading: mocks.toastLoading,
+    warning: mocks.toastWarning,
+    dismiss: mocks.toastDismiss,
+  },
 }));
 
 vi.mock("swr", () => ({
@@ -220,6 +229,9 @@ beforeEach(() => {
   mocks.push.mockReset();
   mocks.toastSuccess.mockReset();
   mocks.toastError.mockReset();
+  mocks.toastLoading.mockReset();
+  mocks.toastWarning.mockReset();
+  mocks.toastDismiss.mockReset();
   mocks.saveBenefit.mockReset().mockResolvedValue({ success: true });
   mocks.purgeDraftBenefit.mockReset().mockResolvedValue(undefined);
   mocks.forgetDraftBenefit.mockReset();
@@ -235,17 +247,11 @@ beforeEach(() => {
   const portal = document.createElement("div");
   portal.id = "header-tabs-portal";
   document.body.appendChild(portal);
-  // The autosave status is portalled into the header's own target node (the
-  // Header renders it at the left edge of the action cluster).
-  const saveStatusPortal = document.createElement("div");
-  saveStatusPortal.id = "header-save-status-portal";
-  document.body.appendChild(saveStatusPortal);
   window.history.replaceState({}, "", "/edit-benefit/plan-1/Retirement");
 });
 
 afterEach(() => {
   headerPortal()?.remove();
-  document.getElementById("header-save-status-portal")?.remove();
   vi.useRealTimers();
 });
 
@@ -522,10 +528,14 @@ describe("BenefitEditPage autosave", () => {
       timeout: 3000,
     });
     await waitFor(() =>
-      expect(screen.getByText("All changes saved")).toBeInTheDocument(),
+      expect(mocks.toastSuccess).toHaveBeenCalledWith(
+        "All changes saved",
+        expect.objectContaining({
+          id: expect.any(String),
+          duration: expect.any(Number),
+        }),
+      ),
     );
-    // Silent: the bar carries the outcome, not a toast per write.
-    expect(mocks.toastSuccess).not.toHaveBeenCalled();
     expect(
       screen.queryByRole("button", { name: /Save changes/ }),
     ).not.toBeInTheDocument();
@@ -535,9 +545,12 @@ describe("BenefitEditPage autosave", () => {
     mocks.state.stepData.step1.landingCardBody = "";
     await renderReady();
 
-    expect(
-      screen.getByText("Add your Glance Card image and body text to save"),
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mocks.toastWarning).toHaveBeenCalledWith(
+        "Add your Glance Card image and body text to save",
+        expect.objectContaining({ duration: Infinity }),
+      ),
+    );
     expect(
       screen.getByRole("button", { name: /Save changes/ }),
     ).toBeInTheDocument();
@@ -559,7 +572,7 @@ describe("BenefitEditPage autosave", () => {
     );
   });
 
-  it("reports a failed automatic write in the bar", async () => {
+  it("reports a failed automatic write as a toast", async () => {
     const user = userEvent.setup();
     mocks.saveBenefit.mockResolvedValue({ success: false, error: "nope" });
     await renderReady("plan-1", "Company / Plan Sponsor");
@@ -569,15 +582,15 @@ describe("BenefitEditPage autosave", () => {
 
     await waitFor(
       () =>
-        expect(
-          screen.getByText("Couldn’t save — your changes are kept"),
-        ).toBeInTheDocument(),
+        expect(mocks.toastError).toHaveBeenCalledWith(
+          "Couldn’t save — your changes are kept",
+          expect.objectContaining({ duration: Infinity }),
+        ),
       { timeout: 3000 },
     );
-    expect(mocks.toastError).not.toHaveBeenCalled();
   });
 
-  it("reports a thrown automatic write in the bar too", async () => {
+  it("reports a thrown automatic write as a toast too", async () => {
     const user = userEvent.setup();
     mocks.saveBenefit.mockRejectedValue(new Error("network"));
     await renderReady("plan-1", "Company / Plan Sponsor");
@@ -587,9 +600,10 @@ describe("BenefitEditPage autosave", () => {
 
     await waitFor(
       () =>
-        expect(
-          screen.getByText("Couldn’t save — your changes are kept"),
-        ).toBeInTheDocument(),
+        expect(mocks.toastError).toHaveBeenCalledWith(
+          "Couldn’t save — your changes are kept",
+          expect.objectContaining({ duration: Infinity }),
+        ),
       { timeout: 3000 },
     );
   });
@@ -608,14 +622,24 @@ describe("BenefitEditPage autosave", () => {
     await user.type(input, "Yoga");
 
     await waitFor(
-      () => expect(screen.getByText("Saving…")).toBeInTheDocument(),
+      () =>
+        expect(mocks.toastLoading).toHaveBeenCalledWith(
+          "Saving…",
+          expect.objectContaining({ duration: Infinity }),
+        ),
       { timeout: 3000 },
     );
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
 
     resolveSave({ success: true });
     await waitFor(() =>
-      expect(screen.getByText("All changes saved")).toBeInTheDocument(),
+      expect(mocks.toastSuccess).toHaveBeenCalledWith(
+        "All changes saved",
+        expect.objectContaining({
+          id: expect.any(String),
+          duration: expect.any(Number),
+        }),
+      ),
     );
   });
 

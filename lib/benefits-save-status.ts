@@ -9,8 +9,9 @@ import { useSyncExternalStore } from "react";
  * Step 2 draft the Benefit row with `?updateOnly=1`, Step 5 writes the plan's
  * disclaimers and footer colour). Those writes live inside the step components,
  * so the page cannot infer their state from the store. They report through this
- * tiny external store instead, and the page renders it as the dashboard
- * header's `SaveStatusBadge` — the same pill the other editing flows use.
+ * tiny external store instead, and the page renders it as an autosave toast
+ * (`SaveStatusToast`) so the Create Benefit flow matches the other editors
+ * without occupying space in the dashboard header.
  */
 export type BenefitsSaveState = "idle" | "saving" | "saved" | "error";
 

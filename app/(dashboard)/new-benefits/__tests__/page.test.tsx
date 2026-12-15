@@ -78,6 +78,9 @@ const mocks = vi.hoisted(() => {
     setSubtitle: vi.fn(),
     toastSuccess: vi.fn(),
     toastError: vi.fn(),
+    toastLoading: vi.fn(),
+    toastWarning: vi.fn(),
+    toastDismiss: vi.fn(),
     persistPlanSelection: vi.fn(),
     fetchProfileOnce: vi.fn(async (): Promise<any> => null),
     fetchBenefitRowsOnce: vi.fn(async (): Promise<any[]> => []),
@@ -134,7 +137,13 @@ vi.mock("@/hooks/usePageTitleContext", () => ({
 }));
 
 vi.mock("sonner", () => ({
-  toast: { success: mocks.toastSuccess, error: mocks.toastError },
+  toast: {
+    success: mocks.toastSuccess,
+    error: mocks.toastError,
+    loading: mocks.toastLoading,
+    warning: mocks.toastWarning,
+    dismiss: mocks.toastDismiss,
+  },
 }));
 
 vi.mock("@/hooks/use-navigate-away-guard", () => ({
@@ -335,16 +344,7 @@ function completeStep2(overrides: Record<string, any> = {}) {
   };
 }
 
-afterEach(() => {
-  document.getElementById("header-save-status-portal")?.remove();
-});
-
 beforeEach(() => {
-  if (!document.getElementById("header-save-status-portal")) {
-    const portal = document.createElement("div");
-    portal.id = "header-save-status-portal";
-    document.body.appendChild(portal);
-  }
   mocks.resetState();
   mocks.listeners.clear();
   mocks.guardOptions = null;
@@ -358,6 +358,9 @@ beforeEach(() => {
   mocks.setSubtitle.mockReset();
   mocks.toastSuccess.mockReset();
   mocks.toastError.mockReset();
+  mocks.toastLoading.mockReset();
+  mocks.toastWarning.mockReset();
+  mocks.toastDismiss.mockReset();
   mocks.persistPlanSelection.mockReset();
   mocks.fetchProfileOnce.mockReset().mockResolvedValue(null);
   mocks.fetchBenefitRowsOnce.mockReset().mockResolvedValue([]);
@@ -646,17 +649,27 @@ describe("NewBenefitsPage deep-link initialization", () => {
     expect(written).not.toHaveProperty("benefitFieldsLoadedCategories");
   });
 
-  it("reports the benefit's save state in the header once a step writes", async () => {
+  it("reports the benefit's save state as toasts once a step writes", async () => {
     await renderReady();
 
-    // Arriving on the page saved nothing, so there is no pill to show.
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    // Arriving on the page saved nothing, so there is no toast to show.
+    expect(mocks.toastLoading).not.toHaveBeenCalled();
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
 
     act(() => beginBenefitsSave());
-    expect(screen.getByRole("status")).toHaveTextContent("Saving…");
+    expect(mocks.toastLoading).toHaveBeenCalledWith(
+      "Saving…",
+      expect.objectContaining({ id: expect.any(String), duration: Infinity }),
+    );
 
     act(() => finishBenefitsSave());
-    expect(screen.getByRole("status")).toHaveTextContent("All changes saved");
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(
+      "All changes saved",
+      expect.objectContaining({
+        id: expect.any(String),
+        duration: expect.any(Number),
+      }),
+    );
 
     act(() => resetBenefitsSave());
   });

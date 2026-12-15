@@ -4,13 +4,14 @@ This document is the test inventory for [`components/layout/header.tsx`](../../c
 
 ## Summary
 
-- **Unit tests:** 91 passing across 8 files
+- **Unit tests:** 98 passing across 9 files
 - **Header:** 21 tests
 - **Sidebar:** 34 tests
 - **Layout client:** 6 tests
 - **Notifications menu:** 5 tests
 - **Save-status badge:** 8 tests
 - **Header save-status portal wrapper:** 7 tests
+- **Save-status toast:** 7 tests
 - **Portal save-status mapping:** 6 tests
 - **Video wizard save-status mapping:** 4 tests
 - **Runner:** Vitest + React Testing Library + jsdom
@@ -21,7 +22,7 @@ This document is the test inventory for [`components/layout/header.tsx`](../../c
 Chrome-only commands:
 
 ```bash
-pnpm test:header-sidebar           # Header + Sidebar + layout + save-status suites (91 tests)
+pnpm test:header-sidebar           # Header + Sidebar + layout + save-status suites (98 tests)
 pnpm test:header-sidebar:watch     # watch mode
 pnpm test:header-sidebar:coverage  # suites + V8 coverage
 ```
@@ -68,6 +69,7 @@ Still worth adding: a Viewer-specific nav journey and a real Edit Plan/Edit Bene
 | 6   | `components/layout/__tests__/header-save-status.test.tsx` | 7 | Quiet on arrival, the 10s "saved" confirmation window (and no restart while it stays saved), failures staying put, tooltips, `confirmationKey` re-arming, and no target                                              |
 | 7   | `lib/__tests__/portal-save-status.test.ts`                | 6 | The Employee Resources page's provider `saveState` → header pill mapping (idle / saving / pending / error / publish)                                                                                      |
 | 8   | `lib/__tests__/video-wizard-save-status.test.ts`          | 4 | The Video wizard's local-only draft → header pill mapping (resting / draft kept in this browser / finishing)                                                                                              |
+| 9   | `components/layout/__tests__/save-status-toast.test.tsx`  | 7 | Toast counterpart used by Create/Edit Client and Benefit: quiet on arrival, saving → saved confirmation, persistent errors/pauses, `confirmationKey` re-arming, dismiss on unmount |
 
 ## Unit test inventory
 
@@ -160,6 +162,23 @@ The wrapper is the one place that decides *when* the pill is visible. `saved` is
 a confirmation, not a resting state: an untouched page has saved nothing, so it
 shows no pill at all; a successful write shows one for ten seconds. `saving`,
 `pending`, `paused` and `error` stay on screen until they resolve.
+
+### `components/layout/__tests__/save-status-toast.test.tsx`
+
+**SaveStatusToast**
+
+- stays quiet when a page opens already saved
+- shows saving progress and replaces it with a short saved confirmation
+- does not re-announce saved while the state simply stays saved
+- keeps errors and paused states visible with their longer reason
+- omits the description when the title matches the label
+- re-arms the confirmation when a new local write lands (`confirmationKey`)
+- dismisses its toast when the page unmounts
+
+The toast component mirrors `HeaderSaveStatus` for the Create/Edit Client and
+Create/Edit Benefit pages. It updates one Sonner toast in place, keeps the
+header's action cluster free of the pill, and preserves the same quiet-on-arrival
+and persistent-error semantics.
 
 ### `lib/__tests__/video-wizard-save-status.test.ts`
 

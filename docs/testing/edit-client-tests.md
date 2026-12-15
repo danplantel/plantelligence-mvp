@@ -12,7 +12,7 @@ It covers the page's orchestration (loading / error / preview branches, header a
 
 | Layer              | What it proves                                                              |
 | ------------------ | --------------------------------------------------------------------------- |
-| Page               | The branches, header/title, portaled tabs, cross-page plan selection, comment surface, save bar wiring |
+| Page               | The branches, header/title, portaled tabs, cross-page plan selection, comment surface, autosave status toasts, save bar wiring |
 | Header band        | Validation badges, Open Portal URL, delete-plan type-to-confirm gate        |
 | Header Benefits menu | Plan benefits dropdown to the right of Disclosures; Add vs Edit destination |
 | Save bar           | Whether a plan can be saved at all, and the busy/invalid affordances        |
@@ -297,7 +297,7 @@ Prepare these before running the manual checklist or the E2E suite:
 - [ ] Save is disabled or explains why for an invalid Active plan.
 - [ ] Save shows a busy state, toasts on success, and refreshes the slug list.
 - [ ] A failed save keeps the page open and reports the API error.
-- [ ] Saving works every time the autosave cannot finish alone — a pending rename, an unconfirmed upload or disclosure, an invalid Active plan — and also after a refused automatic write (the button returns instead of leaving the red pill as a dead end).
+- [ ] Saving works every time the autosave cannot finish alone — a pending rename, an unconfirmed upload or disclosure, an invalid Active plan — and also after a refused automatic write (the button returns instead of leaving the error toast as a dead end).
 
 ### 9. Comments
 

@@ -15,7 +15,7 @@ import NewClientPage from "../page";
  *  - the ownership / draft verification gate before anything is shown;
  *  - the resume-or-new-plan dialog, including its two exit paths;
  *  - Complete Setup (toasts, navigation, busy states);
- *  - the shared autosave, its skip/baseline rules and the header status pill;
+ *  - the shared autosave, its skip/baseline rules and its status toasts;
  *  - which step renders and which footer flags the wizard receives.
  *
  * The real `hasUnsavedWizardWork` is used (not mocked) so the leave-guard
@@ -74,6 +74,9 @@ const mocks = vi.hoisted(() => {
     toastSuccess: vi.fn(),
     toastError: vi.fn(),
     toastInfo: vi.fn(),
+    toastLoading: vi.fn(),
+    toastWarning: vi.fn(),
+    toastDismiss: vi.fn(),
     fetch: vi.fn(),
     consumePendingDraftSelection: vi.fn(),
     isDuplicatePlanNameError: vi.fn(() => false),
@@ -110,6 +113,9 @@ vi.mock("sonner", () => ({
     success: mocks.toastSuccess,
     error: mocks.toastError,
     info: mocks.toastInfo,
+    loading: mocks.toastLoading,
+    warning: mocks.toastWarning,
+    dismiss: mocks.toastDismiss,
   },
 }));
 
@@ -285,6 +291,9 @@ beforeEach(() => {
   mocks.toastSuccess.mockReset();
   mocks.toastError.mockReset();
   mocks.toastInfo.mockReset();
+  mocks.toastLoading.mockReset();
+  mocks.toastWarning.mockReset();
+  mocks.toastDismiss.mockReset();
   mocks.consumePendingDraftSelection.mockReset();
   mocks.isDuplicatePlanNameError.mockReset().mockReturnValue(false);
   mocks.clearWizardBrowserState.mockReset();
@@ -306,18 +315,10 @@ beforeEach(() => {
 
   window.history.replaceState({}, "", "/new-client");
   sessionStorage.clear();
-
-  // The header renders this node; the page portals its autosave pill into it.
-  if (!document.getElementById("header-save-status-portal")) {
-    const portal = document.createElement("div");
-    portal.id = "header-save-status-portal";
-    document.body.appendChild(portal);
-  }
 });
 
 afterEach(() => {
   vi.useRealTimers();
-  document.getElementById("header-save-status-portal")?.remove();
 });
 
 describe("NewClientPage shell and initialization", () => {
@@ -962,18 +963,27 @@ describe("NewClientPage autosave", () => {
     ).toBe(true);
   });
 
-  it("shows a short generic paused status in the header until there is something to save", async () => {
+  it("toasts a short generic paused status until there is something to save", async () => {
     await renderReady();
 
-    const badge = screen.getByRole("status");
-    expect(badge).toHaveTextContent("Not saved yet");
-    // The specific instruction stays available on hover...
-    expect(badge).toHaveAttribute("title", "Add a company name to save a draft");
-    // ...so the visible pill never carries the long sentence.
-    expect(badge).not.toHaveTextContent("Add a company name to save a draft");
+    await waitFor(() =>
+      expect(mocks.toastWarning).toHaveBeenCalledWith(
+        "Not saved yet",
+        expect.objectContaining({
+          description: "Add a company name to save a draft",
+          duration: Infinity,
+        }),
+      ),
+    );
+    // The visible toast title stays generic; the full instruction lives in the
+    // description instead.
+    expect(mocks.toastWarning).not.toHaveBeenCalledWith(
+      "Add a company name to save a draft",
+      expect.anything(),
+    );
   });
 
-  it("shows All changes saved in the header after the draft is written", async () => {
+  it("toasts All changes saved after the draft is written", async () => {
     const view = await renderReady();
     mocks.fetch.mockResolvedValue(
       jsonResponse({ success: true, clientId: "draft-9" }),
@@ -984,10 +994,16 @@ describe("NewClientPage autosave", () => {
     view.rerender(<NewClientPage />);
     await advanceAutosave();
 
-    expect(screen.getByRole("status")).toHaveTextContent("All changes saved");
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(
+      "All changes saved",
+      expect.objectContaining({
+        id: expect.any(String),
+        duration: expect.any(Number),
+      }),
+    );
   });
 
-  it("shows a failed automatic write in the header", async () => {
+  it("toasts a failed automatic write", async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const view = await renderReady();
     mocks.fetch.mockResolvedValue(
@@ -999,13 +1015,14 @@ describe("NewClientPage autosave", () => {
     view.rerender(<NewClientPage />);
     await advanceAutosave();
 
-    expect(screen.getByRole("status")).toHaveTextContent(
+    expect(mocks.toastError).toHaveBeenCalledWith(
       "Couldn’t save — your changes are kept",
+      expect.objectContaining({ duration: Infinity }),
     );
     warnSpy.mockRestore();
   });
 
-  it("pauses generically after a duplicate response, with the reason in the tooltip", async () => {
+  it("pauses generically after a duplicate response, with the reason in the toast description", async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const view = await renderReady();
     mocks.fetch.mockResolvedValue(
@@ -1017,11 +1034,12 @@ describe("NewClientPage autosave", () => {
     view.rerender(<NewClientPage />);
     await advanceAutosave();
 
-    const badge = screen.getByRole("status");
-    expect(badge).toHaveTextContent("Not saved yet");
-    expect(badge).toHaveAttribute(
-      "title",
-      "Plan name already in use — save a draft to resolve",
+    expect(mocks.toastWarning).toHaveBeenCalledWith(
+      "Not saved yet",
+      expect.objectContaining({
+        description: "Plan name already in use — save a draft to resolve",
+        duration: Infinity,
+      }),
     );
     warnSpy.mockRestore();
   });
@@ -1064,7 +1082,10 @@ describe("NewClientPage autosave", () => {
     await act(async () => {});
 
     expect(saveDraftCalls()).toHaveLength(2);
-    expect(mocks.toastError).not.toHaveBeenCalled();
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(
+      "All changes saved",
+      expect.objectContaining({ id: expect.any(String) }),
+    );
     // A write that landed clears the failure, so the button goes away.
     expect(
       screen.queryByRole("button", { name: "Retry save" }),
@@ -1178,7 +1199,7 @@ describe("NewClientPage leave guard", () => {
       "Failed to delete draft client:",
       "boom",
     );
-    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    expect(mocks.toastSuccess).not.toHaveBeenCalledWith("Draft plan deleted");
     expect(mocks.state.resetWizard).toHaveBeenCalledTimes(1);
   });
 
@@ -1196,7 +1217,7 @@ describe("NewClientPage leave guard", () => {
       await mocks.guardOptions.onDiscard();
     });
 
-    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    expect(mocks.toastSuccess).not.toHaveBeenCalledWith("Draft plan deleted");
     expect(mocks.state.resetWizard).toHaveBeenCalledTimes(1);
   });
 });

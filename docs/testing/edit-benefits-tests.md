@@ -166,6 +166,17 @@ The wizard store, steps, preview, delete dialog, save/purge helpers, router and 
 - every edit writes `benefitTitle` to the store and updates the counter
 - `maxLength` is 35
 
+**Autosave (9)**
+
+- needs a plan id before it writes anything
+- writes an edit by itself, with no Save button
+- reports a successful write as an "All changes saved" toast
+- reports a failed or thrown automatic write as a persistent error toast
+- keeps an explicit Save while the Glance Card is missing, with a paused toast explaining why
+- disables Cancel while a write is in flight (with a "Saving…" toast)
+- re-asserts the Custom name and patches the Browse Benefits cache after a write
+- does not write an empty Custom name over the saved one
+
 **Save (8)**
 
 - missing plan id → **Plan ID missing. Cannot save benefit.**

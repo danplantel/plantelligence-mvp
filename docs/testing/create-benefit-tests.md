@@ -2,7 +2,7 @@
 
 This document is the test inventory for [`app/(dashboard)/new-benefits/page.tsx`](<../../app/(dashboard)/new-benefits/page.tsx:68>), the Create Benefit wizard page.
 
-It covers the page's orchestration around the wizard: deep-link hydration, step validation, Previous/leave prompts, Cancel and row purge, publishing attestation and save, the organization-logo sync, the header/comment surface, and the leave guard.
+It covers the page's orchestration around the wizard: deep-link hydration, step validation, Previous/leave prompts, Cancel and row purge, publishing attestation and save, the organization-logo sync, the header/comment surface, the autosave status toasts, and the leave guard.
 
 ## Summary
 
@@ -110,6 +110,7 @@ and the suite above pins its two rules:
 - canonicalizes `Custom` to `Company / Plan Sponsor` for comments
 - registers no surface without a plan or category
 - scrolls to the top when `currentStep` changes
+- reports the benefit's save state as toasts: quiet on arrival, "Saving…" in flight, and "All changes saved" when the step write lands
 
 **Deep-link initialization**
 

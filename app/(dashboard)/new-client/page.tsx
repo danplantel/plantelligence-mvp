@@ -12,7 +12,7 @@ import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
 import { useAutosave } from "@/hooks/useAutosave";
 import type { SaveStatus } from "@/components/layout/save-status-badge";
-import { HeaderSaveStatus } from "@/components/layout/header-save-status";
+import { SaveStatusToast } from "@/components/layout/save-status-toast";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { isDuplicatePlanNameError } from "@/lib/duplicate-plan-name-error";
@@ -774,9 +774,9 @@ export default function NewClientPage() {
     </Button>
   ) : null;
 
-  // The same status mapping Edit Client uses, so the header pill means the same
-  // thing in both flows. The paused label stays generic (the header has room for
-  // a few words, not a sentence); the specific reason rides in the tooltip.
+  // The same status mapping Edit Client uses, so the toast means the same thing
+  // in both flows. The paused label stays generic; the specific reason rides in
+  // the toast description.
   const autosaveStatus: {
     status: SaveStatus;
     label: string;
@@ -847,11 +847,10 @@ export default function NewClientPage() {
         </div>
       ) : (
         <>
-          {/* The draft's state lives in the header's action cluster, the same
-              `#header-save-status-portal` Edit Client writes to. `HeaderSaveStatus`
-              owns when it is visible: nothing on arrival, ten seconds after a
-              successful write. */}
-          <HeaderSaveStatus
+          {/* The draft's state is reported as a toast so the header's action
+              cluster keeps its spacing. `SaveStatusToast` owns when it is
+              visible: nothing on arrival, a short confirmation after a save. */}
+          <SaveStatusToast
             status={autosaveStatus.status}
             label={autosaveStatus.label}
             title={autosaveStatus.title}

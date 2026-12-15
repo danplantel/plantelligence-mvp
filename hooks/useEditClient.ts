@@ -801,8 +801,8 @@ export function useEditClient() {
    * Write the plan.
    *
    * `silent` is the autosave's mode: it must not announce every debounced write
-   * (or every validation pass) with a toast — the page's own status line reports
-   * the outcome instead. The explicit Save button keeps the toasts.
+   * (or every validation pass) with a generic toast — the page's autosave status
+   * toast reports the outcome instead. The explicit Save button keeps the toasts.
    */
   const handleSave = async (
     options: { silent?: boolean } = {},

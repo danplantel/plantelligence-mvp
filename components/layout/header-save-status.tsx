@@ -52,9 +52,12 @@ interface HeaderSaveStatusProps {
 /**
  * The shared autosave/draft pill, rendered in the dashboard header.
  *
- * Every editing surface uses the same badge and the same node, so a page only
- * decides WHICH state it is reporting (see `describePortalSaveStatus` for the
- * portal panels, and the per-page mappings for the wizards).
+ * Header-based editing surfaces (Documents, Video, Employee Resources) use the
+ * same badge and the same node, so a page only decides WHICH state it is
+ * reporting (see `describePortalSaveStatus` for the portal panels, and the
+ * per-page mappings for the wizards). Create/Edit Client and Benefit report the
+ * same states through `SaveStatusToast` instead so the header action cluster
+ * keeps its spacing.
  *
  * `saved` is treated as a confirmation: it appears only when the page has just
  * transitioned into that state (or a `confirmationKey` moved), and hides itself

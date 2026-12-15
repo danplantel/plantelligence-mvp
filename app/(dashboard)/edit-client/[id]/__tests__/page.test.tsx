@@ -109,6 +109,9 @@ const mocks = vi.hoisted(() => {
     fetch: vi.fn(),
     toastError: vi.fn(),
     toastSuccess: vi.fn(),
+    toastLoading: vi.fn(),
+    toastWarning: vi.fn(),
+    toastDismiss: vi.fn(),
     swrAssignmentData: undefined as any,
   };
 });
@@ -151,7 +154,9 @@ vi.mock("sonner", () => ({
   toast: {
     error: mocks.toastError,
     success: mocks.toastSuccess,
-    warning: vi.fn(),
+    loading: mocks.toastLoading,
+    warning: mocks.toastWarning,
+    dismiss: mocks.toastDismiss,
     info: vi.fn(),
   },
 }));
@@ -398,6 +403,9 @@ beforeEach(() => {
   mocks.swrAssignmentData = { assignments: [], ownerEmails: [] };
   mocks.toastError.mockReset();
   mocks.toastSuccess.mockReset();
+  mocks.toastLoading.mockReset();
+  mocks.toastWarning.mockReset();
+  mocks.toastDismiss.mockReset();
   mocks.fetch.mockReset().mockResolvedValue({
     ok: true,
     status: 200,
@@ -407,11 +415,8 @@ beforeEach(() => {
 
   window.history.replaceState({}, "", "/edit-client/plan-1");
 
-  // The tab bar and the autosave status are portalled into the header's target
-  // nodes (`Header` renders both: the status sits left of the Comments button).
-  document.body.innerHTML =
-    '<div id="header-tabs-portal"></div>' +
-    '<div id="header-save-status-portal"></div>';
+  // The tab bar is portalled into the header's target node.
+  document.body.innerHTML = '<div id="header-tabs-portal"></div>';
 });
 
 describe("EditClientPage states", () => {
@@ -589,16 +594,19 @@ describe("EditClientPage save bar", () => {
     expect(mocks.push).toHaveBeenCalledWith("/clients");
   });
 
-  it("keeps the explicit Save for an Active plan that is not valid yet", () => {
+  it("keeps the explicit Save for an Active plan that is not valid yet", async () => {
     mocks.editClient.clientStatus = "Active";
     mocks.editClient.isFormValid = vi.fn(() => false);
 
     renderPage();
 
     // The autosave says why it is holding off, and hands the decision back.
-    expect(
-      screen.getByText("Complete the required fields to save"),
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mocks.toastWarning).toHaveBeenCalledWith(
+        "Complete the required fields to save",
+        expect.objectContaining({ duration: Infinity }),
+      ),
+    );
     const save = screen.getByTestId("save-button");
     expect(save).toHaveAttribute("data-status", "Active");
     expect(save).toHaveAttribute("data-valid", "false");
@@ -609,7 +617,10 @@ describe("EditClientPage save bar", () => {
     renderPage();
 
     // A page that has saved nothing yet must not claim "All changes saved".
-    expect(screen.queryByText("All changes saved")).not.toBeInTheDocument();
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    expect(mocks.toastWarning).not.toHaveBeenCalled();
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    expect(mocks.toastLoading).not.toHaveBeenCalled();
     expect(screen.queryByTestId("save-button")).not.toBeInTheDocument();
   });
 
@@ -633,6 +644,12 @@ describe("EditClientPage save bar", () => {
       { timeout: 3_000 },
     );
     expect(mocks.editClient.handleSave).toHaveBeenCalledWith({ silent: true });
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        "Couldn’t save — your changes are kept",
+        expect.objectContaining({ duration: Infinity }),
+      ),
+    );
   });
 
   it("saves from that explicit Save, then refreshes the portal slug list", async () => {

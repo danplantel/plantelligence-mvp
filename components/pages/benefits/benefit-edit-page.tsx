@@ -28,7 +28,7 @@ import { persistPlanSelection } from "@/lib/plan-selector-storage";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
 import { useAutosave } from "@/hooks/useAutosave";
 import type { SaveStatus } from "@/components/layout/save-status-badge";
-import { HeaderSaveStatus } from "@/components/layout/header-save-status";
+import { SaveStatusToast } from "@/components/layout/save-status-toast";
 import {
   getBenefitPortalSegment,
   getBenefitsHubOpenPortalUrl,
@@ -442,9 +442,10 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
     savedSignature !== null && savedSignature !== draftSignature;
 
   /**
-   * The autosave's write. Silent on purpose — the bar reports the outcome — and
-   * it moves the baseline only to the state it actually SENT, so an edit made
-   * while the request was in flight stays dirty and goes out on the next pass.
+   * The autosave's write. Silent on purpose — the autosave status toast reports
+   * the outcome — and it moves the baseline only to the state it actually SENT,
+   * so an edit made while the request was in flight stays dirty and goes out on
+   * the next pass.
    */
   const autosaveBenefit = useCallback(async (): Promise<boolean> => {
     if (autosavePauseReason) return true;
@@ -466,9 +467,8 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
 
   /**
    * What this page is doing with the draft, so the advisor never has to wonder
-   * whether their edit was kept. Rendered in the header at the left edge of the
-   * action cluster (portalled into `#header-save-status-portal`); the footer bar
-   * keeps only the Cancel/Save actions.
+   * whether their edit was kept. Reported as a toast so the header's action
+   * cluster keeps its spacing; the footer bar keeps only Cancel/Save actions.
    */
   const autosaveStatus: { status: SaveStatus; label: string } =
     autosavePauseReason
@@ -798,10 +798,10 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
               : undefined
           }
         >
-          {/* The draft's state lives in the header's action cluster; only the
-              actions stay in this bar. `HeaderSaveStatus` owns when the pill is
-              visible (nothing on arrival, ten seconds after a save). */}
-          <HeaderSaveStatus
+          {/* The draft's state is reported as a toast; only the actions stay in
+              this bar. `SaveStatusToast` owns when it is visible (nothing on
+              arrival, a short confirmation after a save). */}
+          <SaveStatusToast
             status={autosaveStatus.status}
             label={autosaveStatus.label}
           />

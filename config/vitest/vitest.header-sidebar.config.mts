@@ -15,6 +15,8 @@ const headerSidebarTests = [
   "components/layout/__tests__/save-status-badge.test.tsx",
   // The shared "portal a status into the header node" wrapper
   "components/layout/__tests__/header-save-status.test.tsx",
+  // The toast-based autosave status used by Create/Edit Client and Benefit
+  "components/layout/__tests__/save-status-toast.test.tsx",
   // The Employee Resources page's provider saveState → header pill mapping
   "lib/__tests__/portal-save-status.test.ts",
   // The Video wizard's local-draft state → header pill mapping

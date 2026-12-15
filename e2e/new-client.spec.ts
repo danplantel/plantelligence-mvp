@@ -112,8 +112,8 @@ test.describe("create plan draft", () => {
 
     await page.getByRole("radio", { name: "Prospect" }).click();
     await page.getByPlaceholder("Enter company name").fill(name);
-    // No Save Draft button any more: the header pill confirms the write landed.
-    await expect(page.getByRole("status")).toHaveText("All changes saved", {
+    // No Save Draft button any more: the autosave toast confirms the write landed.
+    await expect(page.getByText("All changes saved")).toBeVisible({
       timeout: 30_000,
     });
 
