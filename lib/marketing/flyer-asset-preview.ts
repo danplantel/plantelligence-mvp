@@ -87,6 +87,10 @@ export function buildFlyerPreviewProps(
     flyerSubtitle: text(data.flyerSubtitle),
     flyerTemplate: template as FlyerPreviewProps["flyerTemplate"],
     flyerLanguage: data.flyerLanguage === "es" ? "es" : "en",
+    showQrLink:
+      typeof data.flyerShowQrLink === "boolean"
+        ? data.flyerShowQrLink
+        : undefined,
     // Older flyers pre-date the Color toggles; leaving them undefined keeps the
     // templates' original accent treatment.
     headlineColor:

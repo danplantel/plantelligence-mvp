@@ -57,6 +57,7 @@ vi.mock("../flyer-templates", () => ({
   // flyer-templates.test.tsx.
   FlyerPreview: ({
     showHelpLine,
+    showQrLink,
     flyerLanguage,
     bgColor,
     accentColor,
@@ -74,6 +75,7 @@ vi.mock("../flyer-templates", () => ({
       data-headline-color={headlineColor === false ? "false" : "true"}
       data-subtitle-color={subtitleColor === false ? "false" : "true"}
       data-body-color={bodyColor === false ? "false" : "true"}
+      data-show-qr-link={showQrLink === false ? "false" : "true"}
       data-contact-phone={contactPhone}
       data-contact-email={contactEmail}
     >
@@ -703,6 +705,66 @@ describe("MarketingAssetModal", () => {
     expect(screen.getByTestId("flyer-preview")).toHaveAttribute(
       "data-contact-email",
       "advisor@example.com",
+    );
+  });
+
+  it("lets the advisor hide the QR code link from the footer", async () => {
+    renderModal({ initialFlyerStep: 3 });
+
+    const toggle = screen.getByRole("checkbox", {
+      name: /show qr code link on the footer/i,
+    });
+    expect(toggle).toBeChecked();
+
+    await waitFor(
+      () =>
+        expect(screen.getByTestId("flyer-preview")).toHaveAttribute(
+          "data-show-qr-link",
+          "true",
+        ),
+      { timeout: 2_000 },
+    );
+
+    fireEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByTestId("flyer-preview")).toHaveAttribute(
+      "data-show-qr-link",
+      "false",
+    );
+  });
+
+  it("restores a saved hidden QR link setting", async () => {
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-qr-hidden",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Open Enrollment",
+        body: "Body",
+        data: {
+          flyerTemplate: "TopicalTemplate1",
+          flyerCategory: "Retirement",
+          flyerSubtitle: "Subtitle",
+          disclaimerText: "Disclosure",
+          flyerShowQrLink: false,
+        },
+      },
+    });
+
+    expect(
+      screen.getByRole("checkbox", {
+        name: /show qr code link on the footer/i,
+      }),
+    ).not.toBeChecked();
+    await waitFor(
+      () =>
+        expect(screen.getByTestId("flyer-preview")).toHaveAttribute(
+          "data-show-qr-link",
+          "false",
+        ),
+      { timeout: 2_000 },
     );
   });
 

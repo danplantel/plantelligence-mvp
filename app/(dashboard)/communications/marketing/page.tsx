@@ -541,6 +541,12 @@ function MarketingAssetListAccordionItem({
                               // the templates whose band is `QRFooter`, and it
                               // offers whichever language the flyer is NOT in.
                               showHelpLine: Boolean(d.flyerSpanishHelp),
+                              // Omitted on older flyers so the QR destination
+                              // keeps printing in the footer.
+                              showQrLink:
+                                typeof d.flyerShowQrLink === "boolean"
+                                  ? d.flyerShowQrLink
+                                  : undefined,
                               // Resolved when a brand theme was chosen; undefined
                               // on Light/Dark, which keep the template's gold.
                               accentColor: (d.flyerAccent as string) || undefined,

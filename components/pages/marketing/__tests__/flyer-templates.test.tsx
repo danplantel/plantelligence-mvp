@@ -516,6 +516,105 @@ describe("help-line badge", () => {
   });
 });
 
+describe("QR footer link visibility", () => {
+  const templates = [
+    ["TopicalTemplate1", TopicalTemplate1],
+    ["TopicalTemplate2", TopicalTemplate2],
+    ["TopicalTemplate3", TopicalTemplate3],
+    ["TopicalTemplate4", TopicalTemplate4],
+    ["TopicalTemplate5", TopicalTemplate5],
+    ["MeetingTemplate1", MeetingTemplate1],
+    ["MeetingTemplate2", MeetingTemplate2],
+    ["MeetingTemplate3", MeetingTemplate3],
+  ] as const;
+
+  const contactY = (container: HTMLElement) => {
+    const line = Array.from(container.querySelectorAll("text")).find((node) =>
+      (node.textContent ?? "").includes("Questions?"),
+    );
+    return Number(line?.getAttribute("y") ?? NaN);
+  };
+
+  it.each(templates)(
+    "hides the QR destination on %s while keeping the QR code scannable",
+    (template, Component) => {
+      const shown = render(
+        <Component
+          {...baseProps}
+          flyerTemplate={template}
+          flyerQrUrl="https://hub.example/rsvp"
+        />,
+      );
+      expect(shown.container.textContent, template).toContain("hub.example/rsvp");
+      shown.unmount();
+
+      const hidden = render(
+        <Component
+          {...baseProps}
+          flyerTemplate={template}
+          flyerQrUrl="https://hub.example/rsvp"
+          showQrLink={false}
+        />,
+      );
+      expect(hidden.container.textContent, template).not.toContain(
+        "hub.example/rsvp",
+      );
+      expect(
+        hidden.container.querySelector('image[href*="api.qrserver.com"]'),
+        template,
+      ).toBeInTheDocument();
+      hidden.unmount();
+    },
+  );
+
+  it("closes the URL gap and drops the rule in the rich footer", () => {
+    const shown = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        flyerQrUrl="https://hub.example/rsvp"
+      />,
+    );
+    const hidden = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        flyerQrUrl="https://hub.example/rsvp"
+        showQrLink={false}
+      />,
+    );
+
+    expect(contactY(hidden.container)).toBeLessThan(contactY(shown.container));
+    expect(
+      shown.container.querySelectorAll('rect[width="42"][height="3"]').length,
+    ).toBe(1);
+    expect(
+      hidden.container.querySelectorAll('rect[width="42"][height="3"]').length,
+    ).toBe(0);
+  });
+
+  it("tightens a compact footer onto the scan copy without the URL", () => {
+    const shown = render(
+      <MeetingTemplate3
+        {...baseProps}
+        flyerTemplate="MeetingTemplate3"
+        flyerQrUrl="https://hub.example/rsvp"
+      />,
+    );
+    const hidden = render(
+      <MeetingTemplate3
+        {...baseProps}
+        flyerTemplate="MeetingTemplate3"
+        flyerQrUrl="https://hub.example/rsvp"
+        showQrLink={false}
+      />,
+    );
+
+    expect(hidden.container.textContent).toContain("Scan to save your seat.");
+    expect(contactY(hidden.container)).toBeLessThan(contactY(shown.container));
+  });
+});
+
 describe("header logo band emphasis", () => {
   // The plan sponsor's mark leads the band; the advisor's extras sit smaller
   // beside it so the company brand is the one that reads first.

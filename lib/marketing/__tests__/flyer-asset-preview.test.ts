@@ -98,6 +98,16 @@ describe("buildFlyerPreviewProps", () => {
     );
   });
 
+  it("maps the saved QR link visibility toggle", () => {
+    expect(
+      buildFlyerPreviewProps({ data: { flyerShowQrLink: false } }).showQrLink,
+    ).toBe(false);
+    expect(
+      buildFlyerPreviewProps({ data: { flyerShowQrLink: true } }).showQrLink,
+    ).toBe(true);
+    expect(buildFlyerPreviewProps({ data: {} }).showQrLink).toBeUndefined();
+  });
+
   it("ignores malformed data instead of throwing", () => {
     const props = buildFlyerPreviewProps({
       headline: "Hi",

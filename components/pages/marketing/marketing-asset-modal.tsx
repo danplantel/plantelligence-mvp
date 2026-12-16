@@ -117,6 +117,8 @@ export interface FlyerSaveData {
   flyerSubtitle?: string;
   flyerImage?: string;
   flyerQrUrl?: string;
+  /** Whether the QR destination URL prints in the footer. */
+  flyerShowQrLink?: boolean;
   disclaimerText?: string;
   meetingTime?: string;
   meetingLocation?: string;
@@ -586,6 +588,8 @@ export default function MarketingAssetModal({
   const [flyerImageWidth, setFlyerImageWidth] = useState<number | null>(null);
   const [flyerImageHeight, setFlyerImageHeight] = useState<number | null>(null);
   const [flyerQrUrl, setFlyerQrUrl] = useState("");
+  /** Whether the QR destination URL prints on the footer band (default true). */
+  const [flyerShowQrLink, setFlyerShowQrLink] = useState(true);
   const [flyerQrDataUrl, setFlyerQrDataUrl] = useState<string>("");
   /** Footer contact line. Empty phone/email hides that channel from the footer. */
   const [contactPhone, setContactPhone] = useState(DEFAULT_CONTACT_PHONE);
@@ -1077,6 +1081,7 @@ export default function MarketingAssetModal({
         setFlyerHeadlineColor(d.flyerHeadlineColor !== false);
         setFlyerSubtitleColor(d.flyerSubtitleColor !== false);
         setFlyerBodyColor(d.flyerBodyColor === true);
+        setFlyerShowQrLink(d.flyerShowQrLink !== false);
         const restoredTheme = deriveFlyerTheme(
           d.flyerTheme,
           (editingAsset.bgColor as string) || "",
@@ -1139,6 +1144,7 @@ export default function MarketingAssetModal({
       setFlyerImageWidth(null);
       setFlyerImageHeight(null);
       setFlyerQrUrl("");
+      setFlyerShowQrLink(true);
       setFlyerQrDataUrl("");
       setContactPhone(DEFAULT_CONTACT_PHONE);
       setContactEmail("");
@@ -1193,6 +1199,7 @@ export default function MarketingAssetModal({
         flyerHeadlineColor,
         flyerSubtitleColor,
         flyerBodyColor,
+        flyerShowQrLink,
         flyerTheme,
         headline,
         body,
@@ -1240,6 +1247,7 @@ export default function MarketingAssetModal({
       flyerHeadlineColor,
       flyerSubtitleColor,
       flyerBodyColor,
+      flyerShowQrLink,
       flyerTheme,
       headline,
       body,
@@ -1857,6 +1865,7 @@ export default function MarketingAssetModal({
       data.flyerHeadlineColor = flyerHeadlineColor;
       data.flyerSubtitleColor = flyerSubtitleColor;
       data.flyerBodyColor = flyerBodyColor;
+      data.flyerShowQrLink = flyerShowQrLink;
       data.flyerTheme = flyerTheme;
       // The resolved accent travels with the flyer: the list's PDF export only
       // has the saved record, not the plan's palette.
@@ -2309,6 +2318,7 @@ export default function MarketingAssetModal({
                             flyerTemplate={name as FlyerTemplateId}
                             flyerLanguage={flyerLanguage}
                             showHelpLine={flyerSpanishHelp}
+                            showQrLink={flyerShowQrLink}
                             accentColor={themeAccent}
                             headlineColor={flyerHeadlineColor}
                             subtitleColor={flyerSubtitleColor}
@@ -2363,6 +2373,7 @@ export default function MarketingAssetModal({
                       flyerTemplate: templateId as FlyerTemplateId,
                       flyerLanguage,
                       showHelpLine: flyerSpanishHelp,
+                      showQrLink: flyerShowQrLink,
                       accentColor: themeAccent,
                       headlineColor: flyerHeadlineColor,
                       subtitleColor: flyerSubtitleColor,
@@ -3040,6 +3051,23 @@ export default function MarketingAssetModal({
               className="flex-1"
             />
           </div>
+          <label
+            className="flex items-center gap-2 cursor-pointer select-none pt-0.5"
+            title="Prints the QR code's destination URL beside the QR code in the flyer footer."
+          >
+            <input
+              type="checkbox"
+              checked={flyerShowQrLink}
+              onChange={(e) => setFlyerShowQrLink(e.target.checked)}
+              className="rounded border-gray-300 text-gray-900 focus:ring-gray-900"
+            />
+            <span className="text-xs font-medium text-muted-foreground">
+              Show QR code link on the footer
+            </span>
+          </label>
+          <p className="text-[11px] text-muted-foreground">
+            Leave unticked to keep the QR code scannable while hiding its URL from the footer.
+          </p>
           {qrResult && (
             <p className="text-[11px] text-muted-foreground">
               QR generated via {qrResult.source === "qrio" ? "QR.io" : "local"}
@@ -3806,6 +3834,7 @@ export default function MarketingAssetModal({
                         flyerTemplate={flyerTemplate}
                         flyerLanguage={flyerLanguage}
                         showHelpLine={flyerSpanishHelp}
+                        showQrLink={flyerShowQrLink}
                         accentColor={themeAccent}
                         headlineColor={flyerHeadlineColor}
                         subtitleColor={flyerSubtitleColor}
@@ -3856,6 +3885,7 @@ export default function MarketingAssetModal({
                   flyerTemplate={flyerTemplate}
                   flyerLanguage={flyerLanguage}
                   showHelpLine={flyerSpanishHelp}
+                  showQrLink={flyerShowQrLink}
                   accentColor={themeAccent}
                   headlineColor={flyerHeadlineColor}
                   subtitleColor={flyerSubtitleColor}
@@ -4437,6 +4467,7 @@ function PreviewPane({
   flyerTemplate,
   flyerLanguage,
   showHelpLine,
+  showQrLink,
   accentColor,
   headlineColor,
   subtitleColor,
@@ -4482,6 +4513,8 @@ function PreviewPane({
   flyerLanguage?: "en" | "es";
   /** Prints the help-line badge (the other language) in supported footers. */
   showHelpLine?: boolean;
+  /** Prints the QR code's destination URL in the flyer footer. */
+  showQrLink?: boolean;
   /** Brand accent for headline/subtitle text (undefined on Light/Dark). */
   accentColor?: string;
   /** Whether the headline wears the template's accent colour. */
@@ -4673,6 +4706,7 @@ function PreviewPane({
             flyerTemplate={flyerTemplate as FlyerTemplateId}
             flyerLanguage={flyerLanguage}
             showHelpLine={showHelpLine}
+            showQrLink={showQrLink}
             accentColor={accentColor}
             headlineColor={headlineColor}
             subtitleColor={subtitleColor}
