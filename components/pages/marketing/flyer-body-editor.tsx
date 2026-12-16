@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Bold, Italic, List } from "lucide-react";
+import { Bold, Italic, List, Palette } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { hasAccentMarkup } from "@/lib/marketing/flyer-headline-markup";
+import { flyerColorInputTheme } from "@/lib/marketing/flyer-input-theme";
 import { flyerTextLength } from "./flyer-templates";
 
 /** Escape the characters HTML treats as markup. */
@@ -55,13 +57,18 @@ function cssColorToHex(value: string): string | null {
     .join("");
 }
 
-/** Render the inline markers (`**bold**`, `_italic_`, `{#hex}…{/}`) as HTML. */
-function inlineToHtml(line: string): string {
+/** Render the inline markers (`**bold**`, `_italic_`, colors) as HTML. */
+function inlineToHtml(line: string, accentColor?: string): string {
   const escaped = escapeHtml(line);
+  const accentStyle = accentColor ? ` style="color:${accentColor}"` : "";
   return escaped
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/_([^_]+)_/g, "<em>$1</em>")
-    .replace(/\{#([0-9a-fA-F]{6})\}([^{]*)\{\/\}/g, '<span style="color:#$1">$2</span>');
+    .replace(/\{#([0-9a-fA-F]{6})\}([^{]*)\{\/\}/g, '<span style="color:#$1">$2</span>')
+    .replace(
+      /\{#accent\}([^{]*)\{\/\}/g,
+      `<span data-accent-text="true"${accentStyle}>$1</span>`,
+    );
 }
 
 /**
@@ -69,7 +76,7 @@ function inlineToHtml(line: string): string {
  * shows: `**bold**` becomes `<strong>`, `_italic_` becomes `<em>`, and `- `
  * lines become a `<ul><li>…</li></ul>` list.
  */
-export function flyerBodyToHtml(markers: string): string {
+export function flyerBodyToHtml(markers: string, accentColor?: string): string {
   const text = (markers || "").replace(/\r\n/g, "\n");
   if (!text) return "";
   const lines = text.split("\n");
@@ -83,11 +90,11 @@ export function flyerBodyToHtml(markers: string): string {
   for (const line of lines) {
     const bullet = line.match(/^\s*-\s+(.*)$/);
     if (bullet) {
-      listItems.push(inlineToHtml(bullet[1]));
+      listItems.push(inlineToHtml(bullet[1], accentColor));
       continue;
     }
     flushList();
-    const html = inlineToHtml(line);
+    const html = inlineToHtml(line, accentColor);
     blocks.push(`<div>${html || "<br>"}</div>`);
   }
   flushList();
@@ -118,6 +125,9 @@ function inlineFromNode(node: Node, defaultColorKey = ""): string {
   // is a line break, so bullet items split into one bullet per line.
   if (tag === "div" || tag === "p") return inner ? `\n${inner}` : "\n";
   if (tag === "span") {
+    if (el.getAttribute("data-accent-text") === "true") {
+      return inner ? `{#accent}${inner}{/}` : "";
+    }
     const color = el.style.color || "";
     const hex = cssColorToHex(color);
     // A span wearing the editor's own inherited text colour is not an explicit
@@ -218,6 +228,7 @@ function stripInheritedEditorStyles(el: HTMLElement): void {
   if (typeof window === "undefined") return;
   const baseColor = colorKey(getComputedStyle(el).color);
   for (const node of Array.from(el.querySelectorAll<HTMLElement>("[style]"))) {
+    if (node.getAttribute("data-accent-text") === "true") continue;
     node.style.removeProperty("font-size");
     node.style.removeProperty("font-family");
     if (node.style.color) {
@@ -238,6 +249,15 @@ export interface FlyerBodyEditorProps {
   maxLength?: number;
   placeholder?: string;
   className?: string;
+  /** Flyer Theme accent for `{#accent}` text (and the Color toolbar button). */
+  accentColor?: string;
+  /** Flyer theme colour — drives the dynamic editor background / font colour. */
+  themeColor?: string;
+  /** Color button state; false prints `{#accent}` runs in plain ink. */
+  colorEnabled?: boolean;
+  /** Whether the Color toolbar button is offered for this template. */
+  showColor?: boolean;
+  onColorEnabledChange?: (next: boolean) => void;
 }
 
 /**
@@ -253,10 +273,19 @@ export function FlyerBodyEditor({
   maxLength,
   placeholder,
   className,
+  accentColor,
+  themeColor,
+  colorEnabled,
+  showColor,
+  onColorEnabledChange,
 }: FlyerBodyEditorProps) {
+  const inputTheme = flyerColorInputTheme(themeColor, accentColor);
   const ref = useRef<HTMLDivElement>(null);
   /** The last marker value mirrored into (or read out of) the DOM. */
   const lastValueRef = useRef<string | null>(null);
+  /** Last accent styling signature painted into the DOM. */
+  const accentSigRef = useRef("");
+  const accentSig = `${accentColor ?? ""}:${colorEnabled === false ? "off" : "on"}`;
   const [state, setState] = useState({ bold: false, italic: false, bullet: false });
 
   /**
@@ -321,6 +350,20 @@ export function FlyerBodyEditor({
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
+    const accentPaint = colorEnabled === false ? undefined : accentColor;
+    if (accentSigRef.current !== accentSig) {
+      // Theme / Color changes repaint the accent run even when the text is
+      // unchanged; keep the selection when the editor is focused.
+      accentSigRef.current = accentSig;
+      const saved =
+        typeof document !== "undefined" && document.activeElement === el
+          ? selectionTextRange(el)
+          : null;
+      el.innerHTML = flyerBodyToHtml(value, accentPaint);
+      lastValueRef.current = value;
+      if (saved) restoreTextRange(el, saved[0], saved[1]);
+      return;
+    }
     if (lastValueRef.current === value) return;
     if (
       htmlToFlyerBody(
@@ -342,10 +385,11 @@ export function FlyerBodyEditor({
       typeof document !== "undefined" && document.activeElement === el
         ? selectionTextRange(el)
         : null;
-    el.innerHTML = flyerBodyToHtml(value);
+    el.innerHTML = flyerBodyToHtml(value, accentPaint);
     lastValueRef.current = value;
     if (saved) restoreTextRange(el, saved[0], saved[1]);
-  }, [value]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, accentSig]);
 
   const refreshToolbarState = () => {
     if (typeof document.queryCommandState !== "function") return;
@@ -547,6 +591,100 @@ export function FlyerBodyEditor({
     }
   };
 
+  const toggleAccent = () => {
+    const el = ref.current;
+    if (!el) return;
+    const selection = typeof window !== "undefined" ? window.getSelection() : null;
+    if (!selection || selection.rangeCount === 0) {
+      onColorEnabledChange?.(colorEnabled === false);
+      return;
+    }
+    const range = selection.getRangeAt(0);
+    if (
+      !el.contains(range.commonAncestorContainer) ||
+      range.collapsed
+    ) {
+      el.focus();
+      onColorEnabledChange?.(colorEnabled === false);
+      return;
+    }
+
+    const selectedOffsets = selectionTextRange(el);
+    if (!selectedOffsets || selectedOffsets[0] === selectedOffsets[1]) {
+      onColorEnabledChange?.(colorEnabled === false);
+      return;
+    }
+    const [selStart, selEnd] = selectedOffsets;
+    const selectedTextNodes: Text[] = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let offset = 0;
+    let node = walker.nextNode();
+    while (node) {
+      const textNode = node as Text;
+      const length = textNode.textContent?.length ?? 0;
+      const nodeStart = offset;
+      const nodeEnd = offset + length;
+      offset = nodeEnd;
+      const overlapStart = Math.max(selStart, nodeStart);
+      const overlapEnd = Math.min(selEnd, nodeEnd);
+      if (overlapEnd > overlapStart) {
+        const selectedSlice = (textNode.textContent ?? "").slice(
+          overlapStart - nodeStart,
+          overlapEnd - nodeStart,
+        );
+        if (selectedSlice.trim().length > 0) selectedTextNodes.push(textNode);
+      }
+      node = walker.nextNode();
+    }
+    if (selectedTextNodes.length === 0) return;
+
+    const isAccentNode = (textNode: Text) =>
+      textNode.parentElement?.closest('[data-accent-text="true"]') ?? null;
+    const allAccent = selectedTextNodes.every((textNode) =>
+      Boolean(isAccentNode(textNode)),
+    );
+
+    if (allAccent) {
+      const spans = new Set<HTMLElement>();
+      selectedTextNodes.forEach((textNode) => {
+        const span = isAccentNode(textNode) as HTMLElement | null;
+        if (span) spans.add(span);
+      });
+      spans.forEach((span) => {
+        const parent = span.parentNode;
+        if (!parent) return;
+        while (span.firstChild) parent.insertBefore(span.firstChild, span);
+        parent.removeChild(span);
+      });
+      emit();
+      const next = htmlToFlyerBody(
+        el.innerHTML,
+        typeof window !== "undefined" ? getComputedStyle(el).color : null,
+      );
+      if (!hasAccentMarkup(next)) onColorEnabledChange?.(false);
+      return;
+    }
+
+    const accentSpan = document.createElement("span");
+    accentSpan.setAttribute("data-accent-text", "true");
+    if (colorEnabled !== false && accentColor) {
+      accentSpan.style.color = accentColor;
+    }
+    try {
+      const fragment = range.extractContents();
+      accentSpan.appendChild(fragment);
+      range.insertNode(accentSpan);
+    } catch {
+      return;
+    }
+    const nextRange = document.createRange();
+    nextRange.selectNodeContents(accentSpan);
+    selection.removeAllRanges();
+    selection.addRange(nextRange);
+    onColorEnabledChange?.(true);
+    emit();
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "Enter" || e.shiftKey) return;
     // Only intercept when the caret really sits in a bullet; anything else
@@ -580,13 +718,22 @@ export function FlyerBodyEditor({
           onKeyDown={handleKeyDown}
           onKeyUp={refreshToolbarState}
           onMouseUp={refreshToolbarState}
+          style={{
+            backgroundColor: inputTheme.backgroundColor,
+            color: inputTheme.color,
+            borderColor: inputTheme.borderColor,
+            caretColor: inputTheme.color,
+          }}
           className={cn(
-            "min-h-[104px] w-full rounded-md border border-input bg-white px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring dark:bg-gray-800 [&_ul]:list-disc [&_ul]:pl-5 [&_li]:my-0.5",
+            "min-h-[104px] w-full rounded-md border px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring [&_ul]:list-disc [&_ul]:pl-5 [&_li]:my-0.5",
             className,
           )}
         />
         {!value && placeholder && (
-          <span className="pointer-events-none absolute left-3 top-2 text-sm text-muted-foreground">
+          <span
+            className="pointer-events-none absolute left-3 top-2 text-sm"
+            style={{ color: inputTheme.placeholderColor }}
+          >
             {placeholder}
           </span>
         )}
@@ -613,6 +760,32 @@ export function FlyerBodyEditor({
             <Icon className="h-3.5 w-3.5" />
           </button>
         ))}
+        {showColor && (
+          <button
+            type="button"
+            aria-label="Color body text"
+            aria-pressed={colorEnabled !== false}
+            title="Color body text with the flyer theme"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={toggleAccent}
+            className={cn(
+              "relative flex h-7 w-7 items-center justify-center rounded-md border transition-colors",
+              colorEnabled !== false
+                ? "border-[var(--accent-blue)] bg-[var(--accent-blue)]/10 text-[var(--accent-blue)]"
+                : "border-gray-200 text-gray-600 hover:border-[var(--accent-blue)] hover:text-[var(--accent-blue)] dark:border-gray-700 dark:text-gray-300",
+            )}
+          >
+            <Palette className="h-3.5 w-3.5" />
+            {accentColor && colorEnabled !== false && (
+              <span
+                aria-hidden="true"
+                data-testid="body-accent-swatch"
+                className="absolute bottom-0.5 right-0.5 h-1.5 w-1.5 rounded-full border border-white dark:border-gray-800"
+                style={{ backgroundColor: accentColor }}
+              />
+            )}
+          </button>
+        )}
         <span className="ml-1 text-[11px] text-muted-foreground">
           Select text, then format it — click again to remove the formatting.
         </span>

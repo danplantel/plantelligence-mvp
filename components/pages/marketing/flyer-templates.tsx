@@ -2,6 +2,22 @@
 
 import { useBrandingImageUrl } from "@/hooks/useBrandingImageUrl";
 import { formatPhoneWithExtension } from "@/lib/phone-utils";
+import {
+  fitHeadlineLines,
+  wrapHeadlineText,
+  wrapSingleLine,
+} from "@/lib/marketing/fit-headline-lines";
+import {
+  flyerSupportsColoredText,
+} from "@/lib/marketing/flyer-color-fields";
+import { flyerHeadlineAccentColor } from "@/lib/marketing/flyer-headline-color";
+import {
+  hasAccentMarkup,
+  mapAccentMarkup,
+  truncateAccentMarkup,
+} from "@/lib/marketing/flyer-headline-markup";
+
+export { fitHeadlineLines, wrapSingleLine };
 
 export type FlyerTemplateId = "TopicalTemplate1" | "TopicalTemplate2" | "TopicalTemplate3" | "TopicalTemplate4" | "TopicalTemplate5" | "MeetingTemplate1" | "MeetingTemplate2" | "MeetingTemplate3";
 
@@ -88,6 +104,17 @@ export interface FlyerPreviewProps {
    */
   accentColor?: string;
   /**
+   * Whether the headline wears the template's accent colour. Primary / Secondary
+   * / Custom supply `accentColor`; Light and Dark keep the template's own
+   * present colour. Left undefined the templates colour the headline as before
+   * (true), so saved flyers written before the toggle render unchanged.
+   */
+  headlineColor?: boolean;
+  /** Same Color switch for the Subtitle field (`{#accent}` runs). */
+  subtitleColor?: boolean;
+  /** Same Color switch for the Body Text field (`{#accent}` runs). */
+  bodyColor?: boolean;
+  /**
    * Prints a help-line badge in the footer offering the OTHER language — an
    * "Ayuda en español" bubble on an English flyer, "Listen in English" on a
    * Spanish one — so the flyer can name a second language without switching
@@ -135,6 +162,22 @@ export const FLYER_TEMPLATES_WITH_HEADER_LOGOS: readonly FlyerTemplateId[] = [
   "MeetingTemplate2",
   "MeetingTemplate3",
 ];
+
+/**
+ * Templates whose headline has an accent treatment the advisor can toggle off
+ * with the Color button under the Headline input. Light and Dark keep the
+ * template's own preset colour; a brand theme moves it to `accentColor`.
+ */
+export const FLYER_TEMPLATES_WITH_HEADLINE_COLOR: readonly FlyerTemplateId[] = [
+  "TopicalTemplate1",
+  "TopicalTemplate2",
+  "TopicalTemplate3",
+  "TopicalTemplate4",
+  "TopicalTemplate5",
+  "MeetingTemplate1",
+  "MeetingTemplate2",
+  "MeetingTemplate3",
+].filter((id) => flyerSupportsColoredText(id, "headline")) as FlyerTemplateId[];
 
 /** Default benefits category for each flyer template. All current templates map to "Retirement". */
 export const FLYER_TEMPLATE_BENEFITS_CATEGORY: Record<FlyerTemplateId, string> = {
@@ -242,58 +285,6 @@ export function contrastRatio(foreground: string, background: string): number {
   const b = relativeLuminance(background);
   const [light, dark] = a >= b ? [a, b] : [b, a];
   return (light + 0.05) / (dark + 0.05);
-}
-
-/**
- * Wrap a headline and size it so it fits `maxWidth`.
- *
- * Headlines are the one piece of flyer copy that cannot be clipped or truncated
- * without losing meaning, so a long one steps its point size down until every
- * line clears the column (or hits `minFont`, where the lines are clipped). The
- * line gap follows the chosen size. Shared by TopicalTemplate1 (text column
- * beside the hero) and MeetingTemplate3 (full-width serif headline).
- */
-export function fitHeadlineLines(
-  text: string,
-  options: {
-    maxWidth: number;
-    maxFont: number;
-    minFont: number;
-    maxLines: number;
-  },
-): { font: number; lines: string[]; gap: number } {
-  // Playfair Display's average advance is ~0.55em at these sizes.
-  const CHAR_W = 0.55;
-  const wrapAt = (font: number) => {
-    const perLine = Math.max(6, Math.floor(options.maxWidth / (font * CHAR_W)));
-    const lines = (text || "")
-      .split("\n")
-      .flatMap((line) => wrapSingleLine(line.trim(), perLine))
-      .filter((line) => line.length > 0);
-    const widest = lines.reduce(
-      (max, line) => Math.max(max, line.length * font * CHAR_W),
-      0,
-    );
-    return { lines, perLine, widest };
-  };
-
-  for (let font = options.maxFont; font >= options.minFont; font -= 2) {
-    const { lines, widest } = wrapAt(font);
-    if (lines.length <= options.maxLines && widest <= options.maxWidth) {
-      return { font, lines, gap: Math.round(font * 0.96) };
-    }
-  }
-
-  // Even the smallest size needs more lines than the block allows: keep the
-  // lines and clip each one so nothing can overflow the column.
-  const { lines, perLine } = wrapAt(options.minFont);
-  return {
-    font: options.minFont,
-    lines: lines
-      .slice(0, options.maxLines)
-      .map((line) => line.slice(0, perLine).trimEnd()),
-    gap: Math.round(options.minFont * 0.96),
-  };
 }
 
 /**
@@ -452,7 +443,7 @@ function useFlyerHelpers(startDate: string, meetingTime?: string) {
     let colorStack: Array<{ hex: string; plainStart: number }> = [];
     while (rawIdx < text.length) {
       // Check for bold marker (ignore for wrapping — just copy through)
-      const colStart = text.slice(rawIdx).match(/^\{#([0-9a-fA-F]{6})\}/);
+      const colStart = text.slice(rawIdx).match(/^\{#([0-9a-fA-F]{6}|accent)\}/);
       const colEndMatch = rawIdx > 0 ? text.slice(rawIdx).match(/^\{\/\}/) : null;
       if (colStart) {
         colorStack.push({ hex: colStart[1], plainStart: plainText.length });
@@ -549,23 +540,6 @@ export function parseBodySegments(body: string): BodyPart[] {
   return parts;
 }
 
-/** Wrap a single line of text to fit within maxChars (reuses wrapText logic) */
-export function wrapSingleLine(text: string, maxChars: number): string[] {
-  const words = text.split(" ");
-  const lines: string[] = [];
-  let current = "";
-  for (const word of words) {
-    if ((current + " " + word).trim().length > maxChars) {
-      lines.push(current.trim());
-      current = word;
-    } else {
-      current += " " + word;
-    }
-  }
-  if (current.trim()) lines.push(current.trim());
-  return lines.length ? lines : [text];
-}
-
 type FlyerCopyToken = {
   raw: string;
   width: number;
@@ -593,7 +567,7 @@ function flyerCopyTokens(text: string): FlyerCopyToken[] {
       i += 3;
       continue;
     }
-    const color = rest.match(/^\{#[0-9a-fA-F]{6}\}/);
+    const color = rest.match(/^\{#(?:[0-9a-fA-F]{6}|accent)\}/);
     if (color) {
       tokens.push({ raw: color[0], width: 0, kind: "colorOpen" });
       i += color[0].length;
@@ -763,8 +737,12 @@ export function toggleFlyerBullets(
   };
 }
 
-/** Parse **bold**, _italic_ and {#hex} color markers as SVG tspan elements */
-export function renderFormattedText(line: string): React.ReactNode[] {
+/**
+ * Parse **bold**, _italic_ and color markers as SVG tspan elements.
+ * `{#accent}…{/}` resolves to the supplied Flyer Theme accent; without one it
+ * prints plain (inheriting the parent text's fill).
+ */
+export function renderFormattedText(line: string, accentColor?: string): React.ReactNode[] {
   if (!line.includes("**") && !line.includes("_") && !line.includes("{#")) return [line];
   const parts = line.split(/(\*\*[^*]+\*\*|_[^_]+_|\{[^}]+\}[^{]*\{\/\})/g);
   return parts.filter(Boolean).map((part, i) => {
@@ -774,8 +752,15 @@ export function renderFormattedText(line: string): React.ReactNode[] {
     if (part.startsWith("_") && part.endsWith("_") && part.length > 2) {
       return <tspan key={i} fontStyle="italic">{part.slice(1, -1)}</tspan>;
     }
-    const colorMatch = part.match(/^\{#([0-9a-fA-F]{6})\}(.*)\{\/\}$/);
+    const colorMatch = part.match(/^\{#([0-9a-fA-F]{6}|accent)\}(.*)\{\/\}$/);
     if (colorMatch) {
+      if (colorMatch[1] === "accent") {
+        return accentColor ? (
+          <tspan key={i} fill={accentColor}>{colorMatch[2]}</tspan>
+        ) : (
+          <tspan key={i}>{colorMatch[2]}</tspan>
+        );
+      }
       return <tspan key={i} fill={`#${colorMatch[1]}`}>{colorMatch[2]}</tspan>;
     }
     // Plain text — inherits fontWeight and fill from parent <text>
@@ -802,6 +787,7 @@ export function renderBodyParts(
     textAnchor?: "start" | "middle" | "end";
     bulletColor?: string;
     maxLines?: number;
+    accentColor?: string;
   },
 ): React.ReactNode[] {
   const {
@@ -810,6 +796,7 @@ export function renderBodyParts(
     textAnchor = "start",
     bulletColor = "#333",
     maxLines = 20,
+    accentColor,
   } = opts;
 
   const elements: React.ReactNode[] = [];
@@ -821,7 +808,7 @@ export function renderBodyParts(
 
     if (part.kind === "bullet") {
       // Wrap the bullet text
-      const wrapped = wrapSingleLine(part.text, maxChars - 2); // -2 for bullet indent
+      const wrapped = wrapHeadlineText(part.text, maxChars - 2); // -2 for bullet indent
       for (let i = 0; i < wrapped.length && lineIndex < maxLines; i++, lineIndex++, partIndex++) {
         const y = startY + lineIndex * lineHeight;
         if (i === 0) {
@@ -830,7 +817,7 @@ export function renderBodyParts(
             <g key={`p${partIndex}`}>
               <polygon points={`${x + 2},${y - 9} ${x + 2},${y - 1} ${x + 10},${y - 5}`} fill={bulletColor} />
               <text x={x + 18} y={y} fill={color} fontSize={fontSize} fontWeight={fontWeight} textAnchor={textAnchor}>
-                {renderFormattedText(wrapped[i])}
+                {renderFormattedText(wrapped[i], accentColor)}
               </text>
             </g>,
           );
@@ -838,7 +825,7 @@ export function renderBodyParts(
           // Continuation lines: indented text only (no bullet)
           elements.push(
             <text key={`p${partIndex}`} x={x + 18} y={y} fill={color} fontSize={fontSize} fontWeight={fontWeight} textAnchor={textAnchor}>
-              {renderFormattedText(wrapped[i])}
+              {renderFormattedText(wrapped[i], accentColor)}
             </text>,
           );
         }
@@ -857,12 +844,12 @@ export function renderBodyParts(
       }
     } else {
       // Plain text — wrap normally
-      const wrapped = wrapSingleLine(part.text, maxChars);
+      const wrapped = wrapHeadlineText(part.text, maxChars);
       for (let i = 0; i < wrapped.length && lineIndex < maxLines; i++, lineIndex++, partIndex++) {
         const y = startY + lineIndex * lineHeight;
         elements.push(
           <text key={`p${partIndex}`} x={x} y={y} fill={color} fontSize={fontSize} fontWeight={fontWeight} textAnchor={textAnchor}>
-            {renderFormattedText(wrapped[i])}
+            {renderFormattedText(wrapped[i], accentColor)}
           </text>,
         );
       }
@@ -1652,7 +1639,7 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
     headline, body, bgColor, startDate, planName, planLogo,
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl, flyerSubtitle,
     contactPhone, contactEmail, disclaimerText, flyerLanguage, additionalLogos,
-    showHelpLine, accentColor, benefitsCategory, sid = "", svgCls,
+    showHelpLine, accentColor, headlineColor, subtitleColor, bodyColor, benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
     benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.TopicalTemplate1;
@@ -1695,13 +1682,21 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
   const headlineLines = headlineFit.lines;
   const headlineFont = headlineFit.font;
   const headlineLineGap = headlineFit.gap;
-  // Only a genuine multi-line headline gets its last line in gold; a lone line
-  // stays navy so an edited one-line flyer is not rendered entirely in gold.
-  const goldLineIndex = headlineLines.length > 1 ? headlineLines.length - 1 : -1;
+  const markedAccent = hasAccentMarkup(limitedHeadline);
+  // Color button (on by default): the closing line takes the accent — or the
+  // whole headline when it is a single line. Explicit `{#accent}` selections
+  // override that designed line; switched off, every line is navy.
+  const accentLineIndex =
+    headlineColor === false || markedAccent || headlineLines.length === 0
+      ? -1
+      : headlineLines.length - 1;
+  const headlineAccent = headlineColor === false ? undefined : GOLD;
   const bodyLines = limitedBody ? wrapText(limitedBody, 27).slice(0, 6) : [];
   const subtitleText = flyerSubtitle
     ? clampFlyerText(flyerSubtitle, limits?.subtitle ?? 44)
     : "";
+  const subtitleMarked = hasAccentMarkup(subtitleText);
+  const subtitleColorOn = subtitleColor !== false;
 
   // Hero photo — right-hand column, from y=137 to the footer (515).
   const HERO_X = 350;
@@ -1802,21 +1797,21 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
         )}
       </g>
 
-      {/* Headline — sized to the text column, last line in gold */}
+      {/* Headline — sized to the text column, last line in the theme accent */}
       <g data-flyer-field="headline">
         {headlineLines.map((line, i) => (
           <text
             key={`hl-${i}`}
             x={HEADLINE_X}
             y={199 + i * headlineLineGap}
-            fill={i === goldLineIndex ? GOLD : NAVY}
+            fill={i === accentLineIndex ? GOLD : NAVY}
             fontSize={headlineFont}
             fontWeight="500"
             letterSpacing="-0.5"
             fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
             data-headline-fit={headlineFont}
           >
-            {renderFormattedText(line)}
+            {renderFormattedText(line, headlineAccent)}
           </text>
         ))}
       </g>
@@ -1837,7 +1832,7 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
               fontWeight="400"
               fontFamily="'Poppins', 'Helvetica Neue', Arial, sans-serif"
             >
-              {renderFormattedText(line)}
+              {renderFormattedText(line, bodyColor === false ? undefined : GOLD)}
             </text>
           ))
         ) : (
@@ -1850,8 +1845,16 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
       {/* Category / benefit line — wears the flyer theme colour (the same
           accent as the headline's coloured line, or the template gold). */}
       {subtitleText && (
-        <text data-flyer-field="subtitle" x="68" y="481" fill={GOLD} fontSize="16" fontWeight="500" fontFamily="'Poppins', 'Helvetica Neue', Arial, sans-serif">
-          {subtitleText}
+        <text
+          data-flyer-field="subtitle"
+          x="68"
+          y="481"
+          fill={subtitleColorOn && !subtitleMarked ? GOLD : NAVY}
+          fontSize="16"
+          fontWeight="500"
+          fontFamily="'Poppins', 'Helvetica Neue', Arial, sans-serif"
+        >
+          {renderFormattedText(subtitleText, subtitleColorOn ? GOLD : undefined)}
         </text>
       )}
 
@@ -1892,8 +1895,11 @@ export function TopicalTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
     flyerImage, flyerImagePosition, flyerImageWidth, flyerImageHeight, flyerQrUrl, flyerQrDataUrl, meetingTime, meetingLocation,
     flyerSubtitle, disclaimerText, flyerLanguage,
     contactPhone, contactEmail, showHelpLine,
+    accentColor, headlineColor, subtitleColor, bodyColor,
     benefitsCategory, sid = "", svgCls,
   } = allProps;
+  const COLOR_ACCENT =
+    flyerHeadlineAccentColor("TopicalTemplate2", accentColor) ?? "#ED1C24";
   const templateBenefitsCategory =
     benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.TopicalTemplate2;
   const { wrapText } = useFlyerHelpers(startDate, meetingTime);
@@ -1911,7 +1917,7 @@ export function TopicalTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
   const piggyImgY = 200 - (piggyImgH - 270) * (piggyImgPosY / 100);
   // Word-wrap subtitle (flyerSubtitle prop) instead of body lines
   const subtitleWrapped: string[] = flyerSubtitle
-    ? wrapText(flyerSubtitle.toUpperCase(), 26)
+    ? wrapText(mapAccentMarkup(flyerSubtitle, (text) => text.toUpperCase()), 26)
     : [];
   const footerY = 640;
 
@@ -1940,14 +1946,20 @@ export function TopicalTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
         letterSpacing="8"
         fontFamily="'Bebas Neue', sans-serif"
       >
-        {renderFormattedText(truncateText(headline.toUpperCase(), 10))}
+        {renderFormattedText(
+          truncateAccentMarkup(
+            mapAccentMarkup(headline, (text) => text.toUpperCase()),
+            10,
+          ),
+          headlineColor === false ? undefined : COLOR_ACCENT,
+        )}
       </text>
 
       {/* Subtitle lines — word-wrapped (no truncation, Montserrat Light) */}
       <g data-flyer-field="subtitle">
         {subtitleWrapped.slice(0, 3).map((line, i) => (
           <text key={`sl-${i}`} x="306" y={156 + i * 26} textAnchor="middle" fill="#111" fontSize="24" >
-            {renderFormattedText(line)}
+            {renderFormattedText(line, subtitleColor === false ? undefined : COLOR_ACCENT)}
           </text>
         ))}
       </g>
@@ -2020,10 +2032,11 @@ export function TopicalTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
             x: 80, startY: 510, lineHeight: 24, maxChars: 68,
             color: "#333", fontSize: 14, bulletColor: "#cc0000", maxLines: 6,
             textAnchor: "start",
+            accentColor: bodyColor === false ? undefined : COLOR_ACCENT,
           })
         ) : bodyLines.length > 0 ? (
           bodyLines.slice(0, 6).map((line, i) => (
-            <text key={i} x="306" y={510 + i * 24} textAnchor="middle" fill="#333" fontSize="14" fontWeight="400" fontFamily="'Montserrat', sans-serif" letterSpacing="-0.3">{renderFormattedText(line)}</text>
+            <text key={i} x="306" y={510 + i * 24} textAnchor="middle" fill="#333" fontSize="14" fontWeight="400" fontFamily="'Montserrat', sans-serif" letterSpacing="-0.3">{renderFormattedText(line, bodyColor === false ? undefined : COLOR_ACCENT)}</text>
           ))
         ) : (
           <>
@@ -2053,7 +2066,7 @@ export function TopicalTemplate5(allProps: FlyerPreviewProps & { sid?: string; s
     headline, body, bgColor, startDate, planName, planLogo,
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl,
     contactPhone, contactEmail, disclaimerText, flyerLanguage, additionalLogos,
-    showHelpLine, accentColor, benefitsCategory, sid = "", svgCls,
+    showHelpLine, accentColor, headlineColor, bodyColor, benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
     benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.TopicalTemplate5;
@@ -2085,6 +2098,10 @@ export function TopicalTemplate5(allProps: FlyerPreviewProps & { sid?: string; s
    * Without a brand theme the design's sky blue already passes.
    */
   const ACCENT = accentColor ? readableAccent(accentColor, HERO_SCRIM) : SKY;
+  const COLOR_ACCENT =
+    flyerHeadlineAccentColor("TopicalTemplate5", accentColor) ?? SKY;
+  /** The Color button's off state keeps the closing words white. */
+  const HEADLINE_ACCENT = headlineColor === false ? WHITE : ACCENT;
 
   // Headline — honour explicit breaks, then wrap/shrink inside the gutters.
   const limitedHeadline = limits?.headline
@@ -2097,6 +2114,7 @@ export function TopicalTemplate5(allProps: FlyerPreviewProps & { sid?: string; s
     maxLines: 3,
   });
   // The last two words carry the accent, the rest stays white on the photo.
+  const markedAccent = hasAccentMarkup(limitedHeadline);
   const headlineSegments = splitHeadlineEmphasis(headlineFit.lines);
   const bodyLines = limitedBody ? wrapText(limitedBody, 64).slice(0, 3) : [];
 
@@ -2243,25 +2261,41 @@ export function TopicalTemplate5(allProps: FlyerPreviewProps & { sid?: string; s
 
       {/* Serif headline over the photograph — the closing words take the accent. */}
       <g data-flyer-field="headline">
-        {headlineSegments.map((segment, i) => (
-          <text
-            key={`hl-${i}`}
-            x="41"
-            y={headlineTop + i * headlineLineGap}
-            fontSize={headlineFont}
-            fontWeight="500"
-            letterSpacing="-0.5"
-            fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
-            data-headline-fit={headlineFont}
-          >
-            {segment.lead && <tspan fill={WHITE}>{segment.lead}</tspan>}
-            {segment.tail && (
-              <tspan fill={ACCENT}>
-                {segment.lead ? ` ${segment.tail}` : segment.tail}
-              </tspan>
-            )}
-          </text>
-        ))}
+        {markedAccent
+          ? headlineFit.lines.map((line, i) => (
+              <text
+                key={`hl-${i}`}
+                x="41"
+                y={headlineTop + i * headlineLineGap}
+                fill={WHITE}
+                fontSize={headlineFont}
+                fontWeight="500"
+                letterSpacing="-0.5"
+                fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
+                data-headline-fit={headlineFont}
+              >
+                {renderFormattedText(line, headlineColor === false ? undefined : ACCENT)}
+              </text>
+            ))
+          : headlineSegments.map((segment, i) => (
+              <text
+                key={`hl-${i}`}
+                x="41"
+                y={headlineTop + i * headlineLineGap}
+                fontSize={headlineFont}
+                fontWeight="500"
+                letterSpacing="-0.5"
+                fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
+                data-headline-fit={headlineFont}
+              >
+                {segment.lead && <tspan fill={WHITE}>{segment.lead}</tspan>}
+                {segment.tail && (
+                  <tspan fill={HEADLINE_ACCENT}>
+                    {segment.lead ? ` ${segment.tail}` : segment.tail}
+                  </tspan>
+                )}
+              </text>
+            ))}
       </g>
 
       {/* Body copy on the white band under the photo */}
@@ -2276,7 +2310,7 @@ export function TopicalTemplate5(allProps: FlyerPreviewProps & { sid?: string; s
             fontWeight="500"
             fontFamily="'Poppins', 'Helvetica Neue', Arial, sans-serif"
           >
-            {renderFormattedText(line)}
+            {renderFormattedText(line, bodyColor === false ? undefined : COLOR_ACCENT)}
           </text>
         ))}
       </g>
@@ -2352,8 +2386,11 @@ export function TopicalTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
     flyerImage, flyerImagePosition, flyerImageWidth, flyerImageHeight, flyerQrUrl, flyerQrDataUrl, meetingTime, flyerSubtitle,
     disclaimerText, flyerLanguage,
     contactPhone, contactEmail, showHelpLine,
+    accentColor, headlineColor, subtitleColor, bodyColor,
     benefitsCategory, sid = "", svgCls,
   } = allProps;
+  const COLOR_ACCENT =
+    flyerHeadlineAccentColor("TopicalTemplate3", accentColor) ?? "#ce8c2b";
   const templateBenefitsCategory =
     benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.TopicalTemplate3;
   const { wrapText } = useFlyerHelpers(startDate, meetingTime);
@@ -2408,12 +2445,15 @@ export function TopicalTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
 
       {/* Bold headline — below photo */}
       <text data-flyer-field="headline" x="306" y="468" textAnchor="middle" fill="#111" fontSize="30" fontWeight="900" letterSpacing="-0.5">
-        {renderFormattedText(truncateText(headline, 32))}
+        {renderFormattedText(
+          truncateAccentMarkup(headline, 32),
+          headlineColor === false ? undefined : COLOR_ACCENT,
+        )}
       </text>
       <g data-flyer-field="subtitle">
         {subtitleWrapped.slice(0, 3).map((line, i) => (
           <text key={`sl-${i}`} x="306" y={500 + i * 26} textAnchor="middle" fill="#444" fontSize="17" fontWeight="500">
-            {renderFormattedText(line)}
+            {renderFormattedText(line, subtitleColor === false ? undefined : COLOR_ACCENT)}
           </text>
         ))}
       </g>
@@ -2424,15 +2464,17 @@ export function TopicalTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
           renderBodyParts(parts, {
             x: 80, startY: 530, lineHeight: 28, maxChars: 66,
             color: "#333", fontSize: 14, bulletColor: bgColor, maxLines: 6,
+            accentColor: bodyColor === false ? undefined : COLOR_ACCENT,
           })
         ) : bodyLines.length > 0 ? (
           bodyLines.slice(0, 6).map((line, i) => (
-            <text key={i} x="80" y={530 + i * 28 + 11} fill="#333" fontSize="14" fontWeight="400">{renderFormattedText(line)}</text>
+            <text key={i} x="80" y={530 + i * 28 + 11} fill="#333" fontSize="14" fontWeight="400">{renderFormattedText(line, bodyColor === false ? undefined : COLOR_ACCENT)}</text>
           ))
         ) : (
           renderBodyParts(defaultBodyParts, {
             x: 80, startY: 530, lineHeight: 28, maxChars: 66,
             color: "#333", fontSize: 14, bulletColor: bgColor, maxLines: 6,
+            accentColor: bodyColor === false ? undefined : COLOR_ACCENT,
           })
         )}
       </g>
@@ -2479,8 +2521,11 @@ export function TopicalTemplate4(allProps: FlyerPreviewProps & { sid?: string; s
     flyerImage, flyerImagePosition, flyerImageWidth, flyerImageHeight, flyerQrUrl, flyerQrDataUrl, meetingTime, flyerSubtitle,
     disclaimerText, flyerLanguage,
     contactPhone, contactEmail, showHelpLine,
+    accentColor, headlineColor, subtitleColor, bodyColor,
     benefitsCategory, sid = "", svgCls,
   } = allProps;
+  const COLOR_ACCENT =
+    flyerHeadlineAccentColor("TopicalTemplate4", accentColor) ?? "#ce8c2b";
   const templateBenefitsCategory =
     benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.TopicalTemplate4;
   const { wrapText } = useFlyerHelpers(startDate, meetingTime);
@@ -2535,7 +2580,7 @@ export function TopicalTemplate4(allProps: FlyerPreviewProps & { sid?: string; s
         <g data-flyer-field="headline">
           {headlineWrapped.slice(0, 4).map((line, i) => (
             <text key={`hl-${i}`} x="40" y={90 + i * 32} textAnchor="start" fill="white" fontSize="22" fontWeight="800" letterSpacing="-0.5">
-              {renderFormattedText(line)}
+              {renderFormattedText(line, headlineColor === false ? undefined : COLOR_ACCENT)}
             </text>
           ))}
         </g>
@@ -2548,7 +2593,7 @@ export function TopicalTemplate4(allProps: FlyerPreviewProps & { sid?: string; s
       <g data-flyer-field="subtitle">
         {subtitleWrapped.slice(0, 3).map((line, i) => (
           <text key={`sl-${i}`} x="306" y={350 + i * 24} textAnchor="middle" fill="#444" fontSize="17" fontWeight="600">
-            {renderFormattedText(line)}
+            {renderFormattedText(line, subtitleColor === false ? undefined : COLOR_ACCENT)}
           </text>
         ))}
       </g>
@@ -2559,10 +2604,11 @@ export function TopicalTemplate4(allProps: FlyerPreviewProps & { sid?: string; s
           renderBodyParts(parts, {
             x: 48, startY: 400, lineHeight: 18, maxChars: 92,
             color: "#333", fontSize: 13, bulletColor: bgColor, maxLines: 16,
+            accentColor: bodyColor === false ? undefined : COLOR_ACCENT,
           })
         ) : bodyLines.length > 0 ? (
           bodyLines.slice(0, 16).map((line, i) => (
-            <text key={i} x="48" y={400 + i * 18} fill="#333" fontSize="13" fontWeight="400">{renderFormattedText(line)}</text>
+            <text key={i} x="48" y={400 + i * 18} fill="#333" fontSize="13" fontWeight="400">{renderFormattedText(line, bodyColor === false ? undefined : COLOR_ACCENT)}</text>
           ))
         ) : (
           <>
@@ -2611,8 +2657,11 @@ export function MeetingTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
     flyerImage, flyerImagePosition, flyerImageWidth, flyerImageHeight, flyerQrUrl, flyerQrDataUrl, meetingTime, meetingLocation, flyerSubtitle,
     disclaimerText, flyerLanguage,
     contactPhone, contactEmail, showHelpLine,
+    accentColor, headlineColor, subtitleColor, bodyColor,
     benefitsCategory, sid = "", svgCls,
   } = allProps;
+  const COLOR_ACCENT =
+    flyerHeadlineAccentColor("MeetingTemplate1", accentColor) ?? "#ce8c2b";
   const templateBenefitsCategory =
     benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.MeetingTemplate1;
   const { formattedDate, formattedTime, wrapText } = useFlyerHelpers(startDate, meetingTime);
@@ -2667,7 +2716,7 @@ export function MeetingTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
         <g data-flyer-field="headline">
           {headlineWrapped.slice(0, 4).map((line, i) => (
             <text key={`hl-${i}`} x="306" y={95 + i * 40} textAnchor="middle" fill="white" fontSize="32" fontWeight="800" letterSpacing="-0.5">
-              {renderFormattedText(line)}
+              {renderFormattedText(line, headlineColor === false ? undefined : COLOR_ACCENT)}
             </text>
           ))}
         </g>
@@ -2680,7 +2729,7 @@ export function MeetingTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
       <g data-flyer-field="subtitle">
         {subtitleWrapped.slice(0, 3).map((line, i) => (
           <text key={`sl-${i}`} x="306" y={360 + i * 24} textAnchor="middle" fill="#111" fontSize="20" fontWeight="600">
-            {renderFormattedText(line)}
+            {renderFormattedText(line, subtitleColor === false ? undefined : COLOR_ACCENT)}
           </text>
         ))}
       </g>
@@ -2714,10 +2763,11 @@ export function MeetingTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
             renderBodyParts(parts, {
               x: 50, startY: 46, lineHeight: 18, maxChars: 66,
               color: "#333", fontSize: 16, bulletColor: bgColor, maxLines: 3,
+              accentColor: bodyColor === false ? undefined : COLOR_ACCENT,
             })
           ) : (
             bodyLines.slice(0, 3).map((line, i) => (
-              <text key={i} x="50" y={46 + i * 18} fill="#333" fontSize="16" fontWeight="400">{renderFormattedText(line)}</text>
+              <text key={i} x="50" y={46 + i * 18} fill="#333" fontSize="16" fontWeight="400">{renderFormattedText(line, bodyColor === false ? undefined : COLOR_ACCENT)}</text>
             ))
           )}
         </g>
@@ -2773,7 +2823,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl,
     meetingTime, meetingLocation, meetingType, meetingSessions,
     contactPhone, contactEmail, additionalLogos, disclaimerText, flyerLanguage,
-    showHelpLine, accentColor, benefitsCategory, sid = "", svgCls,
+    showHelpLine, accentColor, headlineColor, subtitleColor, bodyColor, benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
     benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.MeetingTemplate2;
@@ -2814,6 +2864,8 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
    * against the scrim, so it stays recognisably the brand colour and reads.
    */
   const HERO_ACCENT = readableAccent(ACCENT, HERO_SCRIM);
+  /** The Color button's off state keeps the closing headline words white. */
+  const HEADLINE_ACCENT = headlineColor === false ? WHITE : HERO_ACCENT;
 
   // Header: plan sponsor on the left, then only the logos the advisor added —
   // the section starts blank, so the organization's own mark is never seeded in
@@ -2836,13 +2888,13 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
   // Fallback only: the flyer prints the headline EXACTLY as typed, and this
   // label appears just when the advisor has cleared the input.
   const joinLabel = isEs ? "Acomp\u00e1\u00f1enos a" : "Join Us for";
-  const eventName = truncateText(
-    (headline || "").trim() || joinLabel,
-    46,
-  );
+  const rawEventName = (headline || "").trim() || joinLabel;
+  const markedAccent = hasAccentMarkup(rawEventName);
+  const eventName = markedAccent ? rawEventName : truncateText(rawEventName, 46);
   // The hero headline wraps instead of running under the date badge, across up
-  // to three lines; its last two words carry the accent.
-  const heroEventLines = wrapSingleLine(eventName, 18).slice(0, 3);
+  // to three lines; its last two words carry the accent unless explicit accent
+  // markers pick the colored words.
+  const heroEventLines = wrapHeadlineText(eventName, 18).slice(0, 3);
   const heroSegments = splitHeadlineEmphasis(heroEventLines);
   const heroLineGap = 46;
   const heroLastBaseline = 366;
@@ -2876,10 +2928,14 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
     (flyerSubtitle || "").trim() ||
     meetingType ||
     (isEs ? "Reuni\u00f3n de Beneficios" : "Open Enrollment Meeting");
-  const eyebrow = truncateText(
-    eyebrowSource.includes("{#") ? eyebrowSource : eyebrowSource.toUpperCase(),
+  const eyebrow = truncateAccentMarkup(
+    /\{#[0-9a-fA-F]{6}\}/.test(eyebrowSource)
+      ? eyebrowSource
+      : mapAccentMarkup(eyebrowSource, (text) => text.toUpperCase()),
     40,
   );
+  const eyebrowMarked = hasAccentMarkup(eyebrow);
+  const subtitleColorOn = subtitleColor !== false;
 
   // Two or more selected meetings are laid out as session cards; a single
   // meeting keeps the large time/location/details treatment.
@@ -3018,24 +3074,39 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
         {/* Printed exactly as typed — no "Join Us for" is added by the template.
             The last two words take the accent, the rest stays white. */}
         <g data-flyer-field="headline">
-          {heroSegments.map((segment, i) => (
-            <text
-              key={`hero-line-${i}`}
-              x="45"
-              y={heroFirstBaseline + i * heroLineGap}
-              fontSize="40"
-              fontWeight="600"
-              letterSpacing="-0.5"
-              fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
-            >
-              {segment.lead && <tspan fill={WHITE}>{segment.lead}</tspan>}
-              {segment.tail && (
-                <tspan fill={HERO_ACCENT}>
-                  {segment.lead ? ` ${segment.tail}` : segment.tail}
-                </tspan>
-              )}
-            </text>
-          ))}
+          {markedAccent
+            ? heroEventLines.map((line, i) => (
+                <text
+                  key={`hero-line-${i}`}
+                  x="45"
+                  y={heroFirstBaseline + i * heroLineGap}
+                  fill={WHITE}
+                  fontSize="40"
+                  fontWeight="600"
+                  letterSpacing="-0.5"
+                  fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
+                >
+                  {renderFormattedText(line, headlineColor === false ? undefined : HERO_ACCENT)}
+                </text>
+              ))
+            : heroSegments.map((segment, i) => (
+                <text
+                  key={`hero-line-${i}`}
+                  x="45"
+                  y={heroFirstBaseline + i * heroLineGap}
+                  fontSize="40"
+                  fontWeight="600"
+                  letterSpacing="-0.5"
+                  fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
+                >
+                  {segment.lead && <tspan fill={WHITE}>{segment.lead}</tspan>}
+                  {segment.tail && (
+                    <tspan fill={HEADLINE_ACCENT}>
+                      {segment.lead ? ` ${segment.tail}` : segment.tail}
+                    </tspan>
+                  )}
+                </text>
+              ))}
         </g>
       </g>
 
@@ -3168,8 +3239,16 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
       </g>
 
       {/* Details block */}
-      <text data-flyer-field="subtitle" x="40" y="406" fill={ACCENT} fontSize="12.5" fontWeight="700" letterSpacing="2.2">
-        {renderFormattedText(eyebrow)}
+      <text
+        data-flyer-field="subtitle"
+        x="40"
+        y="406"
+        fill={subtitleColorOn && !eyebrowMarked ? ACCENT : NAVY}
+        fontSize="12.5"
+        fontWeight="700"
+        letterSpacing="2.2"
+      >
+        {renderFormattedText(eyebrow, subtitleColorOn ? ACCENT : undefined)}
       </text>
       <text x="40" y="433" fill={NAVY} fontSize="26" fontWeight="800" letterSpacing="-0.3">
         {timeTitle}
@@ -3191,7 +3270,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
         <g data-flyer-field="body">
           {bodyLines.map((line, i) => (
             <text key={`b-${i}`} x="40" y={488 + i * 18} fill="#1f2937" fontSize="14.5" fontWeight="400">
-              {renderFormattedText(line)}
+              {renderFormattedText(line, bodyColor === false ? undefined : ACCENT)}
             </text>
           ))}
         </g>
@@ -3356,7 +3435,7 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl,
     meetingTime, meetingLocation, meetingSessions,
     contactPhone, contactEmail, additionalLogos, disclaimerText, flyerLanguage,
-    showHelpLine, accentColor, benefitsCategory, sid = "", svgCls,
+    showHelpLine, accentColor, headlineColor, bodyColor, benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
     benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.MeetingTemplate3;
@@ -3369,6 +3448,8 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
   const WHITE = "#ffffff";
   // Headline + subtitle accents follow a brand theme; badges and chips stay gold.
   const ACCENT = accentColor || GOLD;
+  /** The Color button's off state keeps the closing headline words in flyer ink. */
+  const HEADLINE_ACCENT = headlineColor === false ? NAVY : ACCENT;
   /**
    * The session list's labels follow the flyer theme the advisor picked, the
    * same way MeetingTemplate2's cards do — including on Light/Dark, where the
@@ -3414,6 +3495,7 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
   const joinLabel = isEs ? "Acomp\u00e1\u00f1enos a" : "Join Us for";
   const headlineText =
     (headline || "").replace(/\s*\n\s*/g, " ").trim() || joinLabel;
+  const markedAccent = hasAccentMarkup(headlineText);
   // Wrap and shrink instead of truncating: the serif line must stay inside the
   // page gutters whatever the headline's length.
   const headlineFit = fitHeadlineLines(headlineText, {
@@ -3581,25 +3663,41 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
       {/* Serif headline — printed exactly as typed; the last two words carry the
           accent, the rest stays in flyer ink. */}
       <g data-flyer-field="headline">
-        {headlineSegments.map((segment, i) => (
-          <text
-            key={`hl-${i}`}
-            x="34"
-            y={HEADLINE_Y + i * HEADLINE_LINE_GAP}
-            fontSize={HEADLINE_FONT}
-            fontWeight="500"
-            letterSpacing="-0.3"
-            fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
-            data-headline-fit={i === 0 ? HEADLINE_FONT : undefined}
-          >
-            {segment.lead && <tspan fill={NAVY}>{segment.lead}</tspan>}
-            {segment.tail && (
-              <tspan fill={ACCENT}>
-                {segment.lead ? ` ${segment.tail}` : segment.tail}
-              </tspan>
-            )}
-          </text>
-        ))}
+        {markedAccent
+          ? headlineLines.map((line, i) => (
+              <text
+                key={`hl-${i}`}
+                x="34"
+                y={HEADLINE_Y + i * HEADLINE_LINE_GAP}
+                fill={NAVY}
+                fontSize={HEADLINE_FONT}
+                fontWeight="500"
+                letterSpacing="-0.3"
+                fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
+                data-headline-fit={i === 0 ? HEADLINE_FONT : undefined}
+              >
+                {renderFormattedText(line, headlineColor === false ? undefined : ACCENT)}
+              </text>
+            ))
+          : headlineSegments.map((segment, i) => (
+              <text
+                key={`hl-${i}`}
+                x="34"
+                y={HEADLINE_Y + i * HEADLINE_LINE_GAP}
+                fontSize={HEADLINE_FONT}
+                fontWeight="500"
+                letterSpacing="-0.3"
+                fontFamily="'Playfair Display', Georgia, 'Times New Roman', serif"
+                data-headline-fit={i === 0 ? HEADLINE_FONT : undefined}
+              >
+                {segment.lead && <tspan fill={NAVY}>{segment.lead}</tspan>}
+                {segment.tail && (
+                  <tspan fill={HEADLINE_ACCENT}>
+                    {segment.lead ? ` ${segment.tail}` : segment.tail}
+                  </tspan>
+                )}
+              </text>
+            ))}
       </g>
       <line x1="34" y1={ruleY} x2="92" y2={ruleY} stroke={NAVY} strokeWidth="2" />
 
@@ -3681,7 +3779,7 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
           <g data-flyer-field="body">
             {bodyLines.map((line, i) => (
               <text key={`b-${i}`} x="34" y={contentTop + 51 + i * 20} fill="#1f2937" fontSize="16" fontWeight="400">
-                {renderFormattedText(line)}
+                {renderFormattedText(line, bodyColor === false ? undefined : ACCENT)}
               </text>
             ))}
           </g>

@@ -60,6 +60,9 @@ vi.mock("../flyer-templates", () => ({
     flyerLanguage,
     bgColor,
     accentColor,
+    headlineColor,
+    subtitleColor,
+    bodyColor,
     contactPhone,
     contactEmail,
   }: any) => (
@@ -68,6 +71,9 @@ vi.mock("../flyer-templates", () => ({
       data-language={flyerLanguage}
       data-bg={bgColor}
       data-accent={accentColor}
+      data-headline-color={headlineColor === false ? "false" : "true"}
+      data-subtitle-color={subtitleColor === false ? "false" : "true"}
+      data-body-color={bodyColor === false ? "false" : "true"}
       data-contact-phone={contactPhone}
       data-contact-email={contactEmail}
     >
@@ -131,6 +137,12 @@ vi.mock("../flyer-templates", () => ({
   ],
   FLYER_TEMPLATES_WITH_HEADER_LOGOS: [
     "TopicalTemplate1",
+    "MeetingTemplate2",
+    "MeetingTemplate3",
+  ],
+  FLYER_TEMPLATES_WITH_HEADLINE_COLOR: [
+    "TopicalTemplate1",
+    "TopicalTemplate5",
     "MeetingTemplate2",
     "MeetingTemplate3",
   ],
@@ -891,7 +903,7 @@ describe("MarketingAssetModal", () => {
     });
   });
 
-  it("puts the flyer theme above the custom header image", () => {
+  it("places the flyer theme right before the headline field", () => {
     renderModal({
       initialFlyerStep: 3,
       editingAsset: {
@@ -913,9 +925,14 @@ describe("MarketingAssetModal", () => {
     const imageLabel = screen.getByText(/Custom header image/, {
       selector: "label",
     });
-    // The theme picker comes first in the column, then the image upload.
+    const headlineLabel = document.querySelector('label[for="headline"]')!;
+    // Theme now sits after the image upload and immediately before Headline.
     expect(
-      theme.compareDocumentPosition(imageLabel) &
+      imageLabel.compareDocumentPosition(theme) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      theme.compareDocumentPosition(headlineLabel) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
@@ -1047,7 +1064,7 @@ describe("MarketingAssetModal", () => {
 
     // The input reads the way the flyer prints it ("Join Us for Open Enrollment");
     // the template strips its own prefix so it never doubles.
-    expect(document.querySelector("#headline")).toHaveValue(
+    expect(document.querySelector("#headline")).toHaveTextContent(
       "Join Us for Open Enrollment",
     );
   });
@@ -1078,15 +1095,15 @@ describe("MarketingAssetModal", () => {
       within(screen.getByTestId("flyer-stepper-row")).getByRole("button", { name: "Next" }),
     );
 
-    const headlineInput = document.querySelector("#headline") as HTMLInputElement;
-    expect(headlineInput).toHaveValue("Join Us for Open Enrollment");
+    const headlineInput = document.querySelector("#headline") as HTMLElement;
+    expect(headlineInput).toHaveTextContent("Join Us for Open Enrollment");
 
     // The untouched sample follows the flyer's language, in both directions.
     await user.click(screen.getByRole("button", { name: "Español" }));
-    expect(headlineInput).toHaveValue("Acompáñenos a Inscripción Abierta");
+    expect(headlineInput).toHaveTextContent("Acompáñenos a Inscripción Abierta");
 
     await user.click(screen.getByRole("button", { name: "English" }));
-    expect(headlineInput).toHaveValue("Join Us for Open Enrollment");
+    expect(headlineInput).toHaveTextContent("Join Us for Open Enrollment");
   });
 
   it("keeps a headline the advisor typed when the language changes", async () => {
@@ -1115,12 +1132,12 @@ describe("MarketingAssetModal", () => {
       within(screen.getByTestId("flyer-stepper-row")).getByRole("button", { name: "Next" }),
     );
 
-    const headlineInput = document.querySelector("#headline") as HTMLInputElement;
-    await user.clear(headlineInput);
-    await user.type(headlineInput, "Plan Update");
+    const headlineInput = document.querySelector("#headline") as HTMLElement;
+    headlineInput.textContent = "Plan Update";
+    fireEvent.input(headlineInput);
 
     await user.click(screen.getByRole("button", { name: "Español" }));
-    expect(headlineInput).toHaveValue("Plan Update");
+    expect(headlineInput).toHaveTextContent("Plan Update");
   });
 
   it("hides the footer status and save until the topical editor step", async () => {
@@ -1243,6 +1260,233 @@ describe("MarketingAssetModal", () => {
         expect(
           screen.getByTestId("flyer-preview").getAttribute("data-accent"),
         ).not.toBe(primaryAccent),
+      { timeout: 2_000 },
+    );
+  });
+
+  it("offers a Color button under the headline that cues the theme colour inside the input", async () => {
+    const user = userEvent.setup();
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-color",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "All Your Benefits.\nOne Place.",
+        body: "Body",
+        data: {
+          flyerTemplate: "TopicalTemplate1",
+          flyerCategory: "Retirement",
+          flyerSubtitle: "Subtitle",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+
+    const button = screen.getByRole("button", { name: "Color headline" });
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    await waitFor(
+      () =>
+        expect(screen.getByTestId("flyer-preview")).toHaveAttribute(
+          "data-headline-color",
+          "true",
+        ),
+      { timeout: 2_000 },
+    );
+
+    // Dark (the opening theme) keeps TopicalTemplate1's own gold — the field
+    // paints the closing line in that actual colour.
+    const accentRun = () =>
+      document
+        .getElementById("headline")!
+        .querySelector('[data-headline-color="accent"]');
+    expect(accentRun()).toHaveTextContent("One Place.");
+    expect(accentRun()).toHaveStyle({ color: "#ce8c2b" });
+    expect(screen.getByTestId("headline-accent-swatch")).toHaveStyle({
+      backgroundColor: "#ce8c2b",
+    });
+
+    // A brand theme moves the cue and the button's swatch to the plan's accent.
+    await user.click(screen.getByRole("radio", { name: "Primary" }));
+    expect(accentRun()).toHaveStyle({ color: "#111111" });
+    expect(screen.getByTestId("headline-accent-swatch")).toHaveStyle({
+      backgroundColor: "#111111",
+    });
+
+    // Switching Color off removes the cue and tells the template to print plain ink.
+    await user.click(button);
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    expect(accentRun()).toBeNull();
+    expect(screen.getByTestId("flyer-preview")).toHaveAttribute(
+      "data-headline-color",
+      "false",
+    );
+  });
+
+  it("opens TopicalTemplate1 with Color on and keeps a typed headline across theme changes", async () => {
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Topical Flyer"));
+    await user.click(screen.getByText("Next"));
+    await user.click(screen.getByText("All Your Benefits, One Place"));
+
+    const button = screen.getByRole("button", { name: "Color headline" });
+    expect(button).toHaveAttribute("aria-pressed", "true");
+
+    const input = document.getElementById("headline") as HTMLElement;
+    input.textContent = "Your benefits, one place";
+    fireEvent.input(input);
+    await user.click(button);
+    expect(button).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(screen.getByRole("radio", { name: "Light" }));
+
+    // The template-defaults effect must not re-seed (and reset) the copy when
+    // only the Flyer theme changes.
+    expect(input).toHaveTextContent("Your benefits, one place");
+    expect(screen.getByRole("button", { name: "Color headline" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
+  it("colors the highlighted headline text instead of the designed portion", async () => {
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Topical Flyer"));
+    await user.click(screen.getByText("Next"));
+    await user.click(screen.getByText("All Your Benefits, One Place"));
+
+    const field = document.getElementById("headline") as HTMLElement;
+    const button = screen.getByRole("button", { name: "Color headline" });
+    expect(field.querySelector('[data-headline-color="accent"]')).toHaveTextContent(
+      "One Place.",
+    );
+
+    // No selection: Color switches the whole-headline cue off.
+    fireEvent.click(button);
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    expect(field.querySelector('[data-headline-color="accent"]')).toBeNull();
+
+    // Highlight "All Your Benefits." and color exactly that selection.
+    const textNode = field.querySelector("span")!.firstChild!;
+    const range = document.createRange();
+    range.setStart(textNode, 0);
+    range.setEnd(textNode, "All Your Benefits.".length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent.click(button);
+
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    expect(
+      field.querySelector('[data-headline-color="accent"]'),
+    ).toHaveTextContent("All Your Benefits.");
+    expect(field.textContent).toBe("All Your Benefits. One Place.");
+    await waitFor(
+      () =>
+        expect(screen.getByTestId("flyer-preview")).toHaveAttribute(
+          "data-headline-color",
+          "true",
+        ),
+      { timeout: 2_000 },
+    );
+  });
+
+  it("uncolors the default colored portion when it is highlighted", async () => {
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Topical Flyer"));
+    await user.click(screen.getByText("Next"));
+    await user.click(screen.getByText("All Your Benefits, One Place"));
+
+    const field = document.getElementById("headline") as HTMLElement;
+    const button = screen.getByRole("button", { name: "Color headline" });
+    const accentSpan = field.querySelector('[data-headline-color="accent"]')!;
+    expect(accentSpan).toHaveTextContent("One Place.");
+
+    // Highlight the designed colored portion and press Color: it becomes
+    // plain instead of being wrapped in another accent marker.
+    const textNode = accentSpan.firstChild!;
+    const range = document.createRange();
+    range.setStart(textNode, 0);
+    range.setEnd(textNode, "One Place.".length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent.click(button);
+
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    expect(field.querySelector('[data-headline-color="accent"]')).toBeNull();
+    expect(field.textContent).toBe("All Your Benefits. One Place.");
+    await waitFor(
+      () =>
+        expect(screen.getByTestId("flyer-preview")).toHaveAttribute(
+          "data-headline-color",
+          "false",
+        ),
+      { timeout: 2_000 },
+    );
+  });
+
+  it("offers Color controls for Headline, Subtitle and Body on every flyer template", () => {
+    renderModal({ initialFlyerStep: 3 });
+
+    expect(
+      screen.getByRole("button", { name: "Color headline" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Color subtitle" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Color body text" }),
+    ).toBeInTheDocument();
+  });
+
+  it("toggles the subtitle and body Color flags into the live preview", async () => {
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-subtitle-body-color",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "All Your Benefits.\nOne Place.",
+        body: "Body",
+        flyerSubtitle: "Subtitle",
+        data: {
+          flyerTemplate: "TopicalTemplate1",
+          flyerCategory: "Retirement",
+          flyerSubtitle: "Subtitle",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+
+    const subtitleButton = screen.getByRole("button", { name: "Color subtitle" });
+    const bodyButton = screen.getByRole("button", { name: "Color body text" });
+    expect(subtitleButton).toHaveAttribute("aria-pressed", "true");
+    // Body Text has no designed colored portion, so its Color button starts off.
+    expect(bodyButton).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(subtitleButton);
+    expect(subtitleButton).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(bodyButton);
+    expect(bodyButton).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(bodyButton);
+    expect(bodyButton).toHaveAttribute("aria-pressed", "false");
+
+    await waitFor(
+      () => {
+        const preview = screen.getByTestId("flyer-preview");
+        expect(preview).toHaveAttribute("data-subtitle-color", "false");
+        expect(preview).toHaveAttribute("data-body-color", "false");
+      },
       { timeout: 2_000 },
     );
   });
@@ -1465,9 +1709,9 @@ describe("MarketingAssetModal", () => {
     // The dirty baseline is captured a tick after the seeding effects land.
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    fireEvent.change(document.getElementById("headline")!, {
-      target: { value: "Edited headline" },
-    });
+    const headlineField = document.getElementById("headline")!;
+    headlineField.textContent = "Edited headline";
+    fireEvent.input(headlineField);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
 
     expect(screen.getByText("Discard unsaved changes?")).toBeInTheDocument();

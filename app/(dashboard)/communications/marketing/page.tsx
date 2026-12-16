@@ -544,6 +544,20 @@ function MarketingAssetListAccordionItem({
                               // Resolved when a brand theme was chosen; undefined
                               // on Light/Dark, which keep the template's gold.
                               accentColor: (d.flyerAccent as string) || undefined,
+                              // Omitted on older flyers so the template keeps its
+                              // original accent treatment.
+                              headlineColor:
+                                typeof d.flyerHeadlineColor === "boolean"
+                                  ? d.flyerHeadlineColor
+                                  : undefined,
+                              subtitleColor:
+                                typeof d.flyerSubtitleColor === "boolean"
+                                  ? d.flyerSubtitleColor
+                                  : undefined,
+                              bodyColor:
+                                typeof d.flyerBodyColor === "boolean"
+                                  ? d.flyerBodyColor
+                                  : undefined,
                               flyerImagePosition,
                               flyerImageWidth,
                               flyerImageHeight,

@@ -26,6 +26,10 @@ describe("flyer body editor", () => {
     expect(flyerBodyToHtml("{#ff0000}Red{/}")).toBe(
       '<div><span style="color:#ff0000">Red</span></div>',
     );
+    // Theme-following accent runs carry a marker attribute, not a fixed hex.
+    const accentHtml = flyerBodyToHtml("Hello {#accent}Red{/}", "#123456");
+    expect(accentHtml).toContain('data-accent-text="true"');
+    expect(accentHtml).toContain("color:#123456");
     // User markup is escaped, never executed.
     expect(flyerBodyToHtml("<b>x</b>")).toBe(
       "<div><b>x</b></div>",
@@ -59,6 +63,11 @@ describe("flyer body editor", () => {
     expect(
       htmlToFlyerBody('<div><span style="color:#ff0000">Red</span></div>'),
     ).toBe("{#ff0000}Red{/}");
+    expect(
+      htmlToFlyerBody(
+        '<div>Hello <span data-accent-text="true" style="color:#123456">Red</span></div>',
+      ),
+    ).toBe("Hello {#accent}Red{/}");
   });
 
   it("ignores the editor's own inherited text colour when serializing", () => {
@@ -305,5 +314,57 @@ describe("flyer body editor", () => {
     } finally {
       delete doc.execCommand;
     }
+  });
+
+  it("applies and removes the theme accent on selected body text from the Color button", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const onColorEnabledChange = vi.fn();
+    function Harness() {
+      const [value, setValue] = React.useState("Hello world");
+      const [colorOn, setColorOn] = React.useState(false);
+      return (
+        <FlyerBodyEditor
+          value={value}
+          onChange={(next) => {
+            onChange(next);
+            setValue(next);
+          }}
+          accentColor="#123456"
+          themeColor="#111111"
+          colorEnabled={colorOn}
+          showColor
+          onColorEnabledChange={(next) => {
+            onColorEnabledChange(next);
+            setColorOn(next);
+          }}
+        />
+      );
+    }
+    const { container } = render(<Harness />);
+
+    const editor = container.querySelector('[role="textbox"]') as HTMLDivElement;
+    editor.focus();
+    const textNode =
+      editor.querySelector("div")?.firstChild ?? editor.firstChild!;
+    const start = (textNode.textContent ?? "").indexOf("world");
+    const range = document.createRange();
+    range.setStart(textNode, start);
+    range.setEnd(textNode, start + "world".length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    await user.click(screen.getByRole("button", { name: "Color body text" }));
+
+    expect(onChange).toHaveBeenCalledWith("Hello {#accent}world{/}");
+    expect(onColorEnabledChange).toHaveBeenCalledWith(true);
+
+    // Clicking Color again with the same text highlighted removes the accent
+    // instead of duplicating the text.
+    await user.click(screen.getByRole("button", { name: "Color body text" }));
+    expect(onChange).toHaveBeenLastCalledWith("Hello world");
+    expect(onColorEnabledChange).toHaveBeenLastCalledWith(false);
+    expect(editor.textContent).toBe("Hello world");
   });
 });

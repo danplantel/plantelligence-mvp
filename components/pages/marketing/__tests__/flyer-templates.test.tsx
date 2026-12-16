@@ -38,6 +38,17 @@ import {
   type BodyPart,
   type FlyerPreviewProps,
 } from "../flyer-templates";
+import {
+  flyerHeadlineAccentColor,
+  headlineColorSegments,
+} from "@/lib/marketing/flyer-headline-color";
+import { toggleAccentMarkupRange } from "@/lib/marketing/flyer-headline-markup";
+import {
+  FLYER_COLOR_TEXT_FIELDS,
+  flyerColorDefaultMode,
+  flyerSupportsColoredText,
+} from "@/lib/marketing/flyer-color-fields";
+import { flyerColorInputTheme } from "@/lib/marketing/flyer-input-theme";
 
 const baseProps: FlyerPreviewProps = {
   headline: "Hi",
@@ -138,9 +149,11 @@ describe("flyer theme", () => {
         accentColor="#123456"
       />,
     );
-    expect(
-      branded.container.querySelector('text[fill="#123456"]')?.textContent,
-    ).toBe("Retirement · Health");
+    const brandedSubtitle = branded.container.querySelector(
+      'text[data-flyer-field="subtitle"]',
+    );
+    expect(brandedSubtitle?.textContent).toBe("Retirement · Health");
+    expect(brandedSubtitle).toHaveAttribute("fill", "#123456");
     branded.unmount();
 
     // Light and Dark pass no accent, so the subtitle keeps the template gold.
@@ -151,9 +164,11 @@ describe("flyer theme", () => {
         flyerSubtitle="Retirement · Health"
       />,
     );
-    expect(
-      plain.container.querySelector('text[fill="#ce8c2b"]')?.textContent,
-    ).toBe("Retirement · Health");
+    const plainSubtitle = plain.container.querySelector(
+      'text[data-flyer-field="subtitle"]',
+    );
+    expect(plainSubtitle?.textContent).toBe("Retirement · Health");
+    expect(plainSubtitle).toHaveAttribute("fill", "#ce8c2b");
   });
 
   it("recolours a meeting template's headline accent too", () => {
@@ -168,6 +183,222 @@ describe("flyer theme", () => {
 
     // "Join Us for" stays navy; the event name takes the brand accent.
     expect(container.querySelector('tspan[fill="#123456"]')).toBeInTheDocument();
+  });
+
+  it("colors only the closing wrapped line so typing cannot flood the headline cue", () => {
+    const typed = "All Your Benefits. One Place. Now";
+    const segments = headlineColorSegments(typed, "TopicalTemplate1");
+    const accent = segments
+      .filter((segment) => segment.accent)
+      .map((segment) => segment.text)
+      .join("");
+
+    expect(segments.map((segment) => segment.text).join("")).toBe(typed);
+    expect(accent).not.toBe(typed);
+    expect(typed.endsWith(accent)).toBe(true);
+  });
+
+  it("uses the brand accent when set and the template preset on Light/Dark", () => {
+    expect(flyerHeadlineAccentColor("TopicalTemplate1", "#123456")).toBe("#123456");
+    expect(flyerHeadlineAccentColor("TopicalTemplate1")).toBe("#ce8c2b");
+    expect(flyerHeadlineAccentColor("MeetingTemplate1", "#123456")).toBe("#123456");
+    expect(flyerHeadlineAccentColor("MeetingTemplate1")).toBe("#ce8c2b");
+  });
+
+  it("enables colored text for Headline, Subtitle and Body on every template", () => {
+    const templates = Object.keys(FLYER_COLOR_TEXT_FIELDS);
+    expect(templates).toHaveLength(8);
+    for (const template of templates) {
+      for (const field of ["headline", "subtitle", "body"] as const) {
+        expect(flyerSupportsColoredText(template, field)).toBe(true);
+      }
+    }
+    // Known designs declare their default colored portion for future imports to follow.
+    expect(flyerColorDefaultMode("TopicalTemplate1", "headline")).toBe("closing-line");
+    expect(flyerColorDefaultMode("TopicalTemplate1", "subtitle")).toBe("all");
+    expect(flyerColorDefaultMode("TopicalTemplate5", "headline")).toBe("closing-words");
+    expect(flyerColorDefaultMode("MeetingTemplate2", "subtitle")).toBe("all");
+  });
+
+  it("adapts the Color-modifier input surface to the flyer theme and accent", () => {
+    const darkTheme = flyerColorInputTheme("#111111", "#111111");
+    expect(darkTheme.color).toBe("#000000");
+    expect(contrastRatio("#111111", darkTheme.backgroundColor)).toBeGreaterThanOrEqual(4.5);
+
+    const lightTheme = flyerColorInputTheme("#f3f3f3", "#ce8c2b");
+    expect(lightTheme.color).toBe("#FFFFFF");
+    expect(contrastRatio("#ce8c2b", lightTheme.backgroundColor)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("renders accent markers in subtitle and body text with the theme accent", () => {
+    const { container } = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        flyerSubtitle={"Retirement {#accent}Health{/}"}
+        body={"Save {#accent}now{/}"}
+        accentColor="#123456"
+      />,
+    );
+
+    expect(
+      container.querySelector(
+        'text[data-flyer-field="subtitle"] tspan[fill="#123456"]',
+      ),
+    ).toHaveTextContent("Health");
+    expect(
+      container.querySelector(
+        'g[data-flyer-field="body"] tspan[fill="#123456"]',
+      ),
+    ).toHaveTextContent("now");
+  });
+
+  it("colors only the highlighted headline range instead of the designed line", () => {
+    const plain = "All Your Benefits. One Place.";
+    const marked = toggleAccentMarkupRange(plain, 0, "All Your Benefits.".length);
+    expect(marked.added).toBe(true);
+    expect(marked.value).toBe("{#accent}All Your Benefits.{/} One Place.");
+
+    const segments = headlineColorSegments(marked.value, "TopicalTemplate1");
+    const accentText = segments
+      .filter((segment) => segment.accent)
+      .map((segment) => segment.text)
+      .join("");
+    expect(accentText).toBe("All Your Benefits.");
+    expect(segments.map((segment) => segment.text).join("")).toBe(plain);
+
+    const cleared = toggleAccentMarkupRange(
+      marked.value,
+      0,
+      "All Your Benefits.".length,
+    );
+    expect(cleared.added).toBe(false);
+    expect(cleared.value).toBe(plain);
+  });
+
+  it("renders explicitly marked headline words in the accent instead of the closing line", () => {
+    const { container } = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        headline={"{#accent}Hi{/} there"}
+        accentColor="#123456"
+      />,
+    );
+
+    // The designed closing-line accent is skipped when markers pick the words.
+    expect(container.querySelector("text[data-headline-fit]")).toHaveAttribute(
+      "fill",
+      "#08091a",
+    );
+    const accent = container.querySelector('tspan[fill="#123456"]');
+    expect(accent).toHaveTextContent("Hi");
+  });
+
+  it("prints marked headline words plain when Color is switched off", () => {
+    const { container } = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        headline={"{#accent}Hi{/} there"}
+        accentColor="#123456"
+        headlineColor={false}
+      />,
+    );
+
+    expect(container.querySelector('tspan[fill="#123456"]')).toBeNull();
+    expect(container.querySelector("text[data-headline-fit]")).toHaveAttribute(
+      "fill",
+      "#08091a",
+    );
+  });
+
+  it("keeps a whole-headline accent marker balanced across explicit lines", () => {
+    const { container } = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        headline={"{#accent}All Your Benefits.\nOne Place.{/}"}
+        accentColor="#123456"
+      />,
+    );
+
+    // No raw marker leaks into the printed copy, and every fitted line takes
+    // the accent because the whole headline was highlighted.
+    expect(container.textContent).not.toContain("{/}");
+    expect(container.textContent).not.toContain("{#accent}");
+    expect(container.textContent).toContain("All Your");
+    expect(container.textContent).toContain("One Place.");
+    expect(
+      container.querySelectorAll('tspan[fill="#123456"]').length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("turns the TopicalTemplate1 headline accent off when Color is switched off", () => {
+    const { container } = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        headline={"Your benefits\nstart here"}
+        accentColor="#123456"
+        headlineColor={false}
+      />,
+    );
+
+    const lines = Array.from(
+      container.querySelectorAll("text[data-headline-fit]"),
+    );
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) {
+      expect(line).toHaveAttribute("fill", "#08091a");
+    }
+  });
+
+  it("colours a single-line TopicalTemplate1 headline while Color is on", () => {
+    const { container } = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        headline="Hi"
+        accentColor="#123456"
+      />,
+    );
+
+    const lines = Array.from(
+      container.querySelectorAll("text[data-headline-fit]"),
+    );
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toHaveAttribute("fill", "#123456");
+  });
+
+  it("turns the closing-word accent off on the other themed headline templates", () => {
+    const meeting = render(
+      <MeetingTemplate3
+        {...baseProps}
+        flyerTemplate="MeetingTemplate3"
+        headline="Open Enrollment"
+        accentColor="#123456"
+        headlineColor={false}
+      />,
+    );
+    expect(meeting.container.querySelector('tspan[fill="#123456"]')).toBeNull();
+    expect(
+      meeting.container.querySelector('tspan[fill="#08091a"]'),
+    ).toBeInTheDocument();
+    meeting.unmount();
+
+    const hub = render(
+      <TopicalTemplate5
+        {...baseProps}
+        flyerTemplate="TopicalTemplate5"
+        headline={"All Your Benefits.\nOne Place."}
+        headlineColor={false}
+      />,
+    );
+    expect(hub.container.querySelector('tspan[fill="#8cc3e6"]')).toBeNull();
+    expect(
+      hub.container.querySelector('tspan[fill="#ffffff"]'),
+    ).toBeInTheDocument();
   });
 });
 
