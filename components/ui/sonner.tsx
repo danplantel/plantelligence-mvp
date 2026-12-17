@@ -57,7 +57,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
       theme={surfaceTheme}
       position="top-right"
       className="toaster group"
-      style={{ top: "4.5rem" }}
+      // Clears the fixed app header plus ~20px of breathing room so the
+      // Saving/autosave toasts don't crowd the header action cluster.
+      style={{ top: "5.75rem" }}
       toastOptions={{
         classNames: {
           toast:

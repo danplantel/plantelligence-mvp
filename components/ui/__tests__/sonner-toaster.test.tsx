@@ -35,6 +35,15 @@ afterEach(() => {
   captured.props.length = 0;
 });
 
+describe("Toaster placement", () => {
+  it("sits 20px lower than the header offset (5.75rem from the viewport top)", () => {
+    render(<Toaster />);
+    expect(captured.props[captured.props.length - 1]?.style).toMatchObject({
+      top: "5.75rem",
+    });
+  });
+});
+
 describe("Toaster theme", () => {
   it("uses light confirmations on a light page, whatever next-themes says", () => {
     render(<Toaster />);
