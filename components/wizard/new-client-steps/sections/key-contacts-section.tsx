@@ -144,7 +144,9 @@ const CompanyAutocompleteInput: React.FC<CompanyAutocompleteInputProps> = ({
         return;
       }
       console.error("Company search failed:", error);
-      setErrorMessage("Unable to load company suggestions.");
+      setErrorMessage(
+        "Couldn’t load company suggestions. Type the company name manually, or try again.",
+      );
       setSuggestions([]);
     } finally {
       if (fetchController.current === controller) {

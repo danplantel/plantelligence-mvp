@@ -17,6 +17,14 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { isDuplicatePlanNameError } from "@/lib/duplicate-plan-name-error";
 import {
+  WIZARD_UPLOAD_TOO_LARGE_ERROR,
+  describeWizardActionError,
+  describeWizardPublishError,
+  describeWizardSaveError,
+  isWizardPayloadTooLarge,
+  type WizardErrorCopy,
+} from "@/lib/new-client-wizard-errors";
+import {
   NewClientStep1,
   NewClientStep2,
   NewClientStep3,
@@ -52,8 +60,13 @@ export default function NewClientPage() {
   const [showSavingDialog, setShowSavingDialog] = useState(false);
   // The automatic write is in flight — drives the "Saving…" status badge.
   const [isAutosaving, setIsAutosaving] = useState(false);
-  // The last automatic write failed. The draft is kept; the badge says so.
-  const [autosaveFailed, setAutosaveFailed] = useState(false);
+  // The last automatic write failed. The draft is kept; the toast explains
+  // what went wrong and what the advisor can do about it.
+  const [autosaveFailure, setAutosaveFailure] = useState<WizardErrorCopy | null>(
+    null,
+  );
+  const autosaveFailureRef = useRef<WizardErrorCopy | null>(null);
+  const autosaveFailed = autosaveFailure !== null;
   // The automatic write met a plan-name clash. Advancing (Next / Complete Setup)
   // raises the wizard's conflict dialog, so this is a paused state, not an error.
   const [autosaveNameConflict, setAutosaveNameConflict] = useState(false);
@@ -512,19 +525,20 @@ export default function NewClientPage() {
   // draft flushed on unmount. The draft is what /clients (View Plans) reads, so
   // it is created on the first meaningful edit and updated from then on.
   const autosavePauseReason = autosaveNameConflict
-    ? "Plan name already in use — save a draft to resolve"
+    ? "This plan name is already in use. Click Save draft to overwrite it or save this plan under a new name."
     : !(
           stepData.companyBasics?.companyName?.trim() ||
           stepData.companyBasics?.planType?.trim()
         )
-      ? "Add a company name to save a draft"
+      ? "Enter a company name to start saving this draft automatically."
       : null;
 
   // A new edit is a new attempt: the previous failure or name clash no longer
   // applies. A completed save clears them too, whoever started it — the
   // autosave, the retry button, or the wizard's own duplicate-name resolution.
   useEffect(() => {
-    setAutosaveFailed(false);
+    autosaveFailureRef.current = null;
+    setAutosaveFailure(null);
     setAutosaveNameConflict(false);
   }, [draftSignature, draftSaveCount]);
 
@@ -548,11 +562,16 @@ export default function NewClientPage() {
     // transition's `draftSaveCount` bump re-baselines us when it finishes.
     if (isWizardTransitionActive()) return false;
 
+    type AutosaveOutcome =
+      | { status: "ok" }
+      | { status: "duplicate" }
+      | { status: "failed"; error: WizardErrorCopy };
+
     const sentSignature = draftSignature;
     setIsAutosaving(true);
     try {
       const outcome = await enqueueDraftSave(
-        async (): Promise<"ok" | "duplicate" | "failed"> => {
+        async (): Promise<AutosaveOutcome> => {
           const state = useNewClientWizardStore.getState();
 
           // The store may have been reset while this write waited in the queue.
@@ -560,23 +579,32 @@ export default function NewClientPage() {
             !state.stepData.companyBasics?.companyName?.trim() &&
             !state.stepData.companyBasics?.planType?.trim()
           ) {
-            return "ok";
+            return { status: "ok" };
+          }
+
+          const body = JSON.stringify({
+            stepData: state.stepData,
+            currentStep: state.currentStep,
+            clientId: state.draftClientId || undefined,
+          });
+
+          // Stop before the platform's bare 413: explain which kind of file is
+          // likely responsible and how to make the save succeed.
+          if (isWizardPayloadTooLarge(body)) {
+            return { status: "failed", error: WIZARD_UPLOAD_TOO_LARGE_ERROR };
           }
 
           const response = await fetch("/api/new-client-wizard/save-draft", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              stepData: state.stepData,
-              currentStep: state.currentStep,
-              clientId: state.draftClientId || undefined,
-            }),
+            body,
           });
 
           const result = (await response.json().catch(() => ({}))) as {
             success?: boolean;
             clientId?: string;
             error?: string;
+            details?: string;
             code?: string;
           };
 
@@ -596,29 +624,42 @@ export default function NewClientPage() {
             useNewClientWizardStore.setState((s) => ({
               draftSaveCount: (s.draftSaveCount ?? 0) + 1,
             }));
-            return "ok";
+            return { status: "ok" };
           }
 
           if (result.code === "DUPLICATE_PLAN_NAME") {
             // Expected while typing a name already in use. Advancing (Next / Complete
             // Setup) raises the wizard's conflict dialog, so this is a paused state
             // rather than an error.
-            return "duplicate";
+            return { status: "duplicate" };
           }
 
           if (result.error) {
             console.warn("[Autosave] Failed to save draft:", result.error);
+          } else if (!response.ok) {
+            console.warn(
+              "[Autosave] Failed to save draft:",
+              `HTTP ${response.status}`,
+            );
           }
-          return "failed";
+          return {
+            status: "failed",
+            error: describeWizardSaveError({
+              status: response.status,
+              error: result.error,
+              details: result.details,
+            }),
+          };
         },
       );
 
-      if (outcome === "duplicate") {
+      if (outcome.status === "duplicate") {
         setAutosaveNameConflict(true);
         return false;
       }
-      if (outcome === "failed") {
-        setAutosaveFailed(true);
+      if (outcome.status === "failed") {
+        autosaveFailureRef.current = outcome.error;
+        setAutosaveFailure(outcome.error);
         return false;
       }
 
@@ -628,7 +669,9 @@ export default function NewClientPage() {
       return true;
     } catch (error) {
       console.warn("[Autosave] Error saving draft:", error);
-      setAutosaveFailed(true);
+      const copy = describeWizardSaveError({ networkError: error });
+      autosaveFailureRef.current = copy;
+      setAutosaveFailure(copy);
       return false;
     } finally {
       setIsAutosaving(false);
@@ -669,9 +712,10 @@ export default function NewClientPage() {
       router.push("/clients");
     } catch (error: any) {
       setShowSavingDialog(false);
-      toast.error("Cannot complete wizard:", {
-        description: error.message,
-        duration: 5000,
+      const copy = describeWizardPublishError(error);
+      toast.error(copy.title, {
+        description: copy.description,
+        duration: 6000,
         dismissible: true,
       });
     } finally {
@@ -724,8 +768,18 @@ export default function NewClientPage() {
     setIsManualSaving(true);
     try {
       const saved = await saveNow();
-      if (saved) setAutosaveFailed(false);
-      else toast.error("Still couldn’t save — your changes are kept");
+      if (saved) {
+        autosaveFailureRef.current = null;
+        setAutosaveFailure(null);
+      } else {
+        const copy =
+          autosaveFailureRef.current ??
+          describeWizardSaveError({});
+        toast.error(copy.title, {
+          description: copy.description,
+          duration: 6000,
+        });
+      }
     } finally {
       setIsManualSaving(false);
     }
@@ -741,8 +795,10 @@ export default function NewClientPage() {
     } catch (error) {
       // The clash is expected: the store has already opened its dialog.
       if (!isDuplicatePlanNameError(error)) {
-        toast.error("Couldn’t save the draft", {
-          description: error instanceof Error ? error.message : undefined,
+        const copy = describeWizardActionError(error);
+        toast.error(copy.title, {
+          description: copy.description,
+          duration: 6000,
         });
       }
     } finally {
@@ -784,7 +840,11 @@ export default function NewClientPage() {
   } = autosavePauseReason
     ? { status: "paused", label: "Not saved yet", title: autosavePauseReason }
     : autosaveFailed
-      ? { status: "error", label: "Couldn’t save — your changes are kept" }
+      ? {
+          status: "error",
+          label: autosaveFailure?.title ?? "Your draft wasn’t saved",
+          title: autosaveFailure?.description,
+        }
       : isAutosaving || isLoading
         ? { status: "saving", label: "Saving…" }
         : hasUnsavedChanges

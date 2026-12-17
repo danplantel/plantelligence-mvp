@@ -22,6 +22,13 @@ import {
   DUPLICATE_PLAN_NAME_CODE,
   isDuplicatePlanNameError,
 } from "./duplicate-plan-name-error";
+import {
+  WizardActionError,
+  describeWizardPublishError,
+  isWizardPayloadTooLarge,
+  wizardActionErrorFromResponse,
+  wizardTooLargeError,
+} from "./new-client-wizard-errors";
 
 type CompanyBasicsSubStep = "branding" | "welcomeMission";
 
@@ -1411,11 +1418,15 @@ export const useNewClientWizardStore = create<NewClientWizardState>()(
             stepData,
           );
           if (!validationResult.isValid) {
-            throw new Error(
-              `Step ${step} is not complete: ${validationResult.errors
-                .map((e: any) => e.message)
-                .join(", ")}`,
-            );
+            const missing = validationResult.errors
+              .map((e: any) => e.message)
+              .join(", ");
+            throw new WizardActionError({
+              title: "Some required steps aren’t complete",
+              description: `Step ${step} still needs attention${
+                missing ? `: ${missing}` : ""
+              }. Go back to that step, complete the missing details, then click Complete Setup again. Your plan is still here.`,
+            });
           }
         }
 
@@ -1502,8 +1513,13 @@ export const useNewClientWizardStore = create<NewClientWizardState>()(
           });
 
           if (!response.ok) {
-            const errorData = await response.json();
-            throw new Error(errorData.details || "Failed to complete wizard");
+            const errorData = (await response
+              .json()
+              .catch(() => ({}))) as { error?: string; details?: string };
+            const copy = describeWizardPublishError(
+              new Error(errorData.details || errorData.error || ""),
+            );
+            throw new WizardActionError(copy, response.status);
           }
 
           const result = await response.json();
@@ -1542,8 +1558,14 @@ export const useNewClientWizardStore = create<NewClientWizardState>()(
             return;
           }
 
-          // API responded but success was false — throw so onComplete catch shows the error
-          throw new Error(result.error || "Failed to complete wizard");
+          // API responded but success was false — throw friendly copy so the
+          // page's onComplete catch can explain what to do next.
+          const copy = describeWizardPublishError(
+            new Error(
+              (result as { details?: string }).details || result.error || "",
+            ),
+          );
+          throw new WizardActionError(copy);
         } catch (error) {
           throw error;
         }
@@ -1606,18 +1628,22 @@ export const useNewClientWizardStore = create<NewClientWizardState>()(
           });
 
           // Save all current step data to server as draft using the new API
-          const postSaveDraft = () =>
-            fetch("/api/new-client-wizard/save-draft", {
+          const postSaveDraft = () => {
+            const body = JSON.stringify({
+              stepData: cleanedStepData,
+              currentStep,
+              clientId: (get() as any).draftClientId,
+            });
+            // Stop before the platform's bare 413 with actionable guidance.
+            if (isWizardPayloadTooLarge(body)) throw wizardTooLargeError();
+            return fetch("/api/new-client-wizard/save-draft", {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
               },
-              body: JSON.stringify({
-                stepData: cleanedStepData,
-                currentStep,
-                clientId: (get() as any).draftClientId,
-              }),
+              body,
             });
+          };
 
           let response = await postSaveDraft();
 
@@ -1654,12 +1680,17 @@ export const useNewClientWizardStore = create<NewClientWizardState>()(
             }
           }
 
+          if (response.status === 413) {
+            throw wizardActionErrorFromResponse({ status: 413 });
+          }
+
           const errorData = (await response.json().catch(() => ({}))) as {
             success?: boolean;
             code?: string;
             existingClientId?: string;
             companyName?: string;
             error?: string;
+            details?: string;
             clientId?: string;
             message?: string;
             sessionId?: string;
@@ -1693,11 +1724,19 @@ export const useNewClientWizardStore = create<NewClientWizardState>()(
           }
 
           if (!response.ok) {
-            throw new Error(errorData.error || "Failed to save draft");
+            throw wizardActionErrorFromResponse({
+              status: response.status,
+              error: errorData.error,
+              details: errorData.details,
+            });
           }
 
           if (errorData.success !== true) {
-            throw new Error(errorData.error || "Failed to save draft");
+            throw wizardActionErrorFromResponse({
+              status: response.status,
+              error: errorData.error,
+              details: errorData.details,
+            });
           }
 
           const result = errorData;

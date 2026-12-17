@@ -22,6 +22,7 @@ import { DuplicatePlanNameDialog } from "@/components/wizard/duplicate-plan-name
 import { CommentAnchor } from "@/components/comments/comment-anchor";
 import { useCommentSurface } from "@/components/comments/comment-mode-provider";
 import { validateNewClientCurrentStepV2 } from "@/lib/new-client-wizard-validation-v2";
+import { describeWizardActionError } from "@/lib/new-client-wizard-errors";
 import { toast } from "sonner";
 
 interface NewClientWizardProps {
@@ -251,7 +252,7 @@ export function NewClientWizard({
               (typeof error.field === "string" && error.field.startsWith("primaryContact_")),
           ) as any;
           if (primaryContactError?.message) {
-            toast.error("Primary contact required", {
+            toast.error("Add a primary contact", {
               description: primaryContactError.message,
               duration: 6000,
             });
@@ -269,7 +270,7 @@ export function NewClientWizard({
                 error.field.includes("contactFormCtaEmail")),
           ) as any;
           if (contactFormCtaError?.message) {
-            toast.error("Contact Form CTA requires an email", {
+            toast.error("Add an email for the Contact Form button", {
               description: contactFormCtaError.message,
               duration: 6000,
             });
@@ -351,18 +352,21 @@ export function NewClientWizard({
           }
 
           if (errorMessages.length === 1) {
-            toast.error("Please complete the following fields:", {
+            toast.error("Complete these fields to continue", {
               description: errorMessages[0],
               duration: 6000,
             });
           } else if (errorMessages.length > 1) {
             const errorText = errorMessages.join("\n");
-            toast.error("Please complete the following fields:", {
+            toast.error("Complete these fields to continue", {
               description: errorText,
               duration: 6000,
             });
           } else {
-            toast.error("Please complete all required fields");
+            toast.error("Complete the required fields to continue", {
+              description: "Check the highlighted fields below, then try again.",
+              duration: 6000,
+            });
           }
         } else {
           // For other steps, surface the specific missing fields when they're
@@ -398,13 +402,15 @@ export function NewClientWizard({
             ),
           );
           if (missingFields.length > 0) {
-            toast.error("Please complete the following fields:", {
+            toast.error("Complete these fields to continue", {
               description: missingFields.join(", "),
               duration: 6000,
             });
           } else {
-            // For other steps, show generic error message
-            toast.error("Please complete all required fields");
+            toast.error("Complete the required fields to continue", {
+              description: "Check the highlighted fields below, then try again.",
+              duration: 6000,
+            });
           }
         }
         return;
@@ -545,7 +551,12 @@ export function NewClientWizard({
         if (isDuplicatePlanNameError(error)) {
           return;
         }
-        throw error;
+        const copy = describeWizardActionError(error);
+        toast.error(copy.title, {
+          description: copy.description,
+          duration: 6000,
+        });
+        return;
       }
 
       clearErrorFields();

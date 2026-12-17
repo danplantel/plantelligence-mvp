@@ -89,9 +89,11 @@ export const ContactSectionEditor = memo(function ContactSectionEditor({
       void contactId;
       const accepted = await persist(savedContacts);
       if (!accepted) {
-        toast.error(
-          "Could not save this contact to the server. Your changes are kept locally.",
-        );
+        toast.error("Couldn’t save this contact yet", {
+          description:
+            "Your edits are still kept in this browser. Check your connection, then click Save Changes again.",
+          duration: 6000,
+        });
         return false;
       }
       toast.success("Contact saved");

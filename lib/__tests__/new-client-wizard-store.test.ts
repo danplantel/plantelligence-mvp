@@ -266,35 +266,61 @@ describe("saveAsDraft", () => {
 
     await expect(
       useNewClientWizardStore.getState().saveAsDraft(),
-    ).rejects.toThrow("Client not found");
+    ).rejects.toThrow(/deleted or published in another tab/i);
 
     expect(mocks.fetch).toHaveBeenCalledTimes(1);
   });
 
-  it("throws the API error for a failed request", async () => {
+  it("turns a 500 into actionable copy instead of echoing the raw API error", async () => {
     mocks.fetch.mockResolvedValue(fakeResponse(500, { error: "Boom" }));
 
     await expect(
       useNewClientWizardStore.getState().saveAsDraft(),
-    ).rejects.toThrow("Boom");
+    ).rejects.toThrow(/usually temporary.*Retry save/i);
   });
 
-  it("throws when the API answers success:false without a duplicate code", async () => {
+  it("explains a 413 upload-too-large rejection and keeps the work", async () => {
+    mocks.fetch.mockResolvedValue(fakeResponse(413, {}));
+
+    await expect(
+      useNewClientWizardStore.getState().saveAsDraft(),
+    ).rejects.toThrow(/images in this plan exceed.*4 MB.*Hero Banner Image/i);
+  });
+
+  it("stops an oversized payload before it reaches the server", async () => {
+    // A little over the 4 MB byte limit in a single active-step logo.
+    useNewClientWizardStore.setState({
+      currentStep: 1,
+      stepData: {
+        companyBasics: {
+          companyName: "Acme",
+          companyLogo: { url: `data:image/png;base64,${"A".repeat(4_100_000)}` },
+        },
+      } as any,
+    });
+
+    await expect(
+      useNewClientWizardStore.getState().saveAsDraft(),
+    ).rejects.toThrow(/replace or remove the largest image/i);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("throws actionable copy when success:false has no duplicate code", async () => {
     mocks.fetch.mockResolvedValue(
       fakeResponse(200, { success: false, error: "Nothing saved" }),
     );
 
     await expect(
       useNewClientWizardStore.getState().saveAsDraft(),
-    ).rejects.toThrow("Nothing saved");
+    ).rejects.toThrow(/couldn’t save this change/i);
   });
 
-  it("falls back to a generic message when the API gives no error text", async () => {
+  it("falls back to actionable copy when the API gives no error text", async () => {
     mocks.fetch.mockResolvedValue(fakeResponse(500, {}));
 
     await expect(
       useNewClientWizardStore.getState().saveAsDraft(),
-    ).rejects.toThrow("Failed to save draft");
+    ).rejects.toThrow(/usually temporary.*Retry save/i);
   });
 
   it("serializes concurrent saves instead of firing them in parallel", async () => {

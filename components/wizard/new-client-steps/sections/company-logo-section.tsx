@@ -137,9 +137,16 @@ export function CompanyLogoSection({
           slot: "logo",
         });
         if (key) url = key;
-        else toast.error("Logo upload failed. Saving locally.");
+        else
+          toast.error("Logo upload didn’t finish", {
+            description:
+              "The logo is still shown here. Check your connection, then save again.",
+          });
       } catch {
-        toast.error("Logo upload failed. Saving locally.");
+        toast.error("Logo upload didn’t finish", {
+          description:
+            "The logo is still shown here. Check your connection, then save again.",
+        });
       } finally {
         setIsSavingLogo(false);
       }

@@ -732,11 +732,14 @@ describe("NewClientPage Complete Setup", () => {
     await user.click(screen.getByRole("button", { name: "Wizard Complete" }));
 
     await waitFor(() =>
-      expect(mocks.toastError).toHaveBeenCalledWith("Cannot complete wizard:", {
-        description: "missing documents",
-        duration: 5000,
-        dismissible: true,
-      }),
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        "Some required steps aren’t complete",
+        expect.objectContaining({
+          description: expect.stringMatching(/complete setup again/i),
+          duration: 6000,
+          dismissible: true,
+        }),
+      ),
     );
     expect(mocks.push).not.toHaveBeenCalled();
     expect(screen.getByTestId("wizard")).toBeInTheDocument();
@@ -970,7 +973,8 @@ describe("NewClientPage autosave", () => {
       expect(mocks.toastWarning).toHaveBeenCalledWith(
         "Not saved yet",
         expect.objectContaining({
-          description: "Add a company name to save a draft",
+          description:
+            "Enter a company name to start saving this draft automatically.",
           duration: Infinity,
         }),
       ),
@@ -978,7 +982,7 @@ describe("NewClientPage autosave", () => {
     // The visible toast title stays generic; the full instruction lives in the
     // description instead.
     expect(mocks.toastWarning).not.toHaveBeenCalledWith(
-      "Add a company name to save a draft",
+      "Enter a company name to start saving this draft automatically.",
       expect.anything(),
     );
   });
@@ -1016,9 +1020,35 @@ describe("NewClientPage autosave", () => {
     await advanceAutosave();
 
     expect(mocks.toastError).toHaveBeenCalledWith(
-      "Couldn’t save — your changes are kept",
-      expect.objectContaining({ duration: Infinity }),
+      "Your draft wasn’t saved",
+      expect.objectContaining({
+        description: expect.stringContaining("Your edits are still here"),
+        duration: Infinity,
+      }),
     );
+    warnSpy.mockRestore();
+  });
+
+  it("explains a 413 upload-too-large save failure with a next step", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const view = await renderReady();
+    mocks.fetch.mockResolvedValue(jsonResponse({}, false, 413));
+    vi.useFakeTimers();
+    setCompanyName("Acme");
+
+    view.rerender(<NewClientPage />);
+    await advanceAutosave();
+
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "Uploads are too large to save",
+      expect.objectContaining({
+        description: expect.stringContaining("Hero Banner Image"),
+        duration: Infinity,
+      }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Retry save" }),
+    ).toBeInTheDocument();
     warnSpy.mockRestore();
   });
 
@@ -1037,7 +1067,8 @@ describe("NewClientPage autosave", () => {
     expect(mocks.toastWarning).toHaveBeenCalledWith(
       "Not saved yet",
       expect.objectContaining({
-        description: "Plan name already in use — save a draft to resolve",
+        description:
+          "This plan name is already in use. Click Save draft to overwrite it or save this plan under a new name.",
         duration: Infinity,
       }),
     );

@@ -4,7 +4,7 @@ This document is the test inventory for [`app/(dashboard)/new-client/page.tsx`](
 
 ## Summary
 
-- **Unit tests:** 302 passing in 15 files
+- **Unit tests:** 311 passing in 16 files
 - **E2E:** 4 Playwright tests in [`e2e/new-client.spec.ts`](../../e2e/new-client.spec.ts), env-gated
 - **Runner:** Vitest + React Testing Library + jsdom; Playwright for E2E
 
@@ -15,7 +15,7 @@ The suites are layered on purpose. The page suite mocks the store and the step s
 Create Plan-only commands:
 
 ```bash
-pnpm test:new-client           # all 15 suites (302 tests)
+pnpm test:new-client           # all 16 suites (311 tests)
 pnpm test:new-client:watch     # watch mode
 pnpm test:new-client:coverage  # suite + V8 coverage
 ```
@@ -48,7 +48,7 @@ pnpm test:e2e
 
 | #   | Suite                                                                               | Tests | Focus                                                                                                           |
 | --- | ----------------------------------------------------------------------------------- | ----: | --------------------------------------------------------------------------------------------------------------- |
-| 1   | `app/(dashboard)/new-client/__tests__/page.test.tsx`                                |    54 | Page orchestration: init/resume (server-loaded, server-draft discovery), Complete, autosave + status toasts, the retry / save-draft escape hatches, leave guard, step wiring |
+| 1   | `app/(dashboard)/new-client/__tests__/page.test.tsx`                                |    55 | Page orchestration: init/resume (server-loaded, server-draft discovery), Complete, autosave + status toasts (including 413 upload-too-large guidance), the retry / save-draft escape hatches, leave guard, step wiring |
 | 2   | `components/wizard/__tests__/new-client-wizard.test.tsx`                            |    18 | Footer bar (including the page-supplied save action), step-3 gates, validation error UX, duplicate-name dialog, comment surface |
 | 3   | `components/wizard/new-client-steps/__tests__/step-1-company-basics.test.tsx`       |     8 | Plan type, 65-character company-name cap, company-name → portal slug, manual-edit latch, website normalisation, pre-Next flush |
 | 4   | `components/wizard/new-client-steps/__tests__/step-3-key-contacts.test.tsx`         |    11 | Slide routing (prompt → form → categories → preview), persisted transitions, backward-only dots, invite refresh |
@@ -57,12 +57,13 @@ pnpm test:e2e
 | 7   | `components/wizard/new-client-steps/sections/utils/__tests__/utils.test.ts`         |    25 | Hero/thumbnail auto-crops, brand-image conversions, R2 URL resolution, full-resolution export                   |
 | 8   | `lib/__tests__/new-client-wizard-resume.test.ts`                                    |    34 | Snapshot ownership, pending pointer, `lookupDraft` three-state answer, saved-at formatting                      |
 | 9   | `lib/__tests__/new-client-wizard-validation-v2.test.ts`                             |    53 | Per-step validation, company-name length cap, error fields/messages, step-3b contact rules, plan category limits, portal visibility |
-| 10  | `lib/__tests__/new-client-wizard-store.test.ts`                                     |    20 | `enqueueDraftSave` serialization, transition flag, `getCompanyBasicsSubStep`, `saveAsDraft` duplicate/retry     |
+| 10  | `lib/__tests__/new-client-wizard-store.test.ts`                                     |    22 | `enqueueDraftSave` serialization, transition flag, `getCompanyBasicsSubStep`, `saveAsDraft` duplicate/retry and actionable error mapping (413, oversized payload, server failure) |
 | 11  | `app/api/new-client-wizard/save-draft/__tests__/route.test.ts`                      |    20 | Draft persistence contract: sub-record upserts, client create/update, duplicate names, documents                |
 | 12  | `app/api/new-client-wizard/__tests__/session-lifecycle.test.ts`                     |    29 | Session GET/POST/PUT, `load-draft` transforms, `list-drafts`, `delete-draft`, `cleanup`                         |
 | 13  | `app/api/new-client-wizard/complete-v2/__tests__/route.test.ts`                     |     5 | Publish guards: auth, missing session/data, session reopen after a failed publish                               |
 | 14  | `e2e/new-client.spec.ts`                                                            |     4 | Step-1 shell, portal-slug derivation, opt-in autosave → All Plans, resume dialog                                |
 | 15  | `hooks/__tests__/use-autosave.test.tsx`                                             |     5 | Quiet period, failure latch, manual `saveNow` retry, in-flight serialisation, clean-draft no-op                |
+| 16  | `lib/__tests__/new-client-wizard-errors.test.ts`                                    |     6 | Friendly save/publish copy: 413 upload limit, network/auth/permission/not-found/rate-limit/server mapping, no raw API text, publish guidance, payload-size preflight |
 
 ## Unit test inventory
 
@@ -73,8 +74,8 @@ pnpm test:e2e
 - **Resume actions:** Continue honours `?step=` or the saved step, recovers a missing `draftClientId`, Create-a-new-plan keeps the server draft
 - **Refresh restore:** a snapshot resume loads the saved row from the server (local typing wins, saved gaps fill in), so a refresh never lands on an empty form
 - **Server-draft discovery:** with no usable browser pointer, initialization offers the user's most recently updated Draft, so a cleared/evicted snapshot no longer strands the plan
-- **Complete Setup:** publish toast + navigation, **Saving Your Plan** overlay, failure handling
-- **Autosave:** shared `useAutosave` quiet-period payload, `clientId` capture, transition skip, duplicate/error/throw handling, resumed-draft baseline, and the autosave status toasts (paused / saved / failed / name-clash)
+- **Complete Setup:** publish toast + navigation, **Saving Your Plan** overlay, failure handling with actionable publish-step guidance
+- **Autosave:** shared `useAutosave` quiet-period payload, `clientId` capture, transition skip, duplicate/error/throw handling, resumed-draft baseline, and the autosave status toasts (paused / saved / failed / name-clash). A 413 or oversized payload reports **Uploads are too large to save** with instructions to replace/remove the largest image (usually the Hero Banner Image) while keeping every edit; other failures map status/network problems to plain-language next steps instead of raw API text.
 - **Escape hatches:** no button while the draft saves itself; **Retry save** only after a refused write (re-posts and clears the failure); **Save draft** only on a plan-name clash (routes through the wizard's duplicate-name dialog)
 - **Leave guard:** clean/dirty, saved snapshot, Save-and-exit, Discard delete + reset, failed discard, 404 tolerance
 
@@ -152,7 +153,7 @@ pnpm test:e2e
 
 - `getCompanyBasicsSubStep` shapes; transition flag toggling
 - `enqueueDraftSave` runs one save at a time, in order, and recovers after a failure
-- `saveAsDraft` payload cleanup, client-id capture, existing id preservation, duplicate dialog/suppression, missing-session retry, error messages, concurrent serialization
+- `saveAsDraft` payload cleanup, client-id capture, existing id preservation, duplicate dialog/suppression, missing-session retry, actionable error copy (413/oversized payload, 500 server, 404 draft), concurrent serialization
 
 ### 11. `POST /save-draft` (20)
 
@@ -275,7 +276,8 @@ Prepare these before running the manual checklist:
 - [ ] Refreshing while a saved draft exists offers to resume it, and Continue restores every saved input (loading the row from the server even if the browser snapshot is missing or partial).
 - [ ] With browser storage cleared, opening Create Plan still offers the newest server Draft rather than silently starting a new plan.
 - [ ] Autosave never stacks a request on top of a Next/Complete save.
-- [ ] A refused automatic write shows an error toast and adds **Retry save** beside Next; clicking it writes immediately (no editing needed first) and the button disappears once it lands.
+- [ ] A refused automatic write shows a readable error toast with a next step and adds **Retry save** beside Next; clicking it writes immediately (no editing needed first) and the button disappears once it lands.
+- [ ] A save large enough to hit the platform 413 limit explains that images are too large (naming the largest image slot), tells the advisor to replace/remove one, and keeps all edits in place.
 - [ ] A plan-name clash shows a paused toast with "Plan name already in use…" and adds **Save draft**; clicking it opens the duplicate-plan dialog (Overwrite / Save as new).
 - [ ] In every other state the footer shows no save button at all — Previous / Next only.
 

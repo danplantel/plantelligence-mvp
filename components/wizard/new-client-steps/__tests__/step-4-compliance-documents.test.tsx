@@ -332,7 +332,10 @@ describe("NewClientStep4", () => {
     await user.click(screen.getByRole("button", { name: "Skip for now" }));
 
     expect(mocks.toastError).toHaveBeenCalledWith(
-      "Please review the highlighted fields before continuing.",
+      "Review the highlighted fields to continue",
+      expect.objectContaining({
+        description: expect.stringContaining("uploaded documents are still here"),
+      }),
     );
     expect(mocks.state.completeStep).not.toHaveBeenCalled();
     await waitFor(() =>
@@ -352,7 +355,10 @@ describe("NewClientStep4", () => {
 
     await waitFor(() =>
       expect(mocks.toastError).toHaveBeenCalledWith(
-        "Unable to continue right now. Please try again.",
+        "Couldn’t continue yet",
+        expect.objectContaining({
+          description: expect.stringContaining("uploaded documents are still here"),
+        }),
       ),
     );
     expect(errorSpy).toHaveBeenCalled();

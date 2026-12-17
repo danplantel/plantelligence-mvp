@@ -181,7 +181,7 @@ export function useNavigateAwayGuard({
       const message =
         error instanceof Error && error.message
           ? error.message
-          : "Could not save changes. Please fix errors and try again.";
+          : "Your changes weren’t saved. Check your connection and try Save and exit again, or choose Stay and keep editing so nothing is lost.";
       toast.error(message);
       setDialogOpen(true);
     } finally {
@@ -202,7 +202,7 @@ export function useNavigateAwayGuard({
       const message =
         error instanceof Error && error.message
           ? error.message
-          : "Could not discard changes.";
+          : "Couldn’t discard your draft. Check your connection and try again, or choose Stay and keep editing.";
       toast.error(message);
       setIsDiscarding(false);
       return;

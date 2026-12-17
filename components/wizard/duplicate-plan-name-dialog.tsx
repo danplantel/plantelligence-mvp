@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { suggestPlanNameAlternatives } from "@/lib/suggest-plan-name";
+import { describeWizardActionError } from "@/lib/new-client-wizard-errors";
 import { toast } from "sonner";
 
 interface DuplicatePlanNameDialogProps {
@@ -51,8 +52,10 @@ export function DuplicatePlanNameDialog({
           "The existing plan was updated with your current wizard data.",
       });
     } catch (e: any) {
-      toast.error("Could not save", {
-        description: e?.message || "Try again or contact support.",
+      const copy = describeWizardActionError(e);
+      toast.error(copy.title, {
+        description: copy.description,
+        duration: 6000,
       });
     } finally {
       setBusy(null);
@@ -62,7 +65,9 @@ export function DuplicatePlanNameDialog({
   const handleSaveAsNew = async () => {
     const t = newName.trim();
     if (!t) {
-      toast.error("Enter a plan name");
+      toast.error("Enter a new plan name", {
+        description: "Type the name to save this plan under, then click Save as new.",
+      });
       return;
     }
     setBusy("saveAsNew");
@@ -72,8 +77,10 @@ export function DuplicatePlanNameDialog({
         description: `Saved as "${t}".`,
       });
     } catch (e: any) {
-      toast.error("Could not save", {
-        description: e?.message || "That name may still be in use.",
+      const copy = describeWizardActionError(e);
+      toast.error(copy.title, {
+        description: copy.description,
+        duration: 6000,
       });
     } finally {
       setBusy(null);

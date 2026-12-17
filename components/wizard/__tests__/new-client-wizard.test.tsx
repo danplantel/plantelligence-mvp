@@ -229,7 +229,7 @@ describe("NewClientWizard chrome", () => {
 
     expect(mocks.state.setErrorFields).toHaveBeenCalledWith(["companyName"]);
     expect(mocks.toastError).toHaveBeenCalledWith(
-      "Please complete the following fields:",
+      "Complete these fields to continue",
       expect.objectContaining({ description: "Company Name", duration: 6000 }),
     );
     expect(mocks.state.nextStep).not.toHaveBeenCalled();
@@ -258,7 +258,7 @@ describe("NewClientWizard chrome", () => {
 
     await user.click(screen.getByRole("button", { name: /Next/ }));
 
-    expect(mocks.toastError).toHaveBeenCalledWith("Primary contact required", {
+    expect(mocks.toastError).toHaveBeenCalledWith("Add a primary contact", {
       description: '"Retirement" must have at least one Primary contact.',
       duration: 6000,
     });
@@ -283,7 +283,7 @@ describe("NewClientWizard chrome", () => {
     await user.click(screen.getByRole("button", { name: /Next/ }));
 
     expect(mocks.toastError).toHaveBeenCalledWith(
-      "Contact Form CTA requires an email",
+      "Add an email for the Contact Form button",
       {
         description: '"Ada": The "Contact Form" CTA requires an email.',
         duration: 6000,
@@ -324,7 +324,7 @@ describe("NewClientWizard chrome", () => {
     await user.click(screen.getByRole("button", { name: /Next/ }));
 
     expect(mocks.toastError).toHaveBeenCalledWith(
-      "Please complete the following fields:",
+      "Complete these fields to continue",
       expect.objectContaining({
         description: "Ada Lovelace: First Name, Last Name",
         duration: 6000,

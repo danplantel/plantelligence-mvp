@@ -340,7 +340,11 @@ export function NewClientStep4({
     try {
       const result = await nextStep();
       if (!result.isValid) {
-        toast.error("Please review the highlighted fields before continuing.");
+        toast.error("Review the highlighted fields to continue", {
+          description:
+            "Complete the highlighted fields, then try again. Your uploaded documents are still here.",
+          duration: 6000,
+        });
         if (_errorFields.length > 0) {
           setTimeout(() => focusFirstInvalidField(_errorFields), 100);
         }
@@ -351,7 +355,11 @@ export function NewClientStep4({
       toast.success("You can return to Plan Documents anytime.");
     } catch (error) {
       console.error("Inline skip failed", error);
-      toast.error("Unable to continue right now. Please try again.");
+      toast.error("Couldn’t continue yet", {
+        description:
+          "Check your connection and try again. Your uploaded documents are still here.",
+        duration: 6000,
+      });
     } finally {
       setIsInlineSkipLoading(false);
     }
@@ -559,7 +567,9 @@ export function NewClientStep4({
         originalFileName = file.name;
       } catch (error) {
         console.error("Error reading file:", error);
-        toast.error("Failed to read file");
+        toast.error("Couldn’t read that file", {
+          description: "Try choosing the file again.",
+        });
         return;
       }
     }
@@ -596,7 +606,9 @@ export function NewClientStep4({
   const handleDownload = async (documentId: string, fileName: string) => {
     const doc = retirementPlanDocuments.find((d) => d.id === documentId);
     if (!doc || !doc.file) {
-      toast.error("Document not found or file is missing");
+      toast.error("This document isn’t available to download", {
+        description: "Re-upload the document or refresh the page, then try again.",
+      });
       return;
     }
 
@@ -616,7 +628,9 @@ export function NewClientStep4({
       } else if (doc.file.startsWith("/api/")) {
         const response = await fetch(doc.file);
         if (!response.ok) {
-          toast.error("Failed to download document");
+          toast.error("Couldn’t download that document", {
+            description: "Check your connection and try again.",
+          });
           return;
         }
         const blob = await response.blob();
@@ -640,7 +654,9 @@ export function NewClientStep4({
       }
     } catch (error) {
       console.error("Error downloading document:", error);
-      toast.error("An error occurred while downloading the document");
+      toast.error("Couldn’t download that document", {
+        description: "Check your connection and try again.",
+      });
     }
   };
 
@@ -665,7 +681,9 @@ export function NewClientStep4({
     try {
       const doc = retirementPlanDocuments.find((d) => d.id === documentId);
       if (!doc || !doc.file) {
-        toast.error("Document not found");
+        toast.error("This document isn’t available to preview", {
+          description: "Re-upload the document or refresh the page, then try again.",
+        });
         setPreviewOpen(false);
         return;
       }
@@ -677,7 +695,9 @@ export function NewClientStep4({
       } else if (doc.file.startsWith("/api/")) {
         const response = await fetch(doc.file);
         if (!response.ok) {
-          toast.error("Failed to load document preview");
+          toast.error("Couldn’t open that document preview", {
+            description: "Try again, or download the file instead.",
+          });
           setPreviewOpen(false);
           return;
         }
@@ -691,7 +711,10 @@ export function NewClientStep4({
       setPreviewDocument({ id: documentId, title: documentTitle, blobUrl });
     } catch (error) {
       console.error("Preview error:", error);
-      toast.error("Failed to load document preview");
+      toast.error("Couldn’t open that document preview", {
+        description:
+          "Check your connection and try again, or download the file instead.",
+      });
       setPreviewOpen(false);
     } finally {
       setIsLoadingPreview(false);
@@ -817,7 +840,9 @@ export function NewClientStep4({
                       if (!res.ok) {
                         const err = await res.json().catch(() => ({}));
                         console.error("Failed to persist document category:", err);
-                        toast.error("Could not save category to server");
+                        toast.error("Couldn’t save the document category", {
+                          description: "Select the category again and retry. Your uploads are still here.",
+                        });
                       }
                     });
                   }

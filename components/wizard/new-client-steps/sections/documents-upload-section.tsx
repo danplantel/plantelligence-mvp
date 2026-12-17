@@ -720,7 +720,9 @@ export function DocumentsUploadSection({
                 }
               : null,
           );
-          toast.error(`Failed to process: ${file.name}`);
+          toast.error("Couldn’t process that file", {
+            description: `${file.name} wasn’t added. Try uploading it again.`,
+          });
         }
       }
 
@@ -1090,7 +1092,9 @@ export function DocumentsUploadSection({
           resetCurrentFormState();
         } catch (error) {
           console.error("Error processing file:", error);
-          toast.error("Failed to process file");
+          toast.error("Couldn’t process that file", {
+            description: "Try uploading it again.",
+          });
         }
       } else {
         // Add new document mode
@@ -1219,7 +1223,9 @@ export function DocumentsUploadSection({
             currentFileBytes: undefined,
             fileStatuses: [{ fileName, status: "error" }],
           });
-          toast.error("Failed to process file");
+          toast.error("Couldn’t process that file", {
+            description: "Try uploading it again.",
+          });
         } finally {
           setTimeout(() => {
             setIsUploading(false);

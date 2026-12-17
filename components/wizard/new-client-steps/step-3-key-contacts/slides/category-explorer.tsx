@@ -343,7 +343,9 @@ export function CategoryExplorer({
           emailError?: string | null;
         };
         if (!response.ok) {
-          toast.error(body.error ?? "Could not resend the invitation");
+          toast.error(body.error ?? "Couldn’t resend the invitation", {
+            description: "Check the email address and try again.",
+          });
           return;
         }
         if (body.emailSent) {
@@ -356,7 +358,9 @@ export function CategoryExplorer({
           );
         }
       } catch {
-        toast.error("Could not resend the invitation");
+        toast.error("Couldn’t resend the invitation", {
+          description: "Check your connection and try again.",
+        });
       } finally {
         setResendingProfileId(null);
       }
@@ -383,7 +387,9 @@ export function CategoryExplorer({
         const body = (await response.json().catch(() => ({}))) as {
           error?: string;
         };
-        toast.error(body.error ?? "Could not remove the collaborator");
+        toast.error(body.error ?? "Couldn’t remove the collaborator", {
+          description: "Try again; no changes were made.",
+        });
         return;
       }
       toast.success(`${person.name} was removed from this plan.`);
@@ -392,7 +398,9 @@ export function CategoryExplorer({
       );
       setSeatRefreshKey((key) => key + 1);
     } catch {
-      toast.error("Could not remove the collaborator");
+      toast.error("Couldn’t remove the collaborator", {
+        description: "Check your connection and try again; no changes were made.",
+      });
     } finally {
       setIsDeletingCollaborator(false);
     }

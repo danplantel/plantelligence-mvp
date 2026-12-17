@@ -217,9 +217,11 @@ export function BrandColorsSection({
       if (isStale()) return;
 
       setPalettePreview(usable);
-    } catch (err: any) {
+    } catch {
       if (isStale()) return;
-      setExtractionError(err?.message || "Failed to extract colors");
+      setExtractionError(
+        "We couldn’t detect colors from that logo and website. Pick your colors manually below, or check the website URL and try again.",
+      );
     } finally {
       if (runIdRef.current === runId) {
         // Bump the id so a pending stage timer cannot revive this finished run.

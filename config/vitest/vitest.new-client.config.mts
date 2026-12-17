@@ -19,6 +19,8 @@ const newClientTests = [
   "app/api/new-client-wizard/save-draft/__tests__/route.test.ts",
   // Step validation (v2)
   "lib/__tests__/new-client-wizard-validation-v2.test.ts",
+  // Friendly save/publish error copy (413, network, auth, server)
+  "lib/__tests__/new-client-wizard-errors.test.ts",
   // Store internals (serializer, transition flag, saveAsDraft)
   "lib/__tests__/new-client-wizard-store.test.ts",
   // Wizard chrome (footer bar, gates, validation UX, duplicate dialog)

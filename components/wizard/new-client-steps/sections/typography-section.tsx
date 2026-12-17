@@ -106,13 +106,15 @@ export function TypographySection({
 
       if (!res.ok) {
         setSuggestionError(
-          json?.error || "Could not analyze that website. Please try again.",
+          "We couldn’t analyze that website. Check the URL and try again, or pick your fonts manually below.",
         );
         return;
       }
 
       if (!isTypographyThemeId(json?.theme)) {
-        setSuggestionError("The analysis did not return a usable theme.");
+        setSuggestionError(
+          "We couldn’t find a matching font pairing for that website. Pick your fonts manually below.",
+        );
         return;
       }
 
@@ -130,7 +132,9 @@ export function TypographySection({
         source: json?.source === "heuristic" ? "heuristic" : "ai",
       });
     } catch {
-      setSuggestionError("Could not analyze that website. Please try again.");
+      setSuggestionError(
+        "We couldn’t analyze that website. Check your connection and the URL, then try again, or pick your fonts manually below.",
+      );
     } finally {
       setIsAnalyzing(false);
     }
