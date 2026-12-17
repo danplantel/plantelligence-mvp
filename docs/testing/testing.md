@@ -24,13 +24,13 @@ inventories see [`onboarding-tests.md`](onboarding-tests.md),
 | `pnpm test:watch`                   | Re-run changed unit tests on save                 |
 | `pnpm test:coverage`                | Run once and print a V8 coverage report           |
 | `pnpm exec vitest run <path>`       | Run a single unit file or directory               |
-| `pnpm test:benefits`                | Browse Benefits suite (13 files, 176 tests)       |
+| `pnpm test:benefits`                | Browse Benefits suite (13 files, 179 tests)       |
 | `pnpm test:benefits:watch`          | Browse Benefits tests in watch mode               |
 | `pnpm test:benefits:coverage`       | Browse Benefits tests + coverage                  |
-| `pnpm test:create-benefit`          | Create Benefit suite (9 files, 227 tests)         |
+| `pnpm test:create-benefit`          | Create Benefit suite (12 files, 266 tests)        |
 | `pnpm test:create-benefit:watch`    | Create Benefit tests in watch mode                |
 | `pnpm test:create-benefit:coverage` | Create Benefit tests + coverage                   |
-| `pnpm test:edit-benefit`            | Edit Benefit suites (9 files, 206 tests)          |
+| `pnpm test:edit-benefit`            | Edit Benefit suites (21 files, 339 tests)         |
 | `pnpm test:edit-benefit:watch`      | Edit Benefit tests in watch mode                  |
 | `pnpm test:edit-benefit:coverage`   | Edit Benefit tests + coverage                     |
 | `pnpm test:onboarding`              | Every onboarding unit suite (30 files, 412 tests) |
@@ -310,7 +310,7 @@ See [`marketing-tests.md`](marketing-tests.md) for the itemized inventory and re
 | `app/api/teammates/plan-assignments/__tests__/route.test.ts`                                                                               | Per-plan assignment roster used by the "Assigned to …" line                                                                  |
 | `lib/__tests__/{service-categories,plan-selector-storage,active-client-status,benefit-category-slug,benefit-draft,portal-surface}.test.ts` | The pure helpers the page calls directly                                                                                     |
 
-The Benefits-only suites total **176 tests across 13 files**; [`e2e/benefits.spec.ts`](../../e2e/benefits.spec.ts) adds six env-gated Playwright journeys. See [`benefits-tests.md`](benefits-tests.md) for the itemized inventory, manual checklist and remaining gaps.
+The Benefits-only suites total **179 tests across 13 files**; [`e2e/benefits.spec.ts`](../../e2e/benefits.spec.ts) adds six env-gated Playwright journeys. See [`benefits-tests.md`](benefits-tests.md) for the itemized inventory, manual checklist and remaining gaps.
 
 ## Create Benefit coverage
 
@@ -323,7 +323,7 @@ The Benefits-only suites total **176 tests across 13 files**; [`e2e/benefits.spe
 | `components/wizard/benefits-steps/__tests__/step-5.test.tsx`              | Disclosure seed ladder, category mapping, debounced inline saves, apply-all, footer background, timer cleanup                                                                    |
 | `components/pages/benefits/__tests__/invite-collaborator-dialog.test.tsx` | Locked scope, submit payload, domain suggestion, existing-collaborator search, success/warning/error toasts                                                                      |
 
-The Create Benefit suites add **227 tests across 9 files**. See [`create-benefit-tests.md`](create-benefit-tests.md) for the itemized inventory and manual checklist.
+The Create Benefit suites add **266 tests across 12 files** (including the shared Benefits error/status/payload helpers). See [`create-benefit-tests.md`](create-benefit-tests.md) for the itemized inventory and manual checklist.
 
 ## Edit Benefit coverage
 
@@ -339,7 +339,7 @@ The Create Benefit suites add **227 tests across 9 files**. See [`create-benefit
 | `components/pages/benefits/__tests__/invite-collaborator-dialog.test.tsx`   | Contacts-tab invite: scope, payload, suggestion, search and toasts                                                                       |
 | `app/api/clients/[id]/benefits/[category]/__tests__/route.test.ts`          | GET/PUT/DELETE auth, `updateOnly`, R2 signing, soft-disable, purge, dual-write, 500s                                                     |
 
-The Edit Benefit suites add **206 tests across 9 files** (26 route + 42 editor + 13 preview + 92 shared steps + 19 invite + 14 API). See [`edit-benefits-tests.md`](edit-benefits-tests.md) for the itemized inventory and manual checklist.
+The Edit Benefit suites add **339 tests across 21 files** (26 route + 43 editor + 17 preview + 93 shared steps/disclosure + 19 invite + 21 API + the Editing Panel, Quick Answers and Topic helpers). See [`edit-benefits-tests.md`](edit-benefits-tests.md) for the itemized inventory and manual checklist.
 
 ## Portal News & Events coverage
 

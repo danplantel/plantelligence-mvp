@@ -59,6 +59,7 @@ const mocks = vi.hoisted(() => {
     invalidateClientCache: vi.fn(),
     invalidateBenefitRowsCache: vi.fn(),
     fetchProfileOnce: vi.fn(async () => ({ primaryServiceCategories: [] })),
+    uploadBrandingToR2: vi.fn(async () => "org/key.png"),
     /** What `useSWR("/api/profile")` answers — the advisor's own profile. */
     profileData: {
       primaryServiceCategories: [] as string[],
@@ -119,6 +120,10 @@ vi.mock("@/lib/comments/portal-surface", () => ({
 
 vi.mock("@/lib/plan-selector-storage", () => ({
   persistPlanSelection: vi.fn(),
+}));
+
+vi.mock("@/lib/branding-r2", () => ({
+  uploadBrandingToR2: mocks.uploadBrandingToR2,
 }));
 
 vi.mock("@/lib/draft-utils", () => ({
@@ -182,8 +187,47 @@ vi.mock("sonner", () => ({
 }));
 
 vi.mock("@/components/ui/brand-image-upload", () => ({
-  BrandImageUpload: ({ slot }: { slot?: { title?: string } }) => (
-    <div data-testid="brand-image-upload">{slot?.title}</div>
+  BrandImageUpload: ({
+    slot,
+    slotKey,
+    onImageChange,
+  }: {
+    slot?: { title?: string };
+    slotKey?: string;
+    onImageChange?: (image: any) => void;
+  }) => (
+    <div data-testid={`brand-image-upload-${slotKey}`}>
+      {slot?.title}
+      {slotKey ? (
+        <button
+          type="button"
+          onClick={() =>
+            onImageChange?.({
+              url: `data:image/png;base64,${"A".repeat(64)}`,
+              fileName: `${slotKey}.png`,
+              fileSize: 64,
+              width: 10,
+              height: 10,
+              recommendedSize: "",
+              status: "ok",
+              warnings: [],
+              cropData: {
+                x: 0,
+                y: 0,
+                width: 10,
+                height: 10,
+                originalWidth: 10,
+                originalHeight: 10,
+                cropped: false,
+                originalImage: `data:image/png;base64,${"B".repeat(64)}`,
+              },
+            })
+          }
+        >
+          pick-{slotKey}
+        </button>
+      ) : null}
+    </div>
   ),
 }));
 
@@ -198,7 +242,36 @@ vi.mock("@/components/ui/simple-image-editor-modal", () => ({
 vi.mock(
   "@/components/wizard/new-client-steps/sections/brand-images-section",
   () => ({
-    BrandImagesSection: () => <div data-testid="brand-images-section" />,
+    BrandImagesSection: ({
+      onBrandImagesChange,
+    }: {
+      onBrandImagesChange?: (images: any) => void;
+    }) => (
+      <div data-testid="brand-images-section">
+        <button
+          type="button"
+          onClick={() =>
+            onBrandImagesChange?.({
+              header: {
+                url: `data:image/png;base64,${"A".repeat(64)}`,
+                fileName: "hero.png",
+                fileSize: 64,
+                width: 1920,
+                height: 1080,
+                recommendedSize: "1920×1080 px",
+                status: "ok",
+                warnings: [],
+              },
+              thumbnail: null,
+              secondaryBanner: null,
+              favicon: null,
+            })
+          }
+        >
+          pick-hero
+        </button>
+      </div>
+    ),
   }),
 );
 
@@ -477,7 +550,10 @@ describe("BenefitsStep1", () => {
       await renderReady();
 
       expect(mocks.toastError).toHaveBeenCalledWith(
-        "Please sign in to load your plans.",
+        "Please sign in to load your plans",
+        expect.objectContaining({
+          description: expect.stringContaining("Sign in again"),
+        }),
       );
     });
 
@@ -760,6 +836,55 @@ describe("BenefitsStep1", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /ADD NEW CONTACT/ }));
       expect(screen.getByTestId("contact-dialog")).toHaveTextContent("create");
+    });
+  });
+
+  describe("branding uploads", () => {
+    it("uploads a new benefit logo to R2 before saving it", async () => {
+      installFetch();
+      mocks.uploadBrandingToR2.mockClear();
+      await renderReady();
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "pick-companyLogo" }),
+      );
+
+      await waitFor(() =>
+        expect(mocks.uploadBrandingToR2).toHaveBeenCalledWith(
+          expect.objectContaining({
+            clientId: "plan-1",
+            slot: "logo",
+            dataUrlOrFile: expect.stringContaining("data:image/png"),
+          }),
+        ),
+      );
+      await waitFor(() =>
+        expect(lastStep1Save().companyLogo.url).toBe("org/key.png"),
+      );
+    });
+
+    it("uploads the hero banner to R2 and strips the heavy copies", async () => {
+      installFetch();
+      mocks.uploadBrandingToR2.mockClear();
+      await renderReady();
+
+      fireEvent.click(screen.getByRole("button", { name: "pick-hero" }));
+
+      await waitFor(() =>
+        expect(mocks.uploadBrandingToR2).toHaveBeenCalledWith(
+          expect.objectContaining({
+            clientId: "plan-1",
+            slot: "background",
+          }),
+        ),
+      );
+      await waitFor(() =>
+        expect(lastStep1Save().brandImages.header.url).toBe("org/key.png"),
+      );
+      expect(lastStep1Save().brandImages.header.originalUrl).toBeUndefined();
+      expect(
+        lastStep1Save().brandImages.header.cropData?.originalImage,
+      ).toBeUndefined();
     });
   });
 

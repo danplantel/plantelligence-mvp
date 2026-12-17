@@ -191,7 +191,7 @@ Mock the boundary (`next/navigation`, `sonner`, `useViewerAccess`, `usePageTitle
 - preserves the other visibility keys when writing the toggled key
 - shows the spinner and disables the Switch while the pair is in flight
 - toasts `{label} published` / `{label} hidden` on success and revalidates `/api/benefits`
-- toasts **Failed to save visibility** and revalidates when the client PUT fails
+- toasts **Couldn’t save visibility** with a next step and revalidates when the client PUT fails
 - keeps the request “successful” when only the benefit `isEnabled` PUT fails (current behaviour: warning only)
 - clears the in-flight flag after success and after failure
 
@@ -350,7 +350,7 @@ Prepare these before running the checklist:
 - [ ] Toggling off flips the label optimistically, shows the spinner, and then shows **Hidden**.
 - [ ] A success toast names the benefit and says it is now hidden/visible on the Benefits Hub.
 - [ ] The plan's other `categoryPortalVisibility` keys are unchanged by the toggle.
-- [ ] A failed client PUT reverts the row after revalidation and shows **Failed to save visibility**.
+- [ ] A failed client PUT reverts the row after revalidation and shows **Couldn’t save visibility** with guidance.
 - [ ] A Collaborator sees **Published**/**Hidden** without a Switch and cannot publish.
 - [ ] **View** opens `/edit-benefit/{planId}/{categorySlug}`.
 - [ ] A Collaborator sees **Open Portal**, which opens the plan's section page in a new tab.

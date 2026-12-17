@@ -18,6 +18,12 @@ import {
 } from "@/lib/header-tabs";
 import { useBenefitsWizardStore } from "@/lib/benefits-wizard-store";
 import { saveBenefit } from "@/lib/save-benefit";
+import {
+  BenefitsActionError,
+  BENEFITS_DELETE_ERROR,
+  describeBenefitsActionError,
+  type BenefitsErrorCopy,
+} from "@/lib/benefits-errors";
 import { forgetDraftBenefit, purgeDraftBenefit } from "@/lib/benefit-draft";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
@@ -317,7 +323,12 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
 
     const stepData = useBenefitsWizardStore.getState().stepData;
     if (!stepData.step1?.planId) {
-      if (!options.silent) toast.error("Plan ID missing. Cannot save benefit.");
+      if (!options.silent) {
+        toast.error("This benefit isn’t linked to a plan", {
+          description:
+            "Return to Step 1, select the plan this benefit belongs to, then try saving again.",
+        });
+      }
       return false;
     }
     // The Your Benefits at a Glance Card is required. Its image and body live on
@@ -341,8 +352,14 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
     setSaving(true);
     try {
       const result = await saveBenefit(stepData);
-      if (!result.success) throw new Error(result.error || "Failed to save benefit");
+      if (!result.success) {
+        const copy = result.title
+          ? { title: result.title, description: result.error || "" }
+          : describeBenefitsActionError(new Error(result.error || ""));
+        throw new BenefitsActionError(copy, result.status);
+      }
       setSaved(true);
+      setAutosaveFailure(null);
       if (!options.silent) toast.success("Benefit saved successfully!");
       setTimeout(() => setSaved(false), 2500);
 
@@ -376,11 +393,14 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
       return true;
     } catch (error: any) {
       console.error("Benefit save error:", error);
+      const copy = describeBenefitsActionError(error);
       if (!options.silent) {
-        toast.error("Cannot save benefit:", {
-          description: error.message,
-          duration: 5000,
+        toast.error(copy.title, {
+          description: copy.description,
+          duration: 6000,
         });
+      } else {
+        setAutosaveFailure(copy);
       }
       return false;
     } finally {
@@ -431,11 +451,12 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
       ? "Add your Glance Card image and body text to save"
       : null;
 
-  /** The last automatic write failed. The draft is kept; the bar says so. */
-  const [autosaveFailed, setAutosaveFailed] = useState(false);
+  /** The last automatic write failed. The draft is kept; the toast says so. */
+  const [autosaveFailure, setAutosaveFailure] =
+    useState<BenefitsErrorCopy | null>(null);
   // A new edit is a new attempt, so the message clears as soon as they type.
   useEffect(() => {
-    setAutosaveFailed(false);
+    setAutosaveFailure(null);
   }, [draftSignature]);
 
   const hasUnsavedChanges =
@@ -452,7 +473,6 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
     const sentSignature = draftSignature;
     const ok = await handleSave({ silent: true });
     if (!ok) {
-      setAutosaveFailed(true);
       return false;
     }
     setSavedSignature(sentSignature);
@@ -470,11 +490,15 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
    * whether their edit was kept. Reported as a toast so the header's action
    * cluster keeps its spacing; the footer bar keeps only Cancel/Save actions.
    */
-  const autosaveStatus: { status: SaveStatus; label: string } =
+  const autosaveStatus: { status: SaveStatus; label: string; title?: string } =
     autosavePauseReason
       ? { status: "paused", label: autosavePauseReason }
-      : autosaveFailed
-        ? { status: "error", label: "Couldn’t save — your changes are kept" }
+      : autosaveFailure
+        ? {
+            status: "error",
+            label: autosaveFailure.title,
+            title: autosaveFailure.description,
+          }
         : saving
           ? { status: "saving", label: "Saving…" }
           : hasUnsavedChanges
@@ -512,8 +536,9 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
       toast.success(`${category} benefit deleted`);
       router.push("/benefits");
     } catch (error: any) {
-      toast.error("Could not delete the benefit", {
-        description: error?.message,
+      const copy = describeBenefitsActionError(error, BENEFITS_DELETE_ERROR);
+      toast.error(copy.title, {
+        description: copy.description,
       });
     } finally {
       setIsDeleting(false);
@@ -804,6 +829,7 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
           <SaveStatusToast
             status={autosaveStatus.status}
             label={autosaveStatus.label}
+            title={autosaveStatus.title}
           />
           <Button
             variant="outline"

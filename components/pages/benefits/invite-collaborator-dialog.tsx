@@ -227,7 +227,11 @@ export function InviteCollaboratorDialog({
       };
 
       if (!response.ok) {
-        toast.error(body.error ?? "Could not send the invite");
+        toast.error("Couldn’t send the invite", {
+          description:
+            body.error ||
+            "The invitation wasn’t created. Check your connection, then try again.",
+        });
         return;
       }
 
@@ -240,17 +244,20 @@ export function InviteCollaboratorDialog({
       // The assignment exists even if the mail failed, so this is a warning and
       // not an error — the advisor can resend rather than re-invite.
       if (invite && !invite.emailSent) {
-        toast.warning(
-          `The invite was saved, but the email could not be sent${
-            invite.emailError ? `: ${invite.emailError}` : "."
-          }`,
-        );
+        toast.warning("The invite was saved, but the email couldn’t be sent", {
+          description:
+            invite.emailError ||
+            "You can resend the invite from the Collaborators list.",
+        });
       }
 
       onInvited?.();
       onOpenChange(false);
     } catch {
-      toast.error("Could not send the invite");
+      toast.error("Couldn’t send the invite", {
+        description:
+          "The invitation wasn’t created. Check your connection, then try again.",
+      });
     } finally {
       setIsSubmitting(false);
     }

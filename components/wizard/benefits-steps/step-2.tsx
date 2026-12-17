@@ -13,6 +13,11 @@ import {
   finishBenefitsSave,
 } from "@/lib/benefits-save-status";
 import {
+  BenefitsActionError,
+  benefitsActionErrorFromResponse,
+  describeBenefitsActionError,
+} from "@/lib/benefits-errors";
+import {
     applyTypographyToElement,
     getPortalShapeCssVars,
 } from "@/lib/typography-themes";
@@ -536,15 +541,26 @@ export function BenefitsStep2() {
                     },
                 );
                 if (!response.ok) {
-                    throw new Error(`Could not save these cards (${response.status})`);
+                    const detail = await response
+                        .json()
+                        .then((value: any) => value?.error)
+                        .catch(() => null);
+                    throw benefitsActionErrorFromResponse({
+                        status: response.status,
+                        error: typeof detail === "string" ? detail : undefined,
+                    });
                 }
                 finishBenefitsSave();
             } catch (error) {
-                failBenefitsSave(
-                    error instanceof Error
-                        ? error.message
-                        : "Could not save these cards.",
-                );
+                const copy =
+                    error instanceof BenefitsActionError
+                        ? { title: error.title, description: error.description }
+                        : describeBenefitsActionError(error, {
+                              title: "Your help cards weren’t saved",
+                              description:
+                                  "Your edits are still on screen. Check your connection, then try again.",
+                          });
+                failBenefitsSave(copy);
                 console.error("Help cards auto-save error:", error);
             }
         }, 600);

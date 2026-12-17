@@ -5,6 +5,7 @@ import useSWR, { mutate as globalMutate } from "swr";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { AlertTriangle, GripVertical, Loader2, Pencil, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
+import { describeBenefitsActionError } from "@/lib/benefits-errors";
 import {
   DndContext,
   KeyboardSensor,
@@ -1027,9 +1028,12 @@ export function QuickAnswersBuilder({
         onSaved,
       });
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Could not save that text.",
-      );
+      const copy = describeBenefitsActionError(error, {
+        title: "Couldn’t save that text",
+        description:
+          "Your edit is still in the dialog. Check your connection, then try again.",
+      });
+      toast.error(copy.title, { description: copy.description });
       // Keep the dialog open so the edit is not lost.
       throw error;
     }
@@ -1216,15 +1220,15 @@ export function QuickAnswersBuilder({
           // without this the rollback would only reach our own list.
           onBoardChange?.(previousData.board);
         }
-        setSaveError(
-          error instanceof Error ? error.message : "Could not save Quick Answers.",
-        );
+        const copy = describeBenefitsActionError(error, {
+          title: "Couldn’t save Quick Answers",
+          description:
+            "Your previous board was restored. Check your connection, then try again.",
+        });
+        setSaveError(copy.description);
         if (notice) {
-          toast.error("Could not move the card", {
-            description:
-              error instanceof Error
-                ? error.message
-                : "The move was rolled back.",
+          toast.error("Couldn’t move the card", {
+            description: copy.description,
           });
         }
       } finally {
@@ -1266,11 +1270,12 @@ export function QuickAnswersBuilder({
       );
       onSaved?.();
     } catch (error) {
-      setSaveError(
-        error instanceof Error
-          ? error.message
-          : "Could not add the recommended questions.",
-      );
+      const copy = describeBenefitsActionError(error, {
+        title: "Couldn’t add the recommended questions",
+        description:
+          "No questions were added. Check your connection, then try again.",
+      });
+      setSaveError(copy.description);
     } finally {
       setSaving(false);
     }

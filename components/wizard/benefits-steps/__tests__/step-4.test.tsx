@@ -458,7 +458,10 @@ describe("BenefitsStep4", () => {
 
       await waitFor(() =>
         expect(mocks.toastError).toHaveBeenCalledWith(
-          "Failed to load existing documents",
+          "Couldn’t load existing documents",
+          expect.objectContaining({
+            description: expect.stringContaining("Check your connection"),
+          }),
         ),
       );
     });
@@ -681,7 +684,12 @@ describe("BenefitsStep4", () => {
 
       await waitFor(() =>
         expect(mocks.toastError).toHaveBeenCalledWith(
-          'Failed to delete "Retirement Summary"',
+          'Couldn’t delete "Retirement Summary"',
+          expect.objectContaining({
+            description: expect.stringContaining(
+              "The document is still on this benefit",
+            ),
+          }),
         ),
       );
       expect(mocks.deleteFromR2).not.toHaveBeenCalled();

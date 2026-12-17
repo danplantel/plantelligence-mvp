@@ -583,7 +583,10 @@ export function BenefitsListPage({
       );
       mutate();
     } catch (error: any) {
-      toast.error("Failed to save visibility", { description: error.message });
+      toast.error("Couldn’t save visibility", {
+        description:
+          "The benefit’s visibility is unchanged. Check your connection, then try again.",
+      });
       mutate();
     } finally {
       setToggling((prev) => {

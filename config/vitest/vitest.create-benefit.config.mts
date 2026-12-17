@@ -28,6 +28,10 @@ const createBenefitTests = [
   "lib/__tests__/benefit-messaging-defaults.test.ts",
   // The step writes' shared status that drives the header pill
   "lib/__tests__/benefits-save-status.test.ts",
+  // The shared actionable error copy for save/publish/action failures
+  "lib/__tests__/benefits-errors.test.ts",
+  // Payload sanitization + R2 upload helpers that keep Benefit saves under the body limit
+  "lib/__tests__/benefits-payload.test.ts",
 ];
 
 const baseTest = (baseConfig as { test?: Record<string, unknown> }).test ?? {};

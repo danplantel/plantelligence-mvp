@@ -363,7 +363,8 @@ describe("InviteCollaboratorDialog", () => {
       });
 
       expect(mocks.toastWarning).toHaveBeenCalledWith(
-        "The invite was saved, but the email could not be sent: SMTP refused",
+        "The invite was saved, but the email couldn’t be sent",
+        expect.objectContaining({ description: "SMTP refused" }),
       );
       expect(view.onInvited).toHaveBeenCalledTimes(1);
       expect(view.onOpenChange).toHaveBeenCalledWith(false);
@@ -383,7 +384,10 @@ describe("InviteCollaboratorDialog", () => {
         await Promise.resolve();
       });
 
-      expect(mocks.toastError).toHaveBeenCalledWith("Already invited");
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        "Couldn’t send the invite",
+        expect.objectContaining({ description: "Already invited" }),
+      );
       expect(view.onInvited).not.toHaveBeenCalled();
       expect(view.onOpenChange).not.toHaveBeenCalledWith(false);
     });
@@ -401,7 +405,10 @@ describe("InviteCollaboratorDialog", () => {
       });
 
       expect(mocks.toastError).toHaveBeenCalledWith(
-        "Could not send the invite",
+        "Couldn’t send the invite",
+        expect.objectContaining({
+          description: expect.stringContaining("wasn’t created"),
+        }),
       );
     });
 
@@ -422,7 +429,10 @@ describe("InviteCollaboratorDialog", () => {
       });
 
       expect(mocks.toastError).toHaveBeenCalledWith(
-        "Could not send the invite",
+        "Couldn’t send the invite",
+        expect.objectContaining({
+          description: expect.stringContaining("wasn’t created"),
+        }),
       );
     });
   });

@@ -306,7 +306,11 @@ export function GiveTeamSeatDialog({
         // (only an Owner or Admin may exceed the allowance). Both are the server
         // saying this person cannot do it, so the server's own wording is shown
         // rather than a guess made here.
-        toast.error(body.error || "Could not give this contact a Team seat.");
+        toast.error("Couldn’t give this contact a Team seat", {
+          description:
+            body.error ||
+            "No seat was used. Check your connection, then try again.",
+        });
         return;
       }
 
@@ -319,9 +323,12 @@ export function GiveTeamSeatDialog({
         // The add itself succeeded, so this is not a failure — but saying "invitation
         // sent" would be a lie the advisor would act on.
         toast.warning(
-          `${name} now has a Team seat, but the invitation email could not be sent.${
-            body.emailError ? ` (${body.emailError})` : ""
-          }${seatNote}`,
+          `${name} now has a Team seat, but the invitation email couldn’t be sent.${seatNote}`,
+          {
+            description:
+              body.emailError ||
+              "Ask them to sign in, or resend the invitation later.",
+          },
         );
       } else if (body.member?.state === "active") {
         // The address already belonged to somebody with an account, so no invitation
@@ -337,7 +344,10 @@ export function GiveTeamSeatDialog({
       onGranted?.();
     } catch (error) {
       console.error("[GiveTeamSeatDialog] Failed to add a Team Member:", error);
-      toast.error("Could not give this contact a Team seat.");
+      toast.error("Couldn’t give this contact a Team seat", {
+        description:
+          "No seat was used. Check your connection, then try again.",
+      });
     } finally {
       setIsSaving(false);
     }

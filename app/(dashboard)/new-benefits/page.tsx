@@ -27,6 +27,12 @@ import {
 } from "@/components/wizard/benefits-steps";
 import { BenefitsCategory } from "@/types/new-client-wizard";
 import { saveBenefit, normalizeCategory } from "@/lib/save-benefit";
+import {
+  BenefitsActionError,
+  BENEFITS_DISCARD_ERROR,
+  describeBenefitsActionError,
+  describeBenefitsPublishError,
+} from "@/lib/benefits-errors";
 import { toApiBenefitCategory } from "@/lib/benefit-draft";
 import {
   purgeDraftBenefit,
@@ -146,7 +152,9 @@ function NewBenefitsPageInner() {
     benefitsSave.status === "error"
       ? {
           status: "error",
-          label: "Couldn’t save — your changes are kept",
+          label:
+            benefitsSave.errorTitle ||
+            "Your changes weren’t saved — they’re still here",
           title: benefitsSave.error ?? undefined,
         }
       : benefitsSave.status === "saving"
@@ -719,7 +727,7 @@ function NewBenefitsPageInner() {
             }),
           );
         }
-        toast.error("Please fill in all required fields", {
+        toast.error("Complete the required fields to continue", {
           description:
             "Select a plan, category, contact, upload a logo, complete the Intro Headline & Message, and add the Your Benefits at a Glance Card image and text.",
         });
@@ -762,7 +770,7 @@ function NewBenefitsPageInner() {
             }),
           );
         }
-        toast.error("Please complete the required fields", {
+        toast.error("Complete the required fields to continue", {
           description:
             "Add a Provider Logo, Header Background, Intro Headline, Intro Message, and the Register/Login Button URL.",
         });
@@ -777,8 +785,9 @@ function NewBenefitsPageInner() {
       const enabledContacts =
         step3Data?.supportContacts?.filter((sc) => sc.enabled) || [];
       if (enabledContacts.length === 0) {
-        toast.error("Please select at least one support contact", {
-          description: "Employees need someone to reach out to for questions.",
+        toast.error("Add at least one support contact", {
+          description:
+            "Employees need someone to reach out to for questions. Enable a contact in Contacts, then click Next.",
         });
         return;
       }
@@ -856,8 +865,9 @@ function NewBenefitsPageInner() {
     } catch (error: any) {
       // The advisor must still be able to leave — report the incomplete cleanup
       // instead of trapping them on the page.
-      toast.error("Could not fully discard the benefit", {
-        description: error?.message,
+      const copy = describeBenefitsActionError(error, BENEFITS_DISCARD_ERROR);
+      toast.error(copy.title, {
+        description: copy.description,
       });
     } finally {
       // Persisted draft only — deliberately NOT `resetWizard()`. Emptying the
@@ -883,15 +893,22 @@ function NewBenefitsPageInner() {
     const planId = stepData.step1?.planId;
 
     if (!planId) {
-      toast.error("Plan ID missing. Cannot complete setup.");
+      toast.error("This benefit isn’t linked to a plan", {
+        description:
+          "Return to Step 1, select a plan, then try confirming the publish again.",
+      });
       return;
     }
 
     setIsLoading(true);
     try {
       const result = await saveBenefit(stepData);
-      if (!result.success)
-        throw new Error(result.error || "Failed to save benefit");
+      if (!result.success) {
+        const copy = result.title
+          ? { title: result.title, description: result.error || "" }
+          : describeBenefitsPublishError(new Error(result.error || ""));
+        throw new BenefitsActionError(copy, result.status);
+      }
 
       const categoryName = stepData.step1?.benefitCategory || "Benefit";
       completeStep(currentStep);
@@ -912,9 +929,10 @@ function NewBenefitsPageInner() {
       }, 1500);
     } catch (error: any) {
       console.error("Completion error:", error);
-      toast.error("Cannot complete benefits creation:", {
-        description: error.message,
-        duration: 5000,
+      const copy = describeBenefitsPublishError(error);
+      toast.error(copy.title, {
+        description: copy.description,
+        duration: 6000,
       });
     } finally {
       setIsLoading(false);

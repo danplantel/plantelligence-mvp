@@ -303,7 +303,10 @@ export function BenefitsDocumentsSection({
   const handleDownload = async (documentId: string, fileName: string) => {
     const doc = documents.find((d) => d.id === documentId);
     if (!doc || !doc.file) {
-      toast.error("Document not found or file is missing");
+      toast.error("Document file missing", {
+        description:
+          "This document has no file attached. Re-upload it to make it available.",
+      });
       return;
     }
 
@@ -323,7 +326,10 @@ export function BenefitsDocumentsSection({
       } else if (doc.file.startsWith("/api/")) {
         const response = await fetch(doc.file);
         if (!response.ok) {
-          toast.error("Failed to download document");
+          toast.error("Couldn’t download the document", {
+            description:
+              "The file may have moved or your session expired. Refresh and try again.",
+          });
           return;
         }
         const blob = await response.blob();
@@ -347,7 +353,9 @@ export function BenefitsDocumentsSection({
       }
     } catch (error) {
       console.error("Error downloading document:", error);
-      toast.error("An error occurred while downloading the document");
+      toast.error("Couldn’t download the document", {
+        description: "Check your connection, then try again.",
+      });
     }
   };
 
@@ -372,14 +380,20 @@ export function BenefitsDocumentsSection({
     try {
       const doc = documents.find((d) => d.id === documentId);
       if (!doc || !doc.file) {
-        toast.error("Document not found");
+        toast.error("Document not found", {
+          description:
+            "It may have been deleted. Refresh this step and try again.",
+        });
         setPreviewOpen(false);
         return;
       }
 
       const response = await fetch(doc.file);
       if (!response.ok) {
-        toast.error("Failed to load document preview");
+        toast.error("Couldn’t load the document preview", {
+          description:
+            "The file may not be readable in the browser. Try downloading it instead, or re-upload it.",
+        });
         setPreviewOpen(false);
         return;
       }
@@ -388,7 +402,10 @@ export function BenefitsDocumentsSection({
       setPreviewDocument({ id: documentId, title: documentTitle, blobUrl });
     } catch (error) {
       console.error("Preview error:", error);
-      toast.error("Failed to load document preview");
+      toast.error("Couldn’t load the document preview", {
+        description:
+          "Check your connection, then try again. If it still fails, download the file instead.",
+      });
       setPreviewOpen(false);
     } finally {
       setIsLoadingPreview(false);
@@ -429,7 +446,10 @@ export function BenefitsDocumentsSection({
         originalFileName = file.name;
       } catch (error) {
         console.error("Error reading file:", error);
-        toast.error("Failed to read file");
+        toast.error("Couldn’t read that file", {
+          description:
+            "The file may be damaged or too large. Try another file.",
+        });
         return;
       }
     }
@@ -617,7 +637,10 @@ export function BenefitsDocumentsSection({
                           "Failed to persist document category:",
                           res,
                         );
-                        toast.error("Could not save category to server");
+                        toast.error("Couldn’t save the category", {
+                          description:
+                            "The document is still listed under its previous category. Check your connection, then try again.",
+                        });
                       }
                     });
                   }

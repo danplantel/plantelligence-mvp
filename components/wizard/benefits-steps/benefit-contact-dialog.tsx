@@ -87,6 +87,7 @@ import {
 } from "@/components/wizard/steps/sections/user-setup-section/user-setup-section.funcs";
 import { normalizeExtension } from "@/lib/phone-utils";
 import { toast } from "sonner";
+import { describeBenefitsActionError } from "@/lib/benefits-errors";
 import { BenefitsCategory, KeyContact } from "@/types/new-client-wizard";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
@@ -661,13 +662,19 @@ export function BenefitContactDialog({
         schedulingUrl: schedulingUrlRef,
       };
       refMap[validationErrors[0]]?.current?.focus();
-      toast.error(
-        validationErrors.includes(CONTACT_VISIBILITY_FIELD)
-          ? CONTACT_VISIBILITY_HELPER_TEXT
-          : hasCta("contact") && !emailValid
-          ? "Selecting the Contact Form CTA requires this contact's email, since form submissions are delivered to it."
-          : "Please fill out all required fields",
-      );
+      if (validationErrors.includes(CONTACT_VISIBILITY_FIELD)) {
+        toast.error(CONTACT_VISIBILITY_HELPER_TEXT);
+      } else if (hasCta("contact") && !emailValid) {
+        toast.error("Add an email for the Contact Form button", {
+          description:
+            "Contact Form submissions are delivered to the contact’s email. Enter an email or turn off the Contact Form button.",
+        });
+      } else {
+        toast.error("Complete the required contact details", {
+          description:
+            "The highlighted fields are required to save this contact.",
+        });
+      }
       return;
     }
 
@@ -794,9 +801,12 @@ export function BenefitContactDialog({
       await onSubmit(updated);
       onOpenChange(false);
     } catch (error: any) {
-      toast.error("Could not save the contact", {
-        description: error?.message,
+      const copy = describeBenefitsActionError(error, {
+        title: "Couldn’t save the contact",
+        description:
+          "The contact wasn’t saved. Check your connection, then try again.",
       });
+      toast.error(copy.title, { description: copy.description });
     } finally {
       setBusy(false);
     }
@@ -820,9 +830,12 @@ export function BenefitContactDialog({
     } catch (error: any) {
       // The caller reports its own failure toast; keep the dialog open so the
       // advisor can retry or cancel.
-      toast.error("Could not delete the contact", {
-        description: error?.message,
+      const copy = describeBenefitsActionError(error, {
+        title: "Couldn’t delete the contact",
+        description:
+          "The contact is still on this plan. Check your connection, then try again.",
       });
+      toast.error(copy.title, { description: copy.description });
     } finally {
       setDeleting(false);
     }

@@ -709,10 +709,10 @@ describe("BenefitsStep3", () => {
 
       await waitFor(() =>
         expect(mocks.toastError).toHaveBeenCalledWith(
-          "Could not delete the contact",
-          {
-            description: "Nope",
-          },
+          "Couldn’t delete the contact",
+          expect.objectContaining({
+            description: expect.stringContaining("temporary"),
+          }),
         ),
       );
       expect(screen.getByTitle("Jane Advisor")).toBeInTheDocument();
@@ -898,7 +898,8 @@ describe("BenefitsStep3", () => {
 
       await waitFor(() =>
         expect(mocks.toastWarning).toHaveBeenCalledWith(
-          "Could not send the invitation: SMTP down",
+          "Invitation re-sent, but the email couldn’t be delivered",
+          expect.objectContaining({ description: "SMTP down" }),
         ),
       );
     });

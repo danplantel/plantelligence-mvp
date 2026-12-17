@@ -125,7 +125,10 @@ export function BenefitsStep4() {
                 saveStepData(4, { documents: merged });
             } catch (error) {
                 console.error("Error loading documents:", error);
-                toast.error("Failed to load existing documents");
+                toast.error("Couldn’t load existing documents", {
+                    description:
+                        "Check your connection, then reopen this step to try again.",
+                });
             } finally {
                 setIsLoading(false);
                 isInitialized.current = true;
@@ -286,7 +289,10 @@ export function BenefitsStep4() {
                 });
                 if (!res.ok && res.status !== 404) {
                     console.error("Failed to delete document:", res.status);
-                    toast.error(`Failed to delete "${name}"`);
+                    toast.error(`Couldn’t delete "${name}"`, {
+                        description:
+                            "The document is still on this benefit. Check your connection, then try again.",
+                    });
                     return;
                 }
                 // DB row removed (or already gone) — clean up the stored file.
@@ -310,7 +316,10 @@ export function BenefitsStep4() {
             }
         } catch (error) {
             console.error("Error deleting document:", error);
-            toast.error(`Failed to delete "${name}"`);
+            toast.error(`Couldn’t delete "${name}"`, {
+                description:
+                    "The document is still on this benefit. Check your connection, then try again.",
+            });
         } finally {
             setIsDeleting(false);
             setDeleteTarget(null);
@@ -328,7 +337,10 @@ export function BenefitsStep4() {
             link.click();
             document.body.removeChild(link);
         } catch (e) {
-            toast.error("Download failed");
+            toast.error("Couldn’t download the document", {
+                description:
+                    "The document link may have expired. Refresh this step and try again.",
+            });
         }
     };
 

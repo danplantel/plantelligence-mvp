@@ -118,6 +118,10 @@ import {
   helpCardCategoryLabel,
 } from "@/lib/help-card-defaults";
 import { uploadFileToR2 } from "@/lib/upload-to-r2";
+import {
+  uploadBenefitBrandImage,
+} from "@/lib/benefits-payload";
+import { describeBenefitsActionError } from "@/lib/benefits-errors";
 import { toNextImageSrc } from "@/lib/branding-image-url";
 import { resolvePortalPrimaryContact } from "@/lib/portal-primary-contact";
 import { toast } from "sonner";
@@ -572,7 +576,10 @@ export function BenefitsEditorPanel({
       (entry) => entry.slug.replace(/^sys\./, "") === cardId,
     );
     if (!topic) {
-      toast.error("That card is not a Featured question, so it cannot move.");
+      toast.error("Couldn’t move that card", {
+        description:
+          "Only Featured questions can move between sections. Add it to Featured first, then try again.",
+      });
       return;
     }
     setPendingDemotion({ topicId: topic.topicId, title: topic.title });
@@ -617,11 +624,12 @@ export function BenefitsEditorPanel({
           })
             .then(() => onTopicsSaved?.())
             .catch((error: unknown) => {
-              toast.error(
-                error instanceof Error
-                  ? error.message
-                  : "Could not undo that move.",
-              );
+              const copy = describeBenefitsActionError(error, {
+                title: "Couldn’t undo that move",
+                description:
+                  "The card is still in its new section. Check your connection, then try again.",
+              });
+              toast.error(copy.title, { description: copy.description });
             });
         },
       },
@@ -647,11 +655,12 @@ export function BenefitsEditorPanel({
       // same nudge a builder save does.
       .then(() => onTopicsSaved?.())
       .catch((error: unknown) => {
-        toast.error(
-          error instanceof Error
-            ? error.message
-            : "Could not move the card to Quick Answers.",
-        );
+        const copy = describeBenefitsActionError(error, {
+          title: "Couldn’t move the card to Quick Answers",
+          description:
+            "The card is still in its original section. Check your connection, then try again.",
+        });
+        toast.error(copy.title, { description: copy.description });
       })
       .finally(() => setDemotingCardId(null));
   };
@@ -833,27 +842,37 @@ export function BenefitsEditorPanel({
   }, [activeSection, isOpen, highlightedField]);
 
   // --- Logic from Step 1 ---
-  const handleLogoChange = (imageData: BrandImageData) => {
+  const handleLogoChange = async (imageData: BrandImageData) => {
+    const uploaded = await uploadBenefitBrandImage(imageData, {
+      clientId: step1Data.planId,
+      fileName: imageData.fileName || "benefit-logo.png",
+      slot: "logo",
+    });
     saveStepData(1, {
       ...step1Data,
       companyLogo: {
-        url: imageData.url,
-        fileName: imageData.fileName,
-        fileSize: imageData.fileSize,
-        width: imageData.width,
-        height: imageData.height,
+        url: uploaded.url,
+        fileName: uploaded.fileName,
+        fileSize: uploaded.fileSize,
+        width: uploaded.width,
+        height: uploaded.height,
         hasTransparency: false,
         warnings: [],
       } as CompanyLogoData,
     });
   };
 
-  const handleBackgroundImageChange = (imageData: BrandImageData) => {
+  const handleBackgroundImageChange = async (imageData: BrandImageData) => {
+    const uploaded = await uploadBenefitBrandImage(imageData, {
+      clientId: step1Data.planId,
+      fileName: imageData.fileName || "benefit-background.png",
+      slot: "background",
+    });
     saveStepData(1, {
       ...step1Data,
       brandImages: {
         ...step1Data.brandImages,
-        header: imageData,
+        header: uploaded,
       },
     });
   };
@@ -861,7 +880,9 @@ export function BenefitsEditorPanel({
   // ── Plan Video upload (shared by the file picker and the dropzone) ──
   const uploadPlanVideoFile = async (file: File) => {
     if (!file.type.startsWith("video/")) {
-      toast.error("Please select a valid video file.");
+      toast.error("Choose a video file", {
+        description: "Select an MP4, MOV, or WebM file and try again.",
+      });
       return;
     }
 
@@ -890,11 +911,16 @@ export function BenefitsEditorPanel({
           planVideoRemoved: false,
         });
       } else {
-        toast.error("Failed to upload video. Please try again.");
+        toast.error("Couldn’t upload the video", {
+          description:
+            "The upload didn’t finish. Check your connection and try again.",
+        });
       }
     } catch (err) {
       console.error("Video upload error:", err);
-      toast.error("An error occurred while uploading the video.");
+      toast.error("Couldn’t upload the video", {
+        description: "Check the file and your connection, then try again.",
+      });
     } finally {
       setVideoUploading(false);
       setVideoUploadProgress(0);
@@ -926,11 +952,17 @@ export function BenefitsEditorPanel({
   const handleApplyVideoUrl = () => {
     const url = videoUrlDraft.trim();
     if (!url) {
-      toast.error("Paste a video URL first.");
+      toast.error("Paste a video link first", {
+        description:
+          "Paste a direct video link (starting with https://) or upload a file instead.",
+      });
       return;
     }
     if (!/^https?:\/\//i.test(url) && !url.startsWith("/")) {
-      toast.error("Enter a valid video URL (https://…).");
+      toast.error("Enter a valid video link", {
+        description:
+          "The link must start with https:// and point directly to a video file.",
+      });
       return;
     }
     const fileName =
@@ -973,7 +1005,10 @@ export function BenefitsEditorPanel({
       saveStepData(1, { ...step1Data, planVideoThumbnail: compressed });
     } catch (error) {
       console.error("Error processing thumbnail:", error);
-      toast.error("Failed to process that image");
+      toast.error("Couldn’t process that image", {
+        description:
+          "Try a different JPG, PNG, or WebP image, or choose a smaller file.",
+      });
     } finally {
       setThumbnailBusy(false);
     }
@@ -985,7 +1020,9 @@ export function BenefitsEditorPanel({
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith("image/")) {
-      toast.error("Please select an image file");
+      toast.error("Choose an image file", {
+        description: "Select a JPG, PNG, or WebP image and try again.",
+      });
       e.target.value = "";
       return;
     }
@@ -996,7 +1033,10 @@ export function BenefitsEditorPanel({
       reader.readAsDataURL(file);
     });
     if (!dataUrl) {
-      toast.error("Failed to read that image");
+      toast.error("Couldn’t read that image", {
+        description:
+          "The file may be damaged or in an unsupported format. Try a different image.",
+      });
       e.target.value = "";
       return;
     }
@@ -1053,7 +1093,9 @@ export function BenefitsEditorPanel({
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith("image/")) {
-      toast.error("Please select an image file");
+      toast.error("Choose an image file", {
+        description: "Select a JPG, PNG, or WebP image and try again.",
+      });
       e.target.value = "";
       return;
     }
@@ -1064,7 +1106,10 @@ export function BenefitsEditorPanel({
       reader.readAsDataURL(file);
     });
     if (!dataUrl) {
-      toast.error("Failed to read that image");
+      toast.error("Couldn’t read that image", {
+        description:
+          "The file may be damaged or in an unsupported format. Try a different image.",
+      });
       e.target.value = "";
       return;
     }
@@ -1082,7 +1127,10 @@ export function BenefitsEditorPanel({
       });
     } catch (error) {
       console.error("Error processing default image:", error);
-      toast.error("Failed to process that image");
+      toast.error("Couldn’t process that image", {
+        description:
+          "Try a different JPG, PNG, or WebP image, or choose a smaller file.",
+      });
     } finally {
       setFallbackImageBusy(false);
       e.target.value = "";
@@ -2744,11 +2792,12 @@ export function BenefitsEditorPanel({
                     onSaved: () => onTopicsSaved?.(),
                   });
                 } catch (error: unknown) {
-                  toast.error(
-                    error instanceof Error
-                      ? error.message
-                      : "Could not save that text.",
-                  );
+                  const copy = describeBenefitsActionError(error, {
+                    title: "Couldn’t save that text",
+                    description:
+                      "Your edit is still in the dialog. Check your connection, then try again.",
+                  });
+                  toast.error(copy.title, { description: copy.description });
                   // Re-throw so the dialog stays open and the edit is not lost.
                   throw error;
                 }
@@ -2821,11 +2870,12 @@ export function BenefitsEditorPanel({
                   // only catches up on a reload.
                   onBoardChange: handleTopicsBoardChange,
                 }).catch((error: unknown) => {
-                  toast.error(
-                    error instanceof Error
-                      ? error.message
-                      : "Could not save the card order.",
-                  );
+                  const copy = describeBenefitsActionError(error, {
+                    title: "Couldn’t save the card order",
+                    description:
+                      "Your layout is still on screen. Check your connection, then try again.",
+                  });
+                  toast.error(copy.title, { description: copy.description });
                 });
               }}
             />

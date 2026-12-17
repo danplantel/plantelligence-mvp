@@ -15,7 +15,11 @@ describe("benefits save status", () => {
   });
 
   it("rests at idle", () => {
-    expect(getBenefitsSaveSnapshot()).toEqual({ status: "idle", error: null });
+    expect(getBenefitsSaveSnapshot()).toEqual({
+      status: "idle",
+      error: null,
+      errorTitle: null,
+    });
   });
 
   it("moves through saving to saved", () => {
@@ -23,10 +27,15 @@ describe("benefits save status", () => {
     expect(getBenefitsSaveSnapshot()).toEqual({
       status: "saving",
       error: null,
+      errorTitle: null,
     });
 
     finishBenefitsSave();
-    expect(getBenefitsSaveSnapshot()).toEqual({ status: "saved", error: null });
+    expect(getBenefitsSaveSnapshot()).toEqual({
+      status: "saved",
+      error: null,
+      errorTitle: null,
+    });
   });
 
   it("keeps the failure reason until the next attempt", () => {
@@ -36,12 +45,27 @@ describe("benefits save status", () => {
     expect(getBenefitsSaveSnapshot()).toEqual({
       status: "error",
       error: "Could not save this benefit.",
+      errorTitle: null,
     });
 
     beginBenefitsSave();
     expect(getBenefitsSaveSnapshot()).toEqual({
       status: "saving",
       error: null,
+      errorTitle: null,
+    });
+  });
+
+  it("stores the actionable title and description of a structured failure", () => {
+    failBenefitsSave({
+      title: "Uploads are too large to save",
+      description: "Replace the largest image, then try again.",
+    });
+
+    expect(getBenefitsSaveSnapshot()).toEqual({
+      status: "error",
+      error: "Replace the largest image, then try again.",
+      errorTitle: "Uploads are too large to save",
     });
   });
 
@@ -55,6 +79,10 @@ describe("benefits save status", () => {
     resetBenefitsSave();
 
     expect(listener).toHaveBeenCalledTimes(2);
-    expect(getBenefitsSaveSnapshot()).toEqual({ status: "idle", error: null });
+    expect(getBenefitsSaveSnapshot()).toEqual({
+      status: "idle",
+      error: null,
+      errorTitle: null,
+    });
   });
 });

@@ -963,8 +963,10 @@ describe("BenefitsListPage", () => {
 
       await waitFor(() =>
         expect(mocks.toastError).toHaveBeenCalledWith(
-          "Failed to save visibility",
-          expect.objectContaining({ description: "Failed to save visibility" }),
+          "Couldn’t save visibility",
+          expect.objectContaining({
+            description: expect.stringContaining("visibility is unchanged"),
+          }),
         ),
       );
       expect(mocks.benefitsMutate).toHaveBeenCalled();

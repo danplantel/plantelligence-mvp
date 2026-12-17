@@ -17,6 +17,19 @@ import {
   failBenefitsSave,
   finishBenefitsSave,
 } from "@/lib/benefits-save-status";
+import {
+  BenefitsActionError,
+  benefitsActionErrorFromResponse,
+  benefitsTooLargeError,
+  describeBenefitsActionError,
+  isBenefitsPayloadTooLarge,
+} from "@/lib/benefits-errors";
+import {
+  sanitizeBenefitsPayloadForSave,
+  uploadBenefitBrandImage,
+  uploadBenefitDataUrl,
+} from "@/lib/benefits-payload";
+import type { BrandingSlot } from "@/lib/branding-r2";
 import { withCommentsRail } from "@/lib/comments/portal-surface";
 import {
   BenefitsStep1Data,
@@ -843,7 +856,13 @@ export function BenefitsStep1({
           // ...and the 3-or-4-across choice made beside them.
           helpCardColumns: currentStepData.helpCardColumns ?? null,
         };
-        const payloadKey = JSON.stringify(payload);
+        // Draft auto-save is PATCH-style: omit any image that is still a data URL
+        // so the write stays small and the previously saved asset is left alone
+        // (the final `saveBenefit()` uploads it to R2).
+        const safePayload = sanitizeBenefitsPayloadForSave(payload, {
+          dropInlineDataUrlFields: true,
+        });
+        const payloadKey = JSON.stringify(safePayload);
 
         // First run records the rehydration baseline WITHOUT writing; subsequent runs only
         // write when the draft actually changed. This removes the flurry of duplicate
@@ -862,6 +881,8 @@ export function BenefitsStep1({
         // toggle, FAQ save, editor save).
         beginBenefitsSave();
         try {
+          const body = JSON.stringify(safePayload);
+          if (isBenefitsPayloadTooLarge(body)) throw benefitsTooLargeError();
           const response = await fetch(
             `/api/clients/${currentStepData.planId}/benefits/${encodeURIComponent(
               category,
@@ -869,11 +890,18 @@ export function BenefitsStep1({
             {
               method: "PUT",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(payload),
+              body,
             },
           );
           if (!response.ok) {
-            throw new Error(`Could not save this benefit (${response.status})`);
+            const detail = await response
+              .json()
+              .then((value: any) => value?.error)
+              .catch(() => null);
+            throw benefitsActionErrorFromResponse({
+              status: response.status,
+              error: typeof detail === "string" ? detail : undefined,
+            });
           }
           // This PUT writes the Benefit row and dual-writes
           // `employeePortalPreview.benefits`, so both shared caches are stale from here.
@@ -881,11 +909,15 @@ export function BenefitsStep1({
           invalidateBenefitRowsCache(currentStepData.planId);
           finishBenefitsSave();
         } catch (error) {
-          failBenefitsSave(
-            error instanceof Error
-              ? error.message
-              : "Could not save this benefit.",
-          );
+          const copy =
+            error instanceof BenefitsActionError
+              ? { title: error.title, description: error.description }
+              : describeBenefitsActionError(error, {
+                  title: "Your benefit changes weren’t saved",
+                  description:
+                    "Your edits are still on screen. Check your connection, then try again.",
+                });
+          failBenefitsSave(copy);
           console.error("Auto-save error:", error);
         }
       } catch (error) {
@@ -931,9 +963,19 @@ export function BenefitsStep1({
             typeof (result as { error?: string }).error === "string"
               ? (result as { error: string }).error
               : `Could not load plans (${response.status})`;
-          toast.error(
-            msg === "Unauthorized" ? "Please sign in to load your plans." : msg,
-          );
+          const copy =
+            msg === "Unauthorized"
+              ? {
+                  title: "Please sign in to load your plans",
+                  description:
+                    "Sign in again, then reload this page to pick a plan.",
+                }
+              : describeBenefitsActionError(new Error(msg), {
+                  title: "Couldn’t load your plans",
+                  description:
+                    "Refresh the page to try again. If it keeps happening, check your connection.",
+                });
+          toast.error(copy.title, { description: copy.description });
           setPlans([]);
           return;
         }
@@ -944,12 +986,18 @@ export function BenefitsStep1({
           );
           setPlans(selectable);
         } else {
-          toast.error("Failed to load plans");
+          toast.error("Couldn’t load your plans", {
+            description:
+              "Refresh the page to try again. If it keeps happening, check your connection.",
+          });
           setPlans([]);
         }
       } catch (error) {
         console.error("Error fetching plans:", error);
-        toast.error("An error occurred while loading plans");
+        toast.error("Couldn’t load your plans", {
+          description:
+            "Check your internet connection, then refresh the page to try again.",
+        });
         setPlans([]);
       } finally {
         setLoading(false);
@@ -2861,33 +2909,65 @@ export function BenefitsStep1({
     return { ...patch, benefitLogoEditedCategories, categoryBenefitByApi };
   };
 
-  const handleLogoChange = (imageData: BrandImageData) => {
+  const handleLogoChange = async (imageData: BrandImageData) => {
+    // Upload before storing so the draft autosave and final save never carry a
+    // multi-MB base64 logo — the same 413 protection Create Plan Step 1 uses.
+    const uploaded = await uploadBenefitBrandImage(imageData, {
+      clientId: currentStepData.planId,
+      fileName: imageData.fileName || "benefit-logo.png",
+      slot: "logo",
+    });
     saveStepData(1, {
       ...currentStepData,
       ...withLocalBenefitEdit({
-        companyLogo: convertBrandImageToLogo(imageData),
+        companyLogo: convertBrandImageToLogo(uploaded),
       }),
     });
   };
 
   // Updates the plan's brandImages (header/hero) from the shared BrandImagesSection
   // (matching the new-client wizard Step 1 "Hero Banner Image" slot: crop + set image).
-  const handleBrandImagesChange = (brandImages: BrandImagesData) => {
+  const handleBrandImagesChange = async (brandImages: BrandImagesData) => {
+    const clientId = currentStepData.planId;
+    const slots: { key: keyof BrandImagesData; slot: BrandingSlot }[] = [
+      { key: "header", slot: "background" },
+      { key: "thumbnail", slot: "thumbnail" },
+      { key: "secondaryBanner", slot: "secondaryBanner" },
+      { key: "favicon", slot: "favicon" },
+      { key: "employeeResourcesHero", slot: "employeeResourcesHero" },
+    ];
+    const next: BrandImagesData = { ...brandImages };
+    for (const { key, slot } of slots) {
+      const image = next[key];
+      if (!image) continue;
+      (next as any)[key] = await uploadBenefitBrandImage(image, {
+        clientId,
+        fileName: image.fileName || `${String(key)}.png`,
+        slot,
+      });
+    }
     saveStepData(1, {
       ...currentStepData,
       ...withLocalBenefitEdit({
         brandImages: {
-          ...brandImages,
-          header: brandImages.header ?? null,
+          ...next,
+          header: next.header ?? null,
         },
       }),
     });
   };
 
-  const handleThumbnailChange = (brandImage: BrandImageData | null) => {
-    const thumbnail = brandImage
+  const handleThumbnailChange = async (brandImage: BrandImageData | null) => {
+    const uploaded = brandImage
+      ? await uploadBenefitBrandImage(brandImage, {
+          clientId: currentStepData.planId,
+          fileName: brandImage.fileName || "contact-photo.png",
+          slot: "thumbnail",
+        })
+      : null;
+    const thumbnail = uploaded
       ? {
-          ...brandImage,
+          ...uploaded,
           status: "ok" as const,
           warnings: [],
         }
@@ -2913,7 +2993,7 @@ export function BenefitsStep1({
         c.id === currentStepData.contactId
           ? {
               ...c,
-              headshot: brandImage?.url,
+              headshot: uploaded?.url,
               // Ensure this contact is primary for this category
               isPrimary: true,
               isPrimaryOverall: true,
@@ -3019,11 +3099,21 @@ export function BenefitsStep1({
   };
 
   /** Persist the card image the cropper exported. */
-  const handleLandingCropSave = (croppedUrl: string, fileName: string) => {
+  const handleLandingCropSave = async (
+    croppedUrl: string,
+    fileName: string,
+  ) => {
+    const savedUrl =
+      (await uploadBenefitDataUrl({
+        value: croppedUrl,
+        clientId: currentStepData.planId,
+        fileName: fileName || "benefit-landing-card.png",
+        slot: "background",
+      })) || croppedUrl;
     saveStepData(1, {
       ...currentStepData,
       landingCardImage: {
-        url: croppedUrl,
+        url: savedUrl,
         fileName,
         fileSize: 0,
         width: LANDING_CARD_IMAGE_WIDTH,
@@ -3033,6 +3123,19 @@ export function BenefitsStep1({
       } as CompanyLogoData,
     });
     setLandingPendingImage(null);
+  };
+
+  /** Upload a card image uploaded/replaced through the image control. */
+  const handleLandingCardImageChange = async (image: BrandImageData) => {
+    const uploaded = await uploadBenefitBrandImage(image, {
+      clientId: currentStepData.planId,
+      fileName: image.fileName || "benefit-landing-card.png",
+      slot: "background",
+    });
+    saveStepData(1, {
+      ...currentStepData,
+      landingCardImage: convertBrandImageToLogo(uploaded),
+    });
   };
 
   return (
@@ -3703,10 +3806,7 @@ export function BenefitsStep1({
                         currentStepData.landingCardImage || null,
                       )}
                       onImageChange={(image) =>
-                        saveStepData(1, {
-                          ...currentStepData,
-                          landingCardImage: convertBrandImageToLogo(image),
-                        })
+                        void handleLandingCardImageChange(image)
                       }
                       onImageRemove={() =>
                         saveStepData(1, {

@@ -8,6 +8,21 @@ import {
   invalidateBenefitRowsCache,
 } from "@/lib/fetch-client";
 import { uploadDataUrlToR2 } from "@/lib/upload-to-r2";
+import {
+  normalizeContactImagesToR2,
+  type BrandingSlot,
+} from "@/lib/branding-r2";
+import {
+  BenefitsActionError,
+  benefitsActionErrorFromResponse,
+  benefitsTooLargeError,
+  describeBenefitsSaveError,
+  isBenefitsPayloadTooLarge,
+} from "@/lib/benefits-errors";
+import {
+  sanitizeBenefitsPayloadForSave,
+  uploadBenefitDataUrl,
+} from "@/lib/benefits-payload";
 import type { BenefitsWizardState } from "@/lib/benefits-wizard-store";
 import type { BenefitsCategory } from "@/types/new-client-wizard";
 
@@ -72,7 +87,11 @@ function isR2DocumentRow(doc: {
 
 export interface SaveBenefitResult {
   success: boolean;
+  /** The actionable description shown as the toast body. */
   error?: string;
+  /** The actionable toast title when the failure has known copy. */
+  title?: string;
+  status?: number;
 }
 
 /**
@@ -116,14 +135,25 @@ export async function saveBenefit(
     step1Data?.planVideoFileName || lsFn1 || lsFn2 || undefined;
 
   if (!planId) {
-    return { success: false, error: "Plan ID missing. Cannot complete setup." };
+    return {
+      success: false,
+      title: "This benefit isn’t linked to a plan",
+      error:
+        "Return to Step 1, select the plan this benefit belongs to, then try saving again.",
+    };
   }
 
   try {
     // 1. Load the current client data to merge. Shared single-flight cache — Steps 1-5
     // have almost always just read this same row, so this no longer costs a request.
     const client = await fetchClientOnce(planId);
-    if (!client) throw new Error("Failed to fetch client data");
+    if (!client) {
+      throw new BenefitsActionError({
+        title: "Couldn’t load this plan",
+        description:
+          "We couldn’t read the plan this benefit belongs to. Check your connection, then try saving again. Your changes are still here.",
+      });
+    }
 
     // Benefit logo fallback: the Key Contact the advisor built for this category carries
     // the partner's company logo (Create Client → Key Contacts). When Branding never
@@ -145,6 +175,55 @@ export async function saveBenefit(
         : "";
     const partnerLogoUrl = step1Data?.companyLogo?.url || categoryContactLogo;
 
+    // Upload any freshly cropped images to R2 BEFORE building the save body.
+    // Both the client PUT and the Benefit PUT carry these values, and inline
+    // base64 copies are what pushed the request past the serverless body limit.
+    const uploadImage = async (
+      value: string | null | undefined,
+      slot: BrandingSlot,
+      fileName: string,
+    ): Promise<string | undefined> => {
+      const uploaded = await uploadBenefitDataUrl({
+        value,
+        clientId: planId,
+        fileName,
+        slot,
+      });
+      return typeof uploaded === "string" && uploaded.length > 0
+        ? uploaded
+        : undefined;
+    };
+    const savedPartnerLogoUrl = await uploadImage(
+      partnerLogoUrl,
+      "logo",
+      step1Data?.companyLogo?.fileName || "benefit-logo.png",
+    );
+    const savedHeaderImageUrl = await uploadImage(
+      step1Data?.brandImages?.header?.url,
+      "background",
+      step1Data?.brandImages?.header?.fileName || "benefit-background.png",
+    );
+    const savedLandingCardImageUrl = await uploadImage(
+      step1Data?.landingCardImage?.url,
+      "background",
+      "benefit-landing-card.png",
+    );
+    const savedInsuranceBackgroundImage = await uploadImage(
+      step1Data?.insuranceBackgroundImage,
+      "background",
+      "insurance-background.png",
+    );
+    const savedPlanVideoThumbnail = await uploadImage(
+      step1Data?.planVideoThumbnail,
+      "background",
+      "plan-video-thumbnail.png",
+    );
+    const savedPlanVideoFallbackImage = await uploadImage(
+      step1Data?.planVideoFallbackImage,
+      "background",
+      "plan-video-fallback.png",
+    );
+
     // 2. Edited category row: merge with hub defaults so image / copy / CTA match other cards
     // (saving only partial data was leaving the portal with empty description, image, and button text).
     const newBenefit = mergeUserBenefitWithHubDefaults(
@@ -152,9 +231,9 @@ export async function saveBenefit(
         id: step1Data?.benefitCategory.toLowerCase().replace(/\s+/g, "-"),
         title: step1Data?.benefitTitle,
         shortDescription: step1Data?.shortDescription,
-        image: step1Data?.brandImages?.header?.url,
-        partnerLogo: partnerLogoUrl,
-        landingCardImage: step1Data?.landingCardImage?.url,
+        image: savedHeaderImageUrl,
+        partnerLogo: savedPartnerLogoUrl,
+        landingCardImage: savedLandingCardImageUrl,
         landingCardBody: step1Data?.landingCardBody,
         contactId: step1Data?.contactId,
         category: step1Data?.benefitCategory,
@@ -288,7 +367,10 @@ export async function saveBenefit(
         ),
     );
 
-    const finalContactsList = [...updatedContactsList, ...newContactsToAdd];
+    const finalContactsList = await normalizeContactImagesToR2(
+      [...updatedContactsList, ...newContactsToAdd],
+      planId,
+    );
 
     // 5. Update documents for this category
     const currentDocuments = client.documents || [];
@@ -473,9 +555,11 @@ export async function saveBenefit(
           subPath: "key-contact-image",
         })) ?? undefined;
       if (!heroPortraitImage) {
-        throw new Error(
-          "Could not upload the key contact image. Please try again.",
-        );
+        throw new BenefitsActionError({
+          title: "Couldn’t upload the key contact image",
+          description:
+            "Check your internet connection, then try saving again. Your changes are still here.",
+        });
       }
     }
 
@@ -491,7 +575,7 @@ export async function saveBenefit(
         // Persist insurance section fields inside employeePortalPreview (JSON field)
         insurancePlanId: step1Data?.insurancePlanId || "",
         insuranceLoginUrl: step1Data?.insuranceLoginUrl || "",
-        insuranceBackgroundImage: step1Data?.insuranceBackgroundImage || "",
+        insuranceBackgroundImage: savedInsuranceBackgroundImage || "",
         insuranceContainerBlockOpacity:
           step1Data?.insuranceContainerBlockOpacity ?? 0.8,
         // Provider / recordkeeper for this category (rendered beside the
@@ -578,15 +662,37 @@ export async function saveBenefit(
       };
     }
 
+    const updateBody = JSON.stringify(
+      sanitizeBenefitsPayloadForSave(updatePayload),
+    );
+    if (isBenefitsPayloadTooLarge(updateBody)) {
+      throw benefitsTooLargeError();
+    }
     const updateResponse = await fetch(`/api/clients/${planId}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(updatePayload),
+      body: updateBody,
     });
-
-    const updateResult = await updateResponse.json();
-    if (!updateResult.success)
-      throw new Error(updateResult.error || "Failed to update client");
+    if (!updateResponse.ok) {
+      const detail = await updateResponse
+        .json()
+        .then((value: any) => value?.error)
+        .catch(() => null);
+      throw benefitsActionErrorFromResponse({
+        status: updateResponse.status,
+        error: typeof detail === "string" ? detail : undefined,
+      });
+    }
+    const updateResult = await updateResponse.json().catch(() => null);
+    if (!updateResult?.success) {
+      throw benefitsActionErrorFromResponse({
+        status: updateResponse.status,
+        error:
+          typeof updateResult?.error === "string"
+            ? updateResult.error
+            : undefined,
+      });
+    }
     // The row just changed — drop the cached copy so any reader that follows (the
     // benefits PUT's dual-write below, or a step that mounts right after) sees it.
     invalidateClientCache(planId);
@@ -600,6 +706,53 @@ export async function saveBenefit(
         ? "Company / Plan Sponsor"
         : step1Data?.benefitCategory;
     if (benefitCategory) {
+      const benefitPayload = sanitizeBenefitsPayloadForSave({
+        title: step1Data?.benefitTitle || benefitCategory,
+        shortDescription: step1Data?.shortDescription || null,
+        partnerLogo: savedPartnerLogoUrl || null,
+        backgroundImage: savedHeaderImageUrl || null,
+        landingCardImage: savedLandingCardImageUrl || null,
+        landingCardBody: step1Data?.landingCardBody || null,
+        planVideo: step1Data?.planVideo || null,
+        planVideoFileName: step1Data?.planVideoFileName || null,
+        planVideoLabel: step1Data?.planVideoLabel || null,
+        planVideoThumbnail: savedPlanVideoThumbnail || null,
+        // Image shown instead of a video (editor's "Default Image" card). Null
+        // clears it back to the category's stock image.
+        planVideoFallbackImage: savedPlanVideoFallbackImage || null,
+        // "Show on page" — `undefined` leaves the stored value alone, so a save
+        // from a step that never touched the toggle cannot flip it off.
+        planVideoVisible: step1Data?.planVideoVisible,
+        // Section 8's key contact card style. Same patch semantics: a save that
+        // never opened the section leaves the stored style alone.
+        keyContactCardStyle: step1Data?.keyContactCardStyle,
+        journeyHeader: step1Data?.journeyHeader || null,
+        journeySubtitle: step1Data?.journeySubtitle || null,
+        journeyBodyText: step1Data?.journeyBodyText || null,
+        insurancePlanId: step1Data?.insurancePlanId || "",
+        insuranceLoginUrl: step1Data?.insuranceLoginUrl || "",
+        insuranceBackgroundImage: savedInsuranceBackgroundImage || "",
+        insuranceContainerBlockOpacity:
+          step1Data?.insuranceContainerBlockOpacity ?? null,
+        helpCards: step1Data?.helpCards || null,
+        // 3 or 4 cards per row. Null means "the shipped default (3)", so a
+        // draft that never chose a value writes nothing meaningful.
+        helpCardColumns: step1Data?.helpCardColumns ?? null,
+        // Persist Step 3 FAQs + support contacts to the Benefit row (the
+        // source read by the wizard's Step 1 pre-population and by the live
+        // hub pages) — they were previously only written to the legacy
+        // employeePortalPreview JSON, so a fresh session couldn't restore
+        // them and Step 3 required re-selecting the support contact.
+        faqs: step3Data?.faqs ?? null,
+        // Seeded above so the Benefit row and the legacy mirror agree.
+        supportContacts:
+          categorySupportContacts.length > 0 ? categorySupportContacts : null,
+        providerContact: step1Data?.providerContact ?? null,
+      });
+      const benefitBody = JSON.stringify(benefitPayload);
+      if (isBenefitsPayloadTooLarge(benefitBody)) {
+        throw benefitsTooLargeError();
+      }
       const benefitResponse = await fetch(
         `/api/clients/${planId}/benefits/${encodeURIComponent(
           benefitCategory,
@@ -607,51 +760,7 @@ export async function saveBenefit(
         {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            title: step1Data?.benefitTitle || benefitCategory,
-            shortDescription: step1Data?.shortDescription || null,
-            partnerLogo: partnerLogoUrl || null,
-            backgroundImage: step1Data?.brandImages?.header?.url || null,
-            landingCardImage: step1Data?.landingCardImage?.url || null,
-            landingCardBody: step1Data?.landingCardBody || null,
-            planVideo: step1Data?.planVideo || null,
-            planVideoFileName: step1Data?.planVideoFileName || null,
-            planVideoLabel: step1Data?.planVideoLabel || null,
-            planVideoThumbnail: step1Data?.planVideoThumbnail || null,
-            // Image shown instead of a video (editor's "Default Image" card). Null
-            // clears it back to the category's stock image.
-            planVideoFallbackImage: step1Data?.planVideoFallbackImage || null,
-            // "Show on page" — `undefined` leaves the stored value alone, so a save
-            // from a step that never touched the toggle cannot flip it off.
-            planVideoVisible: step1Data?.planVideoVisible,
-            // Section 8's key contact card style. Same patch semantics: a save that
-            // never opened the section leaves the stored style alone.
-            keyContactCardStyle: step1Data?.keyContactCardStyle,
-            journeyHeader: step1Data?.journeyHeader || null,
-            journeySubtitle: step1Data?.journeySubtitle || null,
-            journeyBodyText: step1Data?.journeyBodyText || null,
-            insurancePlanId: step1Data?.insurancePlanId || "",
-            insuranceLoginUrl: step1Data?.insuranceLoginUrl || "",
-            insuranceBackgroundImage: step1Data?.insuranceBackgroundImage || "",
-            insuranceContainerBlockOpacity:
-              step1Data?.insuranceContainerBlockOpacity ?? null,
-            helpCards: step1Data?.helpCards || null,
-            // 3 or 4 cards per row. Null means "the shipped default (3)", so a
-            // draft that never chose a value writes nothing meaningful.
-            helpCardColumns: step1Data?.helpCardColumns ?? null,
-            // Persist Step 3 FAQs + support contacts to the Benefit row (the
-            // source read by the wizard's Step 1 pre-population and by the live
-            // hub pages) — they were previously only written to the legacy
-            // employeePortalPreview JSON, so a fresh session couldn't restore
-            // them and Step 3 required re-selecting the support contact.
-            faqs: step3Data?.faqs ?? null,
-            // Seeded above so the Benefit row and the legacy mirror agree.
-            supportContacts:
-              categorySupportContacts.length > 0
-                ? categorySupportContacts
-                : null,
-            providerContact: step1Data?.providerContact ?? null,
-          }),
+          body: benefitBody,
         },
       );
       // The response MUST be checked.
@@ -667,9 +776,10 @@ export async function saveBenefit(
           .json()
           .then((body: any) => body?.error)
           .catch(() => null);
-        throw new Error(
-          detail || `Saving the benefit failed (${benefitResponse.status})`,
-        );
+        throw benefitsActionErrorFromResponse({
+          status: benefitResponse.status,
+          error: typeof detail === "string" ? detail : undefined,
+        });
       }
       // The benefits PUT writes the Benefit row and dual-writes
       // `employeePortalPreview.benefits`, so both cached reads are stale after it runs.
@@ -686,9 +796,19 @@ export async function saveBenefit(
 
     return { success: true };
   } catch (error: any) {
+    if (error instanceof BenefitsActionError) {
+      return {
+        success: false,
+        title: error.title,
+        error: error.description,
+        status: error.status,
+      };
+    }
+    const copy = describeBenefitsSaveError({ error: error?.message });
     return {
       success: false,
-      error: error?.message || "Failed to save benefit",
+      title: copy.title,
+      error: copy.description,
     };
   }
 }

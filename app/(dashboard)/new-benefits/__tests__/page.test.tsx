@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import NewBenefitsPage from "../page";
 import {
   beginBenefitsSave,
+  failBenefitsSave,
   finishBenefitsSave,
   resetBenefitsSave,
 } from "@/lib/benefits-save-status";
@@ -671,6 +672,21 @@ describe("NewBenefitsPage deep-link initialization", () => {
       }),
     );
 
+    act(() =>
+      failBenefitsSave({
+        title: "Uploads are too large to save",
+        description: "Replace the largest image, then try again.",
+      }),
+    );
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "Uploads are too large to save",
+      expect.objectContaining({
+        id: expect.any(String),
+        duration: Infinity,
+        description: "Replace the largest image, then try again.",
+      }),
+    );
+
     act(() => resetBenefitsSave());
   });
 
@@ -729,7 +745,7 @@ describe("NewBenefitsPage step validation", () => {
       "contactId",
     ]);
     expect(mocks.toastError).toHaveBeenCalledWith(
-      "Please fill in all required fields",
+      "Complete the required fields to continue",
       expect.objectContaining({
         description: expect.stringContaining("Select a plan"),
       }),
@@ -764,7 +780,7 @@ describe("NewBenefitsPage step validation", () => {
       "insuranceLoginUrl",
     ]);
     expect(mocks.toastError).toHaveBeenCalledWith(
-      "Please complete the required fields",
+      "Complete the required fields to continue",
       expect.objectContaining({
         description: expect.stringContaining("Register/Login Button URL"),
       }),
@@ -795,9 +811,11 @@ describe("NewBenefitsPage step validation", () => {
     await user.click(screen.getByRole("button", { name: "Wizard Next" }));
 
     expect(mocks.toastError).toHaveBeenCalledWith(
-      "Please select at least one support contact",
+      "Add at least one support contact",
       expect.objectContaining({
-        description: "Employees need someone to reach out to for questions.",
+        description: expect.stringContaining(
+          "Employees need someone to reach out to for questions.",
+        ),
       }),
     );
     expect(mocks.state.nextStep).not.toHaveBeenCalled();
@@ -953,8 +971,12 @@ describe("NewBenefitsPage Cancel", () => {
 
     await waitFor(() =>
       expect(mocks.toastError).toHaveBeenCalledWith(
-        "Could not fully discard the benefit",
-        expect.objectContaining({ description: "purge failed" }),
+        "The benefit wasn’t fully discarded",
+        expect.objectContaining({
+          description: expect.stringContaining(
+            "Your local draft was cleared",
+          ),
+        }),
       ),
     );
     await waitFor(() => expect(mocks.guardOptions.enabled).toBe(false));
@@ -1025,8 +1047,10 @@ describe("NewBenefitsPage publish", () => {
 
     await waitFor(() =>
       expect(mocks.toastError).toHaveBeenCalledWith(
-        "Cannot complete benefits creation:",
-        expect.objectContaining({ description: "nope" }),
+        "Your benefit couldn’t be published",
+        expect.objectContaining({
+          description: expect.stringContaining("Confirm and Publish"),
+        }),
       ),
     );
     expect(mocks.state.completeStep).not.toHaveBeenCalled();
@@ -1047,8 +1071,10 @@ describe("NewBenefitsPage publish", () => {
 
     await waitFor(() =>
       expect(mocks.toastError).toHaveBeenCalledWith(
-        "Cannot complete benefits creation:",
-        expect.objectContaining({ description: "network" }),
+        "Couldn’t reach the server",
+        expect.objectContaining({
+          description: expect.stringContaining("Confirm and Publish"),
+        }),
       ),
     );
     expect(mocks.guardOptions.enabled).toBe(true);
@@ -1067,7 +1093,10 @@ describe("NewBenefitsPage publish", () => {
 
     await waitFor(() =>
       expect(mocks.toastError).toHaveBeenCalledWith(
-        "Plan ID missing. Cannot complete setup.",
+        "This benefit isn’t linked to a plan",
+        expect.objectContaining({
+          description: expect.stringContaining("Return to Step 1"),
+        }),
       ),
     );
     expect(mocks.saveBenefit).not.toHaveBeenCalled();
@@ -1734,8 +1763,10 @@ describe("NewBenefitsPage leave and cancel edge cases", () => {
 
     await waitFor(() =>
       expect(mocks.toastError).toHaveBeenCalledWith(
-        "Could not fully discard the benefit",
-        expect.objectContaining({ description: "snapshot failed" }),
+        "The benefit wasn’t fully discarded",
+        expect.objectContaining({
+          description: expect.stringContaining("Your local draft was cleared"),
+        }),
       ),
     );
     await waitFor(() => expect(mocks.guardOptions.enabled).toBe(false));
@@ -1834,7 +1865,7 @@ describe("NewBenefitsPage publish edge cases", () => {
     );
   });
 
-  it("uses a 5s error toast", async () => {
+  it("uses a long-lived error toast with actionable copy", async () => {
     const user = userEvent.setup();
     mocks.state.currentStep = 5;
     mocks.state.stepData = { step1: completeStep2() };
@@ -1848,8 +1879,11 @@ describe("NewBenefitsPage publish edge cases", () => {
 
     await waitFor(() =>
       expect(mocks.toastError).toHaveBeenCalledWith(
-        "Cannot complete benefits creation:",
-        expect.objectContaining({ description: "nope", duration: 5000 }),
+        "Your benefit couldn’t be published",
+        expect.objectContaining({
+          description: expect.stringContaining("Confirm and Publish"),
+          duration: 6000,
+        }),
       ),
     );
   });
@@ -1868,7 +1902,7 @@ describe("NewBenefitsPage publish edge cases", () => {
 
     await waitFor(() =>
       expect(mocks.toastError).toHaveBeenCalledWith(
-        "Cannot complete benefits creation:",
+        "Your benefit couldn’t be published",
         expect.anything(),
       ),
     );

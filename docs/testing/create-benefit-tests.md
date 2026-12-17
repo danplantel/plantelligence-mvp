@@ -6,9 +6,9 @@ It covers the page's orchestration around the wizard: deep-link hydration, step 
 
 ## Summary
 
-- **Unit tests:** 227 passing across 9 files.
-  - page shell/validation/publish: 104
-  - shared Step 1 (plan, category, messaging, contact): 21
+- **Unit tests:** 266 passing across 12 files.
+  - page shell/validation/publish: 105
+  - shared Step 1 (plan, category, messaging, contact, branding uploads): 23
   - shared Step 3 (contacts, collaborators): 23
   - shared Step 4 (documents): 24
   - shared Step 5 (footer disclosures): 19
@@ -16,16 +16,21 @@ It covers the page's orchestration around the wizard: deep-link hydration, step 
   - mobile preview frame: 2
   - `InviteCollaboratorDialog`: 19
   - Messaging seed copy (`lib/benefit-messaging-defaults.ts`): 11
+  - Benefits save status (`lib/benefits-save-status.ts`): 5
+  - Benefits error copy (`lib/benefits-errors.ts`): 21
+  - Benefits payload sanitization + R2 upload helpers (`lib/benefits-payload.ts`): 10
 - **Scoped scripts:** `pnpm test:create-benefit`, `pnpm test:create-benefit:watch`, `pnpm test:create-benefit:coverage`.
 - **E2E:** none dedicated; the page is not yet in a Playwright spec.
 - **Runner:** Vitest + React Testing Library + jsdom.
+
+**Save failures, upload size and toast placement.** Brand images are uploaded to R2 when they change (Step 1 / the Editor Panel) and `saveBenefit()` uploads any remaining inline data URLs before building its payload. `sanitizeBenefitsPayloadForSave()` strips the duplicate preview/original copies and enforces a 4 MB safety budget, while draft auto-save omits still-inline images so the previous saved asset stays untouched. Every failure is mapped through `lib/benefits-errors.ts` to an actionable title and next step (including a dedicated 413 message); SaveStatusToast uses the global Sonner toaster (`top: 5.75rem`), so Saving/autosave toasts sit about 20 px below the header in Create Benefit too.
 
 The page suite is mostly orchestration, so it mocks the wizard store, the five step screens, the wizard chrome, the three dialogs, the leave guard, `saveBenefit`, `purgeDraftBenefit`, `fetchProfileOnce`, and the comment surface. The four shared step suites then drive the real step components with their presentation children stubbed: they pin the plan/category gate and messaging writes (Step 1), the contact roster, cap and collaborators (Step 3 — contacts only; FAQs are answered by the hub's Quick Answers and are no longer edited here), the document load/merge/delete/edit/reorder contract (Step 4), and the per-category disclosure seeding, debounced saves and timer cleanup (Step 5). The invite dialog suite covers its scoped chips, domain suggestion, existing-collaborator search and every toast branch.
 
 ## Running these tests
 
 ```bash
-pnpm test:create-benefit           # the Create Benefit suite (227 tests)
+pnpm test:create-benefit           # the Create Benefit suite (266 tests)
 pnpm test:create-benefit:watch     # watch mode
 pnpm test:create-benefit:coverage  # suite + V8 coverage
 ```
@@ -65,12 +70,15 @@ Shared step and dialog suites (the real components, with presentation children s
 
 | #   | Suite                                                                     | Tests | Focus                                                                                          |
 | --- | ------------------------------------------------------------------------- | ----: | ---------------------------------------------------------------------------------------------- |
-| 16  | `components/wizard/benefits-steps/__tests__/step-1.test.tsx`              |    21 | Plan gate, picker/custom name, messaging seeds + saved-row title healing, signature, primary contact, section/mode gating |
+| 16  | `components/wizard/benefits-steps/__tests__/step-1.test.tsx`              |    23 | Plan gate, picker/custom name, messaging seeds + saved-row title healing, signature, primary contact, section/mode gating, R2 branding uploads |
 | 17  | `components/wizard/benefits-steps/__tests__/step-3.test.tsx`              |    23 | Contact roster/fallback, selection + cap, plan writes, collaborators and the contacts preview |
 | 18  | `components/wizard/benefits-steps/__tests__/step-4.test.tsx`              |    24 | Load + merge, the List tab's count, category-implied documents (no per-document category), language filters, upload, delete branches, inline edit, reorder, sort |
 | 19  | `components/wizard/benefits-steps/__tests__/step-5.test.tsx`              |    19 | Seed ladder, category mapping, inline debounce, apply-all, footer background, timer cleanup    |
 | 20  | `components/pages/benefits/__tests__/invite-collaborator-dialog.test.tsx` |    19 | Scope chips, reset, submit payload, suggestion/search, success/warning/error toasts            |
 | 21  | `lib/__tests__/benefit-messaging-defaults.test.ts`                        |    11 | Headline names the plan sponsor (never the advisor's firm); category-aware message; 35/450 caps |
+| 22  | `lib/__tests__/benefits-save-status.test.ts`                              |     5 | Shared save status: idle/saving/saved, structured error copy and unsubscribe cleanup          |
+| 23  | `lib/__tests__/benefits-errors.test.ts`                                   |    21 | Actionable save/publish/action copy, 413/network/HTTP mapping and payload size guard          |
+| 24  | `lib/__tests__/benefits-payload.test.ts`                                  |    10 | Duplicate image stripping, draft-mode inline omission, R2 upload fallback and heavy-field cleanup |
 
 ### Messaging defaults (Step 1 → Branding)
 
@@ -110,7 +118,7 @@ and the suite above pins its two rules:
 - canonicalizes `Custom` to `Company / Plan Sponsor` for comments
 - registers no surface without a plan or category
 - scrolls to the top when `currentStep` changes
-- reports the benefit's save state as toasts: quiet on arrival, "Saving…" in flight, and "All changes saved" when the step write lands
+- reports the benefit's save state as toasts: quiet on arrival, "Saving…" in flight, "All changes saved" when the step write lands, and the structured failure title/description when a save fails
 
 **Deep-link initialization**
 
@@ -149,7 +157,7 @@ and the suite above pins its two rules:
 - Cancel opens the **Discard this benefit?** dialog without purging
 - confirming purges the row only when `sessionCreatedBenefitRow` says this session created it
 - a pre-existing benefit is never purged
-- a failed purge reports **Could not fully discard the benefit** and still lets the advisor leave
+- a failed purge reports **The benefit wasn’t fully discarded** with a next step and still lets the advisor leave
 - no plan/category skips the purge entirely
 - the persisted draft is removed on every confirmed cancel
 

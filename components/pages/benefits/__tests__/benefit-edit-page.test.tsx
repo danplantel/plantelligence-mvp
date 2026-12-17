@@ -583,8 +583,11 @@ describe("BenefitEditPage autosave", () => {
     await waitFor(
       () =>
         expect(mocks.toastError).toHaveBeenCalledWith(
-          "Couldn’t save — your changes are kept",
-          expect.objectContaining({ duration: Infinity }),
+          "Your benefit wasn’t saved",
+          expect.objectContaining({
+            duration: Infinity,
+            description: expect.stringContaining("Your edits are still here"),
+          }),
         ),
       { timeout: 3000 },
     );
@@ -601,8 +604,11 @@ describe("BenefitEditPage autosave", () => {
     await waitFor(
       () =>
         expect(mocks.toastError).toHaveBeenCalledWith(
-          "Couldn’t save — your changes are kept",
-          expect.objectContaining({ duration: Infinity }),
+          "Couldn’t reach the server",
+          expect.objectContaining({
+            duration: Infinity,
+            description: expect.stringContaining("Check your internet connection"),
+          }),
         ),
       { timeout: 3000 },
     );
@@ -789,8 +795,10 @@ describe("BenefitEditPage delete", () => {
 
     await waitFor(() =>
       expect(mocks.toastError).toHaveBeenCalledWith(
-        "Could not delete the benefit",
-        expect.objectContaining({ description: "delete failed" }),
+        "Couldn’t delete the benefit",
+        expect.objectContaining({
+          description: expect.stringContaining("Nothing was deleted yet"),
+        }),
       ),
     );
     expect(mocks.push).not.toHaveBeenCalled();

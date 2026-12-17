@@ -22,6 +22,14 @@ import {
   finishBenefitsSave,
 } from "@/lib/benefits-save-status";
 import {
+  BenefitsActionError,
+  benefitsActionErrorFromResponse,
+  benefitsTooLargeError,
+  describeBenefitsActionError,
+  isBenefitsPayloadTooLarge,
+} from "@/lib/benefits-errors";
+import { sanitizeBenefitsPayloadForSave } from "@/lib/benefits-payload";
+import {
   Disclaimer,
   DisclaimersData,
   PortalDisclaimerCategory,
@@ -634,18 +642,28 @@ export function BenefitsStep5() {
       const brandImages = step1Data?.brandImages;
       try {
         beginBenefitsSave();
+        const payload = sanitizeBenefitsPayloadForSave({
+          disclaimers: disclaimersData,
+          // Persist brand images so the header background (uploaded in Step 2 Editor Panel)
+          // appears on the live Benefit Hub pages
+          ...(brandImages ? { brandImages } : {}),
+        });
+        const body = JSON.stringify(payload);
+        if (isBenefitsPayloadTooLarge(body)) throw benefitsTooLargeError();
         const response = await fetch(`/api/clients/${planId}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            disclaimers: disclaimersData,
-            // Persist brand images so the header background (uploaded in Step 2 Editor Panel)
-            // appears on the live Benefit Hub pages
-            ...(brandImages ? { brandImages } : {}),
-          }),
+          body,
         });
         if (!response.ok) {
-          throw new Error(`Could not save the disclosure (${response.status})`);
+          const detail = await response
+            .json()
+            .then((value: any) => value?.error)
+            .catch(() => null);
+          throw benefitsActionErrorFromResponse({
+            status: response.status,
+            error: typeof detail === "string" ? detail : undefined,
+          });
         }
         // The record just changed — drop the cached row so a later reader can't be
         // handed the pre-write copy.
@@ -660,9 +678,15 @@ export function BenefitsStep5() {
         }
         finishBenefitsSave();
       } catch (err) {
-        failBenefitsSave(
-          err instanceof Error ? err.message : "Could not save the disclosure.",
-        );
+        const copy =
+          err instanceof BenefitsActionError
+            ? { title: err.title, description: err.description }
+            : describeBenefitsActionError(err, {
+                title: "Your disclosure wasn’t saved",
+                description:
+                  "Your edit is still on screen. Check your connection, then try again.",
+              });
+        failBenefitsSave(copy);
         console.error("Failed to persist disclaimer to plan:", err);
       }
     },
@@ -830,22 +854,37 @@ export function BenefitsStep5() {
       };
       try {
         beginBenefitsSave();
+        const body = JSON.stringify(
+          sanitizeBenefitsPayloadForSave({ disclaimers: disclaimersData }),
+        );
+        if (isBenefitsPayloadTooLarge(body)) throw benefitsTooLargeError();
         const response = await fetch(`/api/clients/${planId}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ disclaimers: disclaimersData }),
+          body,
         });
         if (!response.ok) {
-          throw new Error(`Could not save the footer colour (${response.status})`);
+          const detail = await response
+            .json()
+            .then((value: any) => value?.error)
+            .catch(() => null);
+          throw benefitsActionErrorFromResponse({
+            status: response.status,
+            error: typeof detail === "string" ? detail : undefined,
+          });
         }
         invalidateClientCache(planId);
         finishBenefitsSave();
       } catch (err) {
-        failBenefitsSave(
-          err instanceof Error
-            ? err.message
-            : "Could not save the footer colour.",
-        );
+        const copy =
+          err instanceof BenefitsActionError
+            ? { title: err.title, description: err.description }
+            : describeBenefitsActionError(err, {
+                title: "Your footer colour wasn’t saved",
+                description:
+                  "Your selection is still on screen. Check your connection, then try again.",
+              });
+        failBenefitsSave(copy);
         console.error("Failed to persist footer background:", err);
       }
     },

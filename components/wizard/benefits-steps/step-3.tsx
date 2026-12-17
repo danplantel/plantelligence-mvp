@@ -48,6 +48,11 @@ import { InviteCollaboratorDialog } from "@/components/pages/benefits/invite-col
 // Key Contacts surfaces render, so this roster cannot drift from them.
 import { ContactCard } from "@/components/contacts/contact-card";
 import { toast } from "sonner";
+import {
+  BenefitsActionError,
+  benefitsActionErrorFromResponse,
+  describeBenefitsActionError,
+} from "@/lib/benefits-errors";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { BenefitContactDialog } from "./benefit-contact-dialog";
 import { GiveTeamSeatDialog } from "./give-team-seat-dialog";
@@ -696,9 +701,10 @@ export function BenefitsStep3({
       });
       const result = await res.json().catch(() => null);
       if (!res.ok || !result?.success) {
-        throw new Error(
-          result?.error || `Failed to delete contact (${res.status})`,
-        );
+        throw benefitsActionErrorFromResponse({
+          status: res.status,
+          error: result?.error,
+        });
       }
 
       // The plan row changed — the shared cache must not serve the old copy.
@@ -741,9 +747,13 @@ export function BenefitsStep3({
 
       toast.success("Contact removed from this plan");
     } catch (error: any) {
-      toast.error("Could not delete the contact", {
-        description: error?.message,
-      });
+      const fallback = {
+        title: "Couldn’t delete the contact",
+        description:
+          "The contact is still on this plan. Check your connection, then try again.",
+      };
+      const mapped = describeBenefitsActionError(error, fallback);
+      toast.error(fallback.title, { description: mapped.description });
     } finally {
       setIsDeletingContact(false);
     }
@@ -770,7 +780,11 @@ export function BenefitsStep3({
         const body = (await response.json().catch(() => ({}))) as {
           error?: string;
         };
-        toast.error(body.error ?? "Could not remove the collaborator");
+        toast.error("Couldn’t remove the collaborator", {
+          description:
+            body.error ||
+            "Their access is unchanged. Check your connection, then try again.",
+        });
         return;
       }
       toast.success(`${person.name} was removed from this plan.`);
@@ -780,7 +794,10 @@ export function BenefitsStep3({
       );
       setCollaboratorsRefreshKey((key) => key + 1);
     } catch {
-      toast.error("Could not remove the collaborator");
+      toast.error("Couldn’t remove the collaborator", {
+        description:
+          "Their access is unchanged. Check your connection, then try again.",
+      });
     } finally {
       setIsDeletingCollaborator(false);
     }
@@ -816,7 +833,11 @@ export function BenefitsStep3({
         member?: { expiresInDays?: number; refreshedWindow?: boolean };
       };
       if (!response.ok) {
-        toast.error(body.error ?? "Could not resend the invitation");
+        toast.error("Couldn’t resend the invitation", {
+          description:
+            body.error ||
+            "The existing invitation is unchanged. Check your connection, then try again.",
+        });
         return;
       }
       // The days the emailed link actually has left, which is not always fourteen: a resend of an
@@ -837,14 +858,17 @@ export function BenefitsStep3({
         // Same refresh the invite and the removal use, so the card's expiry line re-reads.
         setCollaboratorsRefreshKey((key) => key + 1);
       } else {
-        toast.warning(
-          body.emailError
-            ? `Could not send the invitation: ${body.emailError}`
-            : "The invitation was not sent.",
-        );
+        toast.warning("Invitation re-sent, but the email couldn’t be delivered", {
+          description:
+            body.emailError ||
+            "Share the invite link manually or try resending it.",
+        });
       }
     } catch {
-      toast.error("Could not resend the invitation");
+      toast.error("Couldn’t resend the invitation", {
+        description:
+          "The existing invitation is unchanged. Check your connection, then try again.",
+      });
     } finally {
       setResendingProfileId(null);
     }
@@ -879,7 +903,11 @@ export function BenefitsStep3({
         error?: string;
       };
       if (!response.ok) {
-        toast.error(body.error ?? "Could not confirm the deletion");
+        toast.error("Couldn’t confirm the deletion", {
+          description:
+            body.error ||
+            "The account is unchanged. Check your connection, then try again.",
+        });
         return;
       }
       toast.success(`${person.name} was removed from your organization.`);
@@ -889,7 +917,10 @@ export function BenefitsStep3({
       );
       setCollaboratorsRefreshKey((key) => key + 1);
     } catch {
-      toast.error("Could not confirm the deletion");
+      toast.error("Couldn’t confirm the deletion", {
+        description:
+          "The account is unchanged. Check your connection, then try again.",
+      });
     } finally {
       setIsConfirmingSelfDeletion(false);
     }
@@ -905,7 +936,13 @@ export function BenefitsStep3({
    */
   const handleContactSubmitted = async (updated: KeyContact) => {
     const planId = step1Data?.planId;
-    if (!planId) throw new Error("No plan selected");
+    if (!planId) {
+      throw new BenefitsActionError({
+        title: "This contact isn’t linked to a plan",
+        description:
+          "Select a plan in Step 1, then save the contact again.",
+      });
+    }
 
     const nextContacts = localContacts.map((c) =>
       String(c?.id) === String(updated.id) ? updated : c,
@@ -918,9 +955,10 @@ export function BenefitsStep3({
     });
     const result = await res.json().catch(() => null);
     if (!res.ok || !result?.success) {
-      throw new Error(
-        result?.error || `Failed to save the contact (${res.status})`,
-      );
+      throw benefitsActionErrorFromResponse({
+        status: res.status,
+        error: result?.error,
+      });
     }
 
     // The plan row changed — the shared cache must not serve the old copy.
@@ -952,7 +990,13 @@ export function BenefitsStep3({
    */
   const handleContactCreated = async (created: KeyContact) => {
     const planId = step1Data?.planId;
-    if (!planId) throw new Error("No plan selected");
+    if (!planId) {
+      throw new BenefitsActionError({
+        title: "This contact isn’t linked to a plan",
+        description:
+          "Select a plan in Step 1, then save the contact again.",
+      });
+    }
 
     const nextContacts = [...localContacts, created];
 
@@ -963,9 +1007,10 @@ export function BenefitsStep3({
     });
     const result = await res.json().catch(() => null);
     if (!res.ok || !result?.success) {
-      throw new Error(
-        result?.error || `Failed to add the contact (${res.status})`,
-      );
+      throw benefitsActionErrorFromResponse({
+        status: res.status,
+        error: result?.error,
+      });
     }
 
     // The plan row changed — the shared cache must not serve the old copy.

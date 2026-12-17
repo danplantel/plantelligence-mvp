@@ -6,17 +6,18 @@ The route is deliberately small. It decides between the restricted notice, a loa
 
 ## Summary
 
-- **Unit tests:** 295 passing across 17 files.
+- **Unit tests:** 339 passing across 21 files.
   - route gate: 26
-  - editor: 42
+  - editor: 43
   - Preview tab (`EditBenefitPreviewSection`): 17
-  - shared Step 1: 20
+  - shared Step 1: 23
   - shared Step 3 (Contacts tab): 23
-  - shared Step 4 (Documents tab): 23
-  - shared Step 5 (Disclaimers tab): 19
+  - shared Step 4 (Documents tab): 24
+  - shared Step 5 (Disclaimers tab): 19 + disclosure editor 4
   - `InviteCollaboratorDialog`: 19
   - benefit-category API: 21
-  - Editing Panel sections (Account Access, card layout, Quick Answers board): 13 + 14 + 9
+  - Editing Panel sections (Account Access, card layout, Quick Answers board): 20 + 14 + 9
+  - Mobile preview frame: 2
   - Key Contact Image card: 5
   - Quick Answers board / assistant plan reads (`lib/topics`): 20 + 5 + 7
   - Messaging seed copy (`lib/benefit-messaging-defaults.ts`): 11
@@ -24,15 +25,17 @@ The route is deliberately small. It decides between the restricted notice, a loa
 - **Runner:** Vitest + React Testing Library + jsdom.
 - **Scoped scripts:** `pnpm test:edit-benefit`, `pnpm test:edit-benefit:watch`, `pnpm test:edit-benefit:coverage`.
 
+**Save failures, upload size and toast placement.** Brand images are uploaded to R2 when they change (Step 1 / the Editor Panel) and `saveBenefit()` uploads any remaining inline data URLs before building its payload. `sanitizeBenefitsPayloadForSave()` strips duplicate preview/original copies and enforces a 4 MB safety budget, while draft auto-save omits still-inline images so the previous saved asset stays untouched. `describeBenefitsActionError` / `BENEFITS_GENERIC_SAVE_ERROR` give Edit Benefit's autosave a structured title + description (including the 413 instruction), and SaveStatusToast uses the global Sonner toaster (`top: 5.75rem`), so Saving/autosave toasts sit about 20 px below the header here too.
+
 ## Running these tests
 
 ```bash
-pnpm test:edit-benefit           # route + editor + preview + steps + API (295 tests)
+pnpm test:edit-benefit           # route + editor + preview + steps + API (339 tests)
 pnpm test:edit-benefit:watch     # watch mode
 pnpm test:edit-benefit:coverage  # suite + V8 coverage
 ```
 
-These are backed by [`config/vitest/vitest.edit-benefit.config.mts`](../../config/vitest/vitest.edit-benefit.config.mts) and [`scripts/tests/run-edit-benefit-tests.mjs`](../../scripts/tests/run-edit-benefit-tests.mjs), which list the seventeen suites explicitly so the command cannot pick up unrelated tests.
+These are backed by [`config/vitest/vitest.edit-benefit.config.mts`](../../config/vitest/vitest.edit-benefit.config.mts) and [`scripts/tests/run-edit-benefit-tests.mjs`](../../scripts/tests/run-edit-benefit-tests.mjs), which list the twenty-one suites explicitly so the command cannot pick up unrelated tests.
 
 All tests:
 
@@ -47,16 +50,16 @@ pnpm test:coverage
 | #   | Suite                                                                       | Tests | Focus                                                                              |
 | --- | --------------------------------------------------------------------------- | ----: | ---------------------------------------------------------------------------------- |
 | 1   | `app/(dashboard)/edit-benefit/[planId]/[category]/__tests__/page.test.tsx`  |    26 | Params, slug decoding, access lookup, loading/denied/allowed, extra gate cases     |
-| 2   | `components/pages/benefits/__tests__/benefit-edit-page.test.tsx`            |    42 | Hydration/chrome, tabs, Custom name, save, delete, portal link, preview layout     |
+| 2   | `components/pages/benefits/__tests__/benefit-edit-page.test.tsx`            |    43 | Hydration/chrome, tabs, Custom name, save, delete, portal link, preview layout     |
 | 3   | `components/pages/benefits/__tests__/edit-benefit-preview-section.test.tsx` |    17 | Editor auto-open/toggle, header events, desktop/mobile, plan fallback, typography  |
-| 4   | `components/wizard/benefits-steps/__tests__/step-1.test.tsx`                |    20 | Plan gate, edit-mode picker hiding, messaging seeds, signature, primary contact    |
+| 4   | `components/wizard/benefits-steps/__tests__/step-1.test.tsx`                |    23 | Plan gate, edit-mode picker hiding, messaging seeds, signature, primary contact, R2 branding uploads |
 | 5   | `components/wizard/benefits-steps/__tests__/step-3.test.tsx`                |    23 | Contact roster/cap/writes, collaborators, the contacts preview                     |
 | 6   | `components/wizard/benefits-steps/__tests__/step-4.test.tsx`                |    24 | Document load/merge, the List tab's count, category-implied documents (no per-document category), filters, upload, delete branches, inline edit, reorder, sort |
 | 7   | `components/wizard/benefits-steps/__tests__/step-5.test.tsx`                |    19 | Disclosure seeding, category mapping, debounced saves, apply-all, timer cleanup    |
 | 8   | `components/pages/benefits/__tests__/invite-collaborator-dialog.test.tsx`   |    19 | Scope chips, submit payload, domain suggestion, existing search, toast branches    |
 | 9   | `app/api/clients/[id]/benefits/[category]/__tests__/route.test.ts`          |    21 | GET/PUT/DELETE auth, updateOnly, R2 signing, soft-disable, purge, dual-write, 500s |
 | 10  | `components/wizard/shared/__tests__/key-contact-image-card.test.tsx`        |     5 | Key Contact Image: headshot shown while empty, chosen image, Remove, gallery pick |
-| 11  | `components/wizard/benefits-steps/__tests__/benefits-editor-panel.test.tsx` |    13 | Section 6 Account Access fields, portal header button, video / default-image controls |
+| 11  | `components/wizard/benefits-steps/__tests__/benefits-editor-panel.test.tsx` |    20 | Section 6 Account Access fields, portal header button, video / default-image controls |
 | 12  | `components/wizard/benefits-steps/__tests__/help-card-layout-editor.test.tsx` |  14 | Section 4 card layout: reorder, single primary, left/right edge                    |
 | 13  | `components/wizard/benefits-steps/__tests__/quick-answers-builder.test.tsx` |     9 | Quick Answers board: hidden topics, Featured capacity, demote-on-promote writes    |
 | 14  | `lib/topics/__tests__/board.test.ts`                                        |    20 | The board write plan: a demoted card returns to the section it came from           |
