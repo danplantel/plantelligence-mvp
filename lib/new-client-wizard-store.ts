@@ -29,6 +29,7 @@ import {
   wizardActionErrorFromResponse,
   wizardTooLargeError,
 } from "./new-client-wizard-errors";
+import { sanitizeWizardStepDataForSave } from "./new-client-wizard-payload";
 
 type CompanyBasicsSubStep = "branding" | "welcomeMission";
 
@@ -1630,7 +1631,7 @@ export const useNewClientWizardStore = create<NewClientWizardState>()(
           // Save all current step data to server as draft using the new API
           const postSaveDraft = () => {
             const body = JSON.stringify({
-              stepData: cleanedStepData,
+              stepData: sanitizeWizardStepDataForSave(cleanedStepData),
               currentStep,
               clientId: (get() as any).draftClientId,
             });
@@ -2067,7 +2068,7 @@ export const useNewClientWizardStore = create<NewClientWizardState>()(
                 headers: {
                   "Content-Type": "application/json",
                 },
-                body: JSON.stringify(data),
+                body: JSON.stringify(sanitizeWizardStepDataForSave(data)),
               },
             );
 

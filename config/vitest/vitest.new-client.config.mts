@@ -21,6 +21,8 @@ const newClientTests = [
   "lib/__tests__/new-client-wizard-validation-v2.test.ts",
   // Friendly save/publish error copy (413, network, auth, server)
   "lib/__tests__/new-client-wizard-errors.test.ts",
+  // Save payload sanitisation (duplicate image copies, 413 prevention)
+  "lib/__tests__/new-client-wizard-payload.test.ts",
   // Store internals (serializer, transition flag, saveAsDraft)
   "lib/__tests__/new-client-wizard-store.test.ts",
   // Wizard chrome (footer bar, gates, validation UX, duplicate dialog)

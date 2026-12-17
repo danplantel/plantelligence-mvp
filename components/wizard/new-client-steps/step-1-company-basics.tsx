@@ -670,7 +670,24 @@ export function NewClientStep1({
   };
 
   const handleBrandImagesChange = async (brandImages: BrandImagesData) => {
-    if (!draftClientId) {
+    // Uploads need a draft client id to build their R2 key. If the first draft
+    // save hasn't happened yet (e.g. an image is uploaded before the autosave
+    // beat), create the draft now rather than leaving a large base64 image in
+    // the save-draft payload.
+    let clientId: string | undefined = draftClientId;
+    if (!clientId) {
+      try {
+        const saved = await saveAsDraft({ showDuplicatePlanDialog: false });
+        clientId =
+          (saved as { clientId?: string } | null)?.clientId ||
+          useNewClientWizardStore.getState().draftClientId ||
+          undefined;
+      } catch {
+        clientId =
+          useNewClientWizardStore.getState().draftClientId || undefined;
+      }
+    }
+    if (!clientId) {
       updateField("brandImages", brandImages);
       return;
     }
@@ -698,7 +715,7 @@ export function NewClientStep1({
           const r2Key = await uploadBrandingToR2({
             dataUrlOrFile: img.url,
             fileName: img.fileName || `${r2Slot}.png`,
-            clientId: draftClientId,
+            clientId,
             slot: r2Slot,
           });
           if (r2Key) {

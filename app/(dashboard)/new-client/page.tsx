@@ -24,6 +24,7 @@ import {
   isWizardPayloadTooLarge,
   type WizardErrorCopy,
 } from "@/lib/new-client-wizard-errors";
+import { sanitizeWizardStepDataForSave } from "@/lib/new-client-wizard-payload";
 import {
   NewClientStep1,
   NewClientStep2,
@@ -583,7 +584,7 @@ export default function NewClientPage() {
           }
 
           const body = JSON.stringify({
-            stepData: state.stepData,
+            stepData: sanitizeWizardStepDataForSave(state.stepData),
             currentStep: state.currentStep,
             clientId: state.draftClientId || undefined,
           });

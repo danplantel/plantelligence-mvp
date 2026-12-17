@@ -287,7 +287,7 @@ describe("saveAsDraft", () => {
     ).rejects.toThrow(/images in this plan exceed.*4 MB.*Hero Banner Image/i);
   });
 
-  it("stops an oversized payload before it reaches the server", async () => {
+  it("strips oversized inline image data before posting so the draft still saves", async () => {
     // A little over the 4 MB byte limit in a single active-step logo.
     useNewClientWizardStore.setState({
       currentStep: 1,
@@ -298,11 +298,46 @@ describe("saveAsDraft", () => {
         },
       } as any,
     });
+    mocks.fetch.mockResolvedValue(fakeResponse(200, { success: true }));
 
-    await expect(
-      useNewClientWizardStore.getState().saveAsDraft(),
-    ).rejects.toThrow(/replace or remove the largest image/i);
-    expect(mocks.fetch).not.toHaveBeenCalled();
+    await useNewClientWizardStore.getState().saveAsDraft();
+
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+    const body = lastSaveBody();
+    expect(body.stepData.companyBasics.companyName).toBe("Acme");
+    expect(body.stepData.companyBasics.companyLogo.url).toBe("");
+    expect(JSON.stringify(body).length).toBeLessThan(4_000_000);
+  });
+
+  it("drops duplicate preview/original image copies from a 949 KB Hero Banner save", async () => {
+    const base64Copy = `data:image/jpeg;base64,${"A".repeat(1_300_000)}`;
+    useNewClientWizardStore.setState({
+      currentStep: 1,
+      stepData: {
+        companyBasics: {
+          companyName: "Ayres Hotel",
+          brandImages: {
+            header: {
+              url: "org/plan-1/branding/background/hero.jpg",
+              previewUrl: base64Copy,
+              originalUrl: base64Copy,
+              cropData: { originalImage: base64Copy },
+              fileName: "Ayres-Hotel-Featured-Image.jpg",
+            },
+          },
+        },
+      } as any,
+    });
+    mocks.fetch.mockResolvedValue(fakeResponse(200, { success: true }));
+
+    await useNewClientWizardStore.getState().saveAsDraft();
+
+    const header = lastSaveBody().stepData.companyBasics.brandImages.header;
+    expect(header.url).toBe("org/plan-1/branding/background/hero.jpg");
+    expect(header.previewUrl).toBeUndefined();
+    expect(header.originalUrl).toBeUndefined();
+    expect(header.cropData.originalImage).toBeUndefined();
+    expect(JSON.stringify(lastSaveBody()).length).toBeLessThan(200_000);
   });
 
   it("throws actionable copy when success:false has no duplicate code", async () => {
