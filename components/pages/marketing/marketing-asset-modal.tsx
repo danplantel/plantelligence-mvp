@@ -4694,7 +4694,10 @@ function PreviewPane({
           ref={flyerFrameRef}
           data-testid="flyer-preview-frame"
           className={cn(
-            "relative w-full",
+            "relative",
+            expanded
+              ? "mx-auto w-[92vw] max-w-[860px]"
+              : "w-full",
             onFlyerFieldClick &&
               "[&_[data-flyer-field]]:cursor-pointer [&_[data-flyer-field]]:transition-opacity [&_[data-flyer-field]]:hover:opacity-80",
           )}
@@ -4731,7 +4734,7 @@ function PreviewPane({
           <FlyerPreview
             className={
               expanded
-                ? "w-full h-auto max-w-[620px] rounded-xl shadow-sm border"
+                ? "block w-full h-auto rounded-xl shadow-sm border"
                 : undefined
             }
             headline={headline}

@@ -67,9 +67,11 @@ vi.mock("../flyer-templates", () => ({
     bodyColor,
     contactPhone,
     contactEmail,
+    className,
   }: any) => (
     <div
       data-testid="flyer-preview"
+      className={className}
       data-language={flyerLanguage}
       data-bg={bgColor}
       data-accent={accentColor}
@@ -2139,6 +2141,16 @@ describe("MarketingAssetModal", () => {
     expect(
       screen.getByRole("button", { name: "Exit full view" }),
     ).toHaveAttribute("aria-pressed", "true");
+
+    // Full view centres the flyer and enlarges it beyond the old 620px cap.
+    const frame = await screen.findByTestId("flyer-preview-frame");
+    expect(frame.className).toContain("mx-auto");
+    expect(frame.className).toContain("w-[92vw]");
+    expect(frame.className).toContain("max-w-[860px]");
+    const preview = screen.getByTestId("flyer-preview");
+    expect(preview.className).toContain("block");
+    expect(preview.className).toContain("w-full");
+    expect(preview.className).not.toContain("max-w-[620px]");
 
     await user.click(screen.getByRole("button", { name: "Exit full view" }));
     expect(document.querySelector("#headline")).not.toBeNull();
