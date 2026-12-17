@@ -91,6 +91,8 @@ export function buildFlyerPreviewProps(
       typeof data.flyerShowQrLink === "boolean"
         ? data.flyerShowQrLink
         : undefined,
+    scanText:
+      typeof data.flyerScanText === "string" ? data.flyerScanText : undefined,
     // Older flyers pre-date the Color toggles; leaving them undefined keeps the
     // templates' original accent treatment.
     headlineColor:

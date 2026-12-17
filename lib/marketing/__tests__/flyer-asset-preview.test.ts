@@ -108,6 +108,14 @@ describe("buildFlyerPreviewProps", () => {
     expect(buildFlyerPreviewProps({ data: {} }).showQrLink).toBeUndefined();
   });
 
+  it("maps the saved QR footer scan text", () => {
+    expect(
+      buildFlyerPreviewProps({ data: { flyerScanText: "Tap to enroll" } })
+        .scanText,
+    ).toBe("Tap to enroll");
+    expect(buildFlyerPreviewProps({ data: {} }).scanText).toBeUndefined();
+  });
+
   it("ignores malformed data instead of throwing", () => {
     const props = buildFlyerPreviewProps({
       headline: "Hi",

@@ -547,6 +547,12 @@ function MarketingAssetListAccordionItem({
                                 typeof d.flyerShowQrLink === "boolean"
                                   ? d.flyerShowQrLink
                                   : undefined,
+                              // Advisor-edited QR footer scan text; omitted on
+                              // older flyers so the template copy stays.
+                              scanText:
+                                typeof d.flyerScanText === "string"
+                                  ? d.flyerScanText
+                                  : undefined,
                               // Resolved when a brand theme was chosen; undefined
                               // on Light/Dark, which keep the template's gold.
                               accentColor: (d.flyerAccent as string) || undefined,

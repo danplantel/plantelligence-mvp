@@ -31,6 +31,7 @@ export type FlyerEditableField =
   | "body"
   | "contactPhone"
   | "contactEmail"
+  | "scanText"
   | "qrLink"
   | "headerImage"
   | "headerLogos"
@@ -124,6 +125,8 @@ export interface FlyerPreviewProps {
   showHelpLine?: boolean;
   /** Prints the QR code's destination URL on the footer band (defaults true). */
   showQrLink?: boolean;
+  /** Overrides the large scan call-to-action in the QR footer. */
+  scanText?: string;
   /** Focal point (percentage) for the custom header image — centered by default. */
   flyerImagePosition?: FlyerImagePosition;
   /** Natural width of the custom flyer image (px). Required for accurate positioning. */
@@ -931,6 +934,7 @@ function QRFooter({
   flyerLanguage = "en",
   scanLine1,
   scanLine2,
+  scanText,
   contactLine,
   contactPhone,
   contactEmail,
@@ -949,6 +953,8 @@ function QRFooter({
   flyerLanguage?: "en" | "es";
   /** Prints the help-line badge (the other language) on the contact row. */
   showHelpLine?: boolean;
+  /** Advisor-editable large scan text; falls back to the template's copy when empty. */
+  scanText?: string;
   scanLine1?: string;
   scanLine2?: string;
   contactLine?: string;
@@ -985,8 +991,16 @@ function QRFooter({
    */
   const urlColor = readableInk(accentColor, barFill, 3);
 
-  const line1 = scanLine1 ?? (isSpanish ? "Escanee para explorar" : "Scan to explore");
-  const line2 = scanLine2 ?? (isSpanish ? "su Centro de Beneficios." : "your Benefits Hub.");
+  const customScanText = (scanText ?? "").trim();
+  const line1 =
+    customScanText ||
+    scanLine1 ||
+    (isSpanish ? "Escanee para explorar" : "Scan to explore");
+  // A custom single-line scan message replaces the template's second line too,
+  // so the designed subtitle ("your Benefits Hub.") is never appended to it.
+  const line2 = customScanText
+    ? ""
+    : (scanLine2 ?? (isSpanish ? "su Centro de Beneficios." : "your Benefits Hub."));
   const phone = contactPhone === undefined ? null : contactPhone.trim();
   const email = (contactEmail ?? "").trim();
   // Undefined phone keeps the template's default number; "" clears it. The
@@ -1039,46 +1053,11 @@ function QRFooter({
   const qrX = 75;
   const qrY = footerY + (footerH - qrSize) / 2;
 
-  // Compact layout drops straight from the scan line to the contact + pill;
-  // the rich layout keeps the original URL/rule/contact stack used by
-  // TopicalTemplate1. A compact footer that also names its QR destination
-  // tucks that line between the scan copy and the contact.
+  // Measure the footer's copy stack (scan text, optional QR URL, optional rule,
+  // contact block, optional pill) and vertically centre it in the band. The
+  // stack changes height with the text and toggles, so a one-line scan message
+  // never leaves a dead strip below it.
   const hasCompactUrl = !!compactUrlLine && !rich;
-  const line1Y = footerY + (rich ? 46 : hasCompactUrl ? 28 : 38);
-  const line2Y = footerY + 80;
-  const urlY = footerY + 110;
-  const ruleY = footerY + 123;
-  const compactUrlY = footerY + 54;
-  // A second contact line (the email under the phone) needs 16px, so in the
-  // tight rich footer the block moves up just enough to stay inside the band.
-  const hasTwoContactLines = contactLines.length > 1;
-  // Without the URL/rule block the contact rows close the gap so the footer
-  // stays balanced instead of leaving an empty strip through the middle.
-  const contactY =
-    footerY +
-    (rich
-      ? hasUrl
-        ? hasTwoContactLines
-          ? 141
-          : 153
-        : hasTwoContactLines
-          ? 114
-          : 124
-      : hasCompactUrl
-        ? 88
-        : 72);
-  const pillY =
-    footerY + (rich ? (hasUrl ? 172 : 148) : hasCompactUrl ? 102 : 82);
-  const pillW = pillLabel ? 42 + pillLabel.length * 7.6 + 14 : 0;
-
-  /**
-   * Fit the scan copy into the column beside the QR card.
-   *
-   * It is the longest free text on the flyer, and the Spanish defaults ("Escanee
-   * para reservar su lugar.") run past the right edge at 26–29px. The copy wraps
-   * onto a second line when the band has room for it, and steps its size down
-   * when it does not — so it can never leave the band either way.
-   */
   const copyX = 232;
   const copyWidth = 612 - copyX - 24;
   const lineGap = (font: number) => Math.round(font * 1.06);
@@ -1102,25 +1081,87 @@ function QRFooter({
     return { font, lines: wrapCopy(text, font).slice(0, 2), gap: lineGap(font) };
   };
 
-  // A wrapped scan line pushes the rows under it down — but only as far as the
-  // band's bottom edge allows, so the copy never leaves the band.
-  const bandBottom = footerY + footerH - 8;
-  const lastRow = pillLabel
-    ? pillY + 30
-    : contactY + (hasTwoContactLines ? 16 : 0);
-  const wrapBudget = Math.max(0, bandBottom - lastRow - 6);
-  const line1Fit = fitCopy(line1, rich ? 29 : 26, wrapBudget);
-  const line1Extra = (line1Fit.lines.length - 1) * line1Fit.gap;
-  const line2Fit = fitCopy(line2, 29, Math.max(0, urlY - line2Y - 8));
-  const line2Extra = hasLine2 ? (line2Fit.lines.length - 1) * line2Fit.gap : 0;
-  const push = line1Extra + line2Extra;
+  const paddingY = 8;
+  const gapLine2 = 4;
+  const gapScanUrl = rich ? 10 : 8;
+  const gapUrlRule = 6;
+  const gapToContact = rich ? 16 : 14;
+  const gapToPill = 12;
+  const urlBlockH = hasCompactUrl ? 15 : hasUrl ? 16 : 0;
+  const ruleBlockH = showRule && hasUrl ? 3 : 0;
+  const contactBlockH = contactLines.length
+    ? 13 + (contactLines.length - 1) * 16
+    : 0;
+  const pillBlockH = pillLabel ? 30 : 0;
 
-  // Rows below the scan copy, shifted by whatever the copy wrapped into.
-  const compactUrlRowY = compactUrlY + line1Extra;
-  const urlRowY = urlY + push;
-  const ruleRowY = ruleY + push;
-  const contactRowY = contactY + push;
-  const pillRowY = pillY + push;
+  let fixedH = 0;
+  if (urlBlockH) fixedH += gapScanUrl + urlBlockH;
+  if (ruleBlockH) fixedH += gapUrlRule + ruleBlockH;
+  if (contactBlockH) fixedH += gapToContact + contactBlockH;
+  if (pillBlockH) fixedH += gapToPill + pillBlockH;
+  if (hasLine2) fixedH += gapLine2;
+
+  const scanSpace = Math.max(0, footerH - paddingY * 2 - fixedH);
+  const line1StartFont = rich ? 29 : 26;
+  const line1Fit = fitCopy(
+    line1,
+    line1StartFont,
+    Math.max(0, scanSpace - line1StartFont - (hasLine2 ? 29 : 0)),
+  );
+  const line1H = (line1Fit.lines.length - 1) * line1Fit.gap + line1Fit.font;
+  const line2Fit = hasLine2
+    ? fitCopy(line2, 29, Math.max(0, scanSpace - line1H - 29))
+    : { font: 29, lines: [] as string[], gap: lineGap(29) };
+  const line2H = hasLine2
+    ? (line2Fit.lines.length - 1) * line2Fit.gap + line2Fit.font
+    : 0;
+
+  let stackCursor = 0;
+  const line1BlockTop = stackCursor;
+  stackCursor += line1H;
+  let line2BlockTop = stackCursor;
+  if (hasLine2) {
+    stackCursor += gapLine2;
+    line2BlockTop = stackCursor;
+    stackCursor += line2H;
+  }
+  let urlBlockTop = stackCursor;
+  if (urlBlockH) {
+    stackCursor += gapScanUrl;
+    urlBlockTop = stackCursor;
+    stackCursor += urlBlockH;
+  }
+  let ruleBlockTop = stackCursor;
+  if (ruleBlockH) {
+    stackCursor += gapUrlRule;
+    ruleBlockTop = stackCursor;
+    stackCursor += ruleBlockH;
+  }
+  let contactBlockTop = stackCursor;
+  if (contactBlockH) {
+    stackCursor += gapToContact;
+    contactBlockTop = stackCursor;
+    stackCursor += contactBlockH;
+  }
+  let pillBlockTop = stackCursor;
+  if (pillBlockH) {
+    stackCursor += gapToPill;
+    pillBlockTop = stackCursor;
+    stackCursor += pillBlockH;
+  }
+  const stackH = stackCursor;
+  const stackTop = footerY + Math.max(paddingY, (footerH - stackH) / 2);
+
+  const line1Y = stackTop + line1BlockTop + line1Fit.font * 0.8;
+  const line2Y = stackTop + line2BlockTop + line2Fit.font * 0.8;
+  const compactUrlRowY = stackTop + urlBlockTop + 15 * 0.8;
+  const urlRowY = stackTop + urlBlockTop + 16 * 0.8;
+  const ruleRowY = stackTop + ruleBlockTop;
+  const contactRowY = contactBlockH
+    ? stackTop + contactBlockTop + 13 * 0.8
+    : stackTop + stackH;
+  const pillRowY = stackTop + pillBlockTop;
+  const pillW = pillLabel ? 42 + pillLabel.length * 7.6 + 14 : 0;
 
   // The help-line badge offers the language the flyer is NOT in, so a reader of
   // the other language still knows help is available. A coloured capsule with a
@@ -1187,26 +1228,13 @@ function QRFooter({
       </g>
 
       {/* Copy block — wrapped so long copy (the Spanish defaults) stays inside */}
-      {line1Fit.lines.map((text, i) => (
-        <text
-          key={`copy-1-${i}`}
-          x={copyX}
-          y={line1Y + i * line1Fit.gap}
-          fontSize={line1Fit.font}
-          fontWeight="600"
-          fill={headingColor}
-          fontFamily={headingFontFamily}
-        >
-          {text}
-        </text>
-      ))}
-      {hasLine2 &&
-        line2Fit.lines.map((text, i) => (
+      <g data-flyer-field="scanText">
+        {line1Fit.lines.map((text, i) => (
           <text
-            key={`copy-2-${i}`}
+            key={`copy-1-${i}`}
             x={copyX}
-            y={line2Y + i * line2Fit.gap}
-            fontSize={line2Fit.font}
+            y={line1Y + i * line1Fit.gap}
+            fontSize={line1Fit.font}
             fontWeight="600"
             fill={headingColor}
             fontFamily={headingFontFamily}
@@ -1214,6 +1242,21 @@ function QRFooter({
             {text}
           </text>
         ))}
+        {hasLine2 &&
+          line2Fit.lines.map((text, i) => (
+            <text
+              key={`copy-2-${i}`}
+              x={copyX}
+              y={line2Y + i * line2Fit.gap}
+              fontSize={line2Fit.font}
+              fontWeight="600"
+              fill={headingColor}
+              fontFamily={headingFontFamily}
+            >
+              {text}
+            </text>
+          ))}
+      </g>
       {hasCompactUrl && (
         <text x={copyX} y={compactUrlRowY} fontSize="15" fontWeight="500" fill={urlColor}>
           {compactUrlLine}
@@ -1661,7 +1704,7 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
     headline, body, bgColor, startDate, planName, planLogo,
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl, flyerSubtitle,
     contactPhone, contactEmail, disclaimerText, flyerLanguage, additionalLogos,
-    showHelpLine, showQrLink, accentColor, headlineColor, subtitleColor, bodyColor, benefitsCategory, sid = "", svgCls,
+    showHelpLine, showQrLink, scanText, accentColor, headlineColor, subtitleColor, bodyColor, benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
     benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.TopicalTemplate1;
@@ -1892,6 +1935,7 @@ export function TopicalTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
         contactEmail={contactEmail}
         showHelpLine={showHelpLine}
         showUrl={showQrLink !== false}
+        scanText={scanText}
       />
 
       {/* Disclaimer on the cream band below the footer */}
@@ -1917,7 +1961,7 @@ export function TopicalTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
     headline, body, bgColor, startDate, planName, planLogo,
     flyerImage, flyerImagePosition, flyerImageWidth, flyerImageHeight, flyerQrUrl, flyerQrDataUrl, meetingTime, meetingLocation,
     flyerSubtitle, disclaimerText, flyerLanguage,
-    contactPhone, contactEmail, showHelpLine, showQrLink,
+    contactPhone, contactEmail, showHelpLine, showQrLink, scanText,
     accentColor, headlineColor, subtitleColor, bodyColor,
     benefitsCategory, sid = "", svgCls,
   } = allProps;
@@ -2038,6 +2082,7 @@ export function TopicalTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
         contactPhone={contactPhone}
         contactEmail={contactEmail}
         showHelpLine={showHelpLine}
+        scanText={scanText}
       />
 
       {/* Disclaimer section below footer */}
@@ -2089,7 +2134,7 @@ export function TopicalTemplate5(allProps: FlyerPreviewProps & { sid?: string; s
     headline, body, bgColor, startDate, planName, planLogo,
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl,
     contactPhone, contactEmail, disclaimerText, flyerLanguage, additionalLogos,
-    showHelpLine, showQrLink, accentColor, headlineColor, bodyColor, benefitsCategory, sid = "", svgCls,
+    showHelpLine, showQrLink, scanText, accentColor, headlineColor, bodyColor, benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
     benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.TopicalTemplate5;
@@ -2379,6 +2424,7 @@ export function TopicalTemplate5(allProps: FlyerPreviewProps & { sid?: string; s
         scanLine2=""
         showUrl={showQrLink !== false}
         showRule={false}
+        scanText={scanText}
         headingFontFamily="'Playfair Display', Georgia, serif"
         contactPhone={contactPhone}
         contactEmail={contactEmail}
@@ -2408,7 +2454,7 @@ export function TopicalTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
     headline, body, bgColor, startDate, planName, planLogo,
     flyerImage, flyerImagePosition, flyerImageWidth, flyerImageHeight, flyerQrUrl, flyerQrDataUrl, meetingTime, flyerSubtitle,
     disclaimerText, flyerLanguage,
-    contactPhone, contactEmail, showHelpLine, showQrLink,
+    contactPhone, contactEmail, showHelpLine, showQrLink, scanText,
     accentColor, headlineColor, subtitleColor, bodyColor,
     benefitsCategory, sid = "", svgCls,
   } = allProps;
@@ -2524,6 +2570,7 @@ export function TopicalTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
         contactPhone={contactPhone}
         contactEmail={contactEmail}
         showHelpLine={showHelpLine}
+        scanText={scanText}
       />
 
       {/* Disclaimer section below footer */}
@@ -2543,7 +2590,7 @@ export function TopicalTemplate4(allProps: FlyerPreviewProps & { sid?: string; s
     headline, body, bgColor, startDate, planName, planLogo,
     flyerImage, flyerImagePosition, flyerImageWidth, flyerImageHeight, flyerQrUrl, flyerQrDataUrl, meetingTime, flyerSubtitle,
     disclaimerText, flyerLanguage,
-    contactPhone, contactEmail, showHelpLine, showQrLink,
+    contactPhone, contactEmail, showHelpLine, showQrLink, scanText,
     accentColor, headlineColor, subtitleColor, bodyColor,
     benefitsCategory, sid = "", svgCls,
   } = allProps;
@@ -2660,6 +2707,7 @@ export function TopicalTemplate4(allProps: FlyerPreviewProps & { sid?: string; s
         contactPhone={contactPhone}
         contactEmail={contactEmail}
         showHelpLine={showHelpLine}
+        scanText={scanText}
       />
 
       {/* Disclaimer section below footer */}
@@ -2679,7 +2727,7 @@ export function MeetingTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
     headline, body, bgColor, startDate, planName, planLogo,
     flyerImage, flyerImagePosition, flyerImageWidth, flyerImageHeight, flyerQrUrl, flyerQrDataUrl, meetingTime, meetingLocation, flyerSubtitle,
     disclaimerText, flyerLanguage,
-    contactPhone, contactEmail, showHelpLine, showQrLink,
+    contactPhone, contactEmail, showHelpLine, showQrLink, scanText,
     accentColor, headlineColor, subtitleColor, bodyColor,
     benefitsCategory, sid = "", svgCls,
   } = allProps;
@@ -2815,6 +2863,7 @@ export function MeetingTemplate1(allProps: FlyerPreviewProps & { sid?: string; s
         contactPhone={contactPhone}
         contactEmail={contactEmail}
         showHelpLine={showHelpLine}
+        scanText={scanText}
       />
 
       {/* Disclaimer section below footer */}
@@ -2846,7 +2895,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl,
     meetingTime, meetingLocation, meetingType, meetingSessions,
     contactPhone, contactEmail, additionalLogos, disclaimerText, flyerLanguage,
-    showHelpLine, showQrLink, accentColor, headlineColor, subtitleColor, bodyColor, benefitsCategory, sid = "", svgCls,
+    showHelpLine, showQrLink, scanText, accentColor, headlineColor, subtitleColor, bodyColor, benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
     benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.MeetingTemplate2;
@@ -3421,6 +3470,7 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
         showUrl={showQrLink !== false}
         showRule={false}
         showHelpLine={showHelpLine}
+        scanText={scanText}
       />
 
       {/* Disclaimer on the white band below the footer */}
@@ -3458,7 +3508,7 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
     flyerImage, flyerImagePosition, flyerQrUrl, flyerQrDataUrl,
     meetingTime, meetingLocation, meetingSessions,
     contactPhone, contactEmail, additionalLogos, disclaimerText, flyerLanguage,
-    showHelpLine, showQrLink, accentColor, headlineColor, bodyColor, benefitsCategory, sid = "", svgCls,
+    showHelpLine, showQrLink, scanText, accentColor, headlineColor, bodyColor, benefitsCategory, sid = "", svgCls,
   } = allProps;
   const templateBenefitsCategory =
     benefitsCategory ?? FLYER_TEMPLATE_BENEFITS_CATEGORY.MeetingTemplate3;
@@ -3854,6 +3904,7 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
         showUrl={showQrLink !== false}
         showRule={false}
         showHelpLine={showHelpLine}
+        scanText={scanText}
       />
 
       {/* Disclaimer on the white band below the footer */}

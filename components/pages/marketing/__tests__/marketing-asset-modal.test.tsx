@@ -58,6 +58,7 @@ vi.mock("../flyer-templates", () => ({
   FlyerPreview: ({
     showHelpLine,
     showQrLink,
+    scanText,
     flyerLanguage,
     bgColor,
     accentColor,
@@ -76,6 +77,7 @@ vi.mock("../flyer-templates", () => ({
       data-subtitle-color={subtitleColor === false ? "false" : "true"}
       data-body-color={bodyColor === false ? "false" : "true"}
       data-show-qr-link={showQrLink === false ? "false" : "true"}
+      data-scan-text={scanText}
       data-contact-phone={contactPhone}
       data-contact-email={contactEmail}
     >
@@ -90,6 +92,7 @@ vi.mock("../flyer-templates", () => ({
         "body",
         "contactPhone",
         "contactEmail",
+        "scanText",
         "qrLink",
         "headerImage",
         "headerLogos",
@@ -768,6 +771,66 @@ describe("MarketingAssetModal", () => {
     );
   });
 
+  it("defaults the QR footer scan text to Scan to save your seat and previews edits", async () => {
+    renderModal({ initialFlyerStep: 3 });
+
+    const input = screen.getByLabelText("Footer scan text") as HTMLInputElement;
+    expect(input.value).toBe("Scan to save your seat");
+    expect(input).toHaveAttribute("maxLength", "80");
+    expect(screen.getByText("22/80")).toBeInTheDocument();
+
+    await waitFor(
+      () =>
+        expect(screen.getByTestId("flyer-preview")).toHaveAttribute(
+          "data-scan-text",
+          "Scan to save your seat",
+        ),
+      { timeout: 2_000 },
+    );
+
+    fireEvent.change(input, { target: { value: "Tap to enroll today" } });
+    expect(screen.getByTestId("flyer-preview")).toHaveAttribute(
+      "data-scan-text",
+      "Tap to enroll today",
+    );
+
+    fireEvent.change(input, { target: { value: "x".repeat(120) } });
+    expect(input.value).toHaveLength(80);
+  });
+
+  it("restores a saved footer scan text", async () => {
+    renderModal({
+      initialFlyerStep: 3,
+      editingAsset: {
+        id: "flyer-scan-text",
+        type: "flyer",
+        status: "Draft",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Open Enrollment",
+        body: "Body",
+        data: {
+          flyerTemplate: "TopicalTemplate1",
+          flyerCategory: "Retirement",
+          flyerSubtitle: "Subtitle",
+          disclaimerText: "Disclosure",
+          flyerScanText: "Scan to book",
+        },
+      },
+    });
+
+    expect(
+      (screen.getByLabelText("Footer scan text") as HTMLInputElement).value,
+    ).toBe("Scan to book");
+    await waitFor(
+      () =>
+        expect(screen.getByTestId("flyer-preview")).toHaveAttribute(
+          "data-scan-text",
+          "Scan to book",
+        ),
+      { timeout: 2_000 },
+    );
+  });
+
   it("offers the Benefits Hub template in the topical picker", async () => {
     const user = userEvent.setup();
     renderModal();
@@ -860,6 +923,7 @@ describe("MarketingAssetModal", () => {
       ["body", "body"],
       ["contactPhone", "flyerContactPhone"],
       ["contactEmail", "flyerContactEmail"],
+      ["scanText", "flyerScanText"],
       ["qrLink", "flyerQrUrl"],
       ["headerImage", "flyer-image"],
       ["headerLogos", "flyer-header-logos"],
@@ -908,6 +972,7 @@ describe("MarketingAssetModal", () => {
       ["body", "body", "Edit body"],
       ["contactPhone", "flyerContactPhone", "Edit phone number"],
       ["contactEmail", "flyerContactEmail", "Edit email address"],
+      ["scanText", "flyerScanText", "Edit scan text"],
       ["qrLink", "flyerQrUrl", "Edit QR code link"],
       ["headerImage", "flyer-image", "Edit header image"],
       ["headerLogos", "flyer-header-logos", "Edit header logos"],

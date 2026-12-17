@@ -613,6 +613,78 @@ describe("QR footer link visibility", () => {
     expect(hidden.container.textContent).toContain("Scan to save your seat.");
     expect(contactY(hidden.container)).toBeLessThan(contactY(shown.container));
   });
+
+  it.each(templates)(
+    "overrides the large QR footer scan text on %s",
+    (template, Component) => {
+      const { container } = render(
+        <Component
+          {...baseProps}
+          flyerTemplate={template}
+          flyerQrUrl="https://hub.example/rsvp"
+          scanText="Tap to enroll"
+        />,
+      );
+      expect(container.textContent, template).toContain("Tap to enroll");
+    },
+  );
+
+  it("keeps the template's designed scan copy when no override is set", () => {
+    const { container } = render(
+      <MeetingTemplate3
+        {...baseProps}
+        flyerTemplate="MeetingTemplate3"
+        flyerQrUrl="https://hub.example/rsvp"
+      />,
+    );
+    expect(container.textContent).toContain("Scan to save your seat.");
+  });
+
+  it("drops the second scan line when custom scan text replaces the rich footer copy", () => {
+    const { container } = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        flyerQrUrl="https://hub.example/rsvp"
+        scanText="Scan to save your seat"
+      />,
+    );
+    expect(container.textContent).toContain("Scan to save your seat");
+    expect(container.textContent).not.toContain("your Benefits Hub.");
+
+    // The URL row follows the scan text closely instead of keeping the old
+    // rich-layout gap that was reserved for the template's second line.
+    const scan = Array.from(container.querySelectorAll("text")).find(
+      (node) => node.textContent === "Scan to save your seat",
+    )!;
+    const url = Array.from(container.querySelectorAll("text")).find((node) =>
+      (node.textContent ?? "").includes("hub.example/rsvp"),
+    )!;
+    expect(Number(url.getAttribute("y")) - Number(scan.getAttribute("y"))).toBeLessThan(45);
+  });
+
+  it("vertically centres the footer copy stack in the band", () => {
+    const { container } = render(
+      <MeetingTemplate3
+        {...baseProps}
+        flyerTemplate="MeetingTemplate3"
+        flyerQrUrl="https://hub.example/rsvp"
+        scanText="Scan to save your seat"
+      />,
+    );
+    const scan = Array.from(container.querySelectorAll("text")).find(
+      (node) => node.textContent === "Scan to save your seat",
+    )!;
+    const contact = Array.from(container.querySelectorAll("text")).find((node) =>
+      (node.textContent ?? "").includes("Questions?"),
+    )!;
+    const scanFont = Number(scan.getAttribute("font-size"));
+    const contactFont = Number(contact.getAttribute("font-size"));
+    const top = Number(scan.getAttribute("y")) - scanFont * 0.8;
+    const bottom = Number(contact.getAttribute("y")) + contactFont * 0.2;
+    const bandCenter = (558 + 693) / 2;
+    expect(Math.abs((top + bottom) / 2 - bandCenter)).toBeLessThan(2);
+  });
 });
 
 describe("header logo band emphasis", () => {
@@ -2156,6 +2228,7 @@ describe("click-to-edit regions", () => {
         view.container.querySelector(`[data-flyer-field="${name}"]`);
       expect(region("headline"), `${template} headline`).toBeTruthy();
       expect(region("body"), `${template} body`).toBeTruthy();
+      expect(region("scanText"), `${template} scanText`).toBeTruthy();
       expect(region("qrLink"), `${template} qrLink`).toBeTruthy();
       expect(region("headerImage"), `${template} headerImage`).toBeTruthy();
       expect(region("disclaimer"), `${template} disclaimer`).toBeTruthy();

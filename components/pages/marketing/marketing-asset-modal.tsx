@@ -119,6 +119,8 @@ export interface FlyerSaveData {
   flyerQrUrl?: string;
   /** Whether the QR destination URL prints in the footer. */
   flyerShowQrLink?: boolean;
+  /** Advisor-editable large scan call-to-action in the QR footer. */
+  flyerScanText?: string;
   disclaimerText?: string;
   meetingTime?: string;
   meetingLocation?: string;
@@ -358,6 +360,7 @@ const FLYER_FIELD_INPUT_IDS: Record<FlyerEditableField, string> = {
   body: "body",
   contactPhone: "flyerContactPhone",
   contactEmail: "flyerContactEmail",
+  scanText: "flyerScanText",
   qrLink: "flyerQrUrl",
   headerImage: "flyer-image",
   headerLogos: "flyer-header-logos",
@@ -371,6 +374,7 @@ const FLYER_FIELD_EDIT_LABELS: Record<FlyerEditableField, string> = {
   body: "Edit body",
   contactPhone: "Edit phone number",
   contactEmail: "Edit email address",
+  scanText: "Edit scan text",
   qrLink: "Edit QR code link",
   headerImage: "Edit header image",
   headerLogos: "Edit header logos",
@@ -399,6 +403,13 @@ function clampFlyerField(value: string, max: number | undefined): string {
 
 /** Default footer contact number (digits); clearing the field hides the line. */
 const DEFAULT_CONTACT_PHONE = "8777573263";
+
+/** Default and cap for the QR footer's large scan call-to-action. */
+const FLYER_SCAN_TEXT_DEFAULT = "Scan to save your seat";
+const FLYER_SCAN_TEXT_DEFAULT_ES = "Escanee para reservar su lugar";
+const FLYER_SCAN_TEXT_MAX = 80;
+const defaultFlyerScanText = (language: string): string =>
+  language === "es" ? FLYER_SCAN_TEXT_DEFAULT_ES : FLYER_SCAN_TEXT_DEFAULT;
 
 /**
  * The themes a flyer can wear — the plan's two brand colours, light, dark, or
@@ -590,6 +601,7 @@ export default function MarketingAssetModal({
   const [flyerQrUrl, setFlyerQrUrl] = useState("");
   /** Whether the QR destination URL prints on the footer band (default true). */
   const [flyerShowQrLink, setFlyerShowQrLink] = useState(true);
+  const [flyerScanText, setFlyerScanText] = useState(FLYER_SCAN_TEXT_DEFAULT);
   const [flyerQrDataUrl, setFlyerQrDataUrl] = useState<string>("");
   /** Footer contact line. Empty phone/email hides that channel from the footer. */
   const [contactPhone, setContactPhone] = useState(DEFAULT_CONTACT_PHONE);
@@ -1082,6 +1094,11 @@ export default function MarketingAssetModal({
         setFlyerSubtitleColor(d.flyerSubtitleColor !== false);
         setFlyerBodyColor(d.flyerBodyColor === true);
         setFlyerShowQrLink(d.flyerShowQrLink !== false);
+        setFlyerScanText(
+          typeof d.flyerScanText === "string"
+            ? d.flyerScanText.slice(0, FLYER_SCAN_TEXT_MAX)
+            : defaultFlyerScanText((d.flyerLanguage as string) || "en"),
+        );
         const restoredTheme = deriveFlyerTheme(
           d.flyerTheme,
           (editingAsset.bgColor as string) || "",
@@ -1145,6 +1162,7 @@ export default function MarketingAssetModal({
       setFlyerImageHeight(null);
       setFlyerQrUrl("");
       setFlyerShowQrLink(true);
+      setFlyerScanText(FLYER_SCAN_TEXT_DEFAULT);
       setFlyerQrDataUrl("");
       setContactPhone(DEFAULT_CONTACT_PHONE);
       setContactEmail("");
@@ -1200,6 +1218,7 @@ export default function MarketingAssetModal({
         flyerSubtitleColor,
         flyerBodyColor,
         flyerShowQrLink,
+        flyerScanText,
         flyerTheme,
         headline,
         body,
@@ -1248,6 +1267,7 @@ export default function MarketingAssetModal({
       flyerSubtitleColor,
       flyerBodyColor,
       flyerShowQrLink,
+      flyerScanText,
       flyerTheme,
       headline,
       body,
@@ -1475,6 +1495,10 @@ export default function MarketingAssetModal({
         swap(flyerSubtitle, from.subtitle, to.subtitle, setFlyerSubtitle);
         swap(body, from.body, to.body, setBody);
       }
+    }
+    // Untouched scan copy follows the flyer's language; typed copy is kept.
+    if (flyerScanText.trim() === defaultFlyerScanText(flyerLanguage)) {
+      setFlyerScanText(defaultFlyerScanText(next));
     }
     setFlyerLanguage(next);
   };
@@ -1866,6 +1890,7 @@ export default function MarketingAssetModal({
       data.flyerSubtitleColor = flyerSubtitleColor;
       data.flyerBodyColor = flyerBodyColor;
       data.flyerShowQrLink = flyerShowQrLink;
+      data.flyerScanText = flyerScanText.trim().slice(0, FLYER_SCAN_TEXT_MAX);
       data.flyerTheme = flyerTheme;
       // The resolved accent travels with the flyer: the list's PDF export only
       // has the saved record, not the plan's palette.
@@ -2319,6 +2344,7 @@ export default function MarketingAssetModal({
                             flyerLanguage={flyerLanguage}
                             showHelpLine={flyerSpanishHelp}
                             showQrLink={flyerShowQrLink}
+                            scanText={flyerScanText}
                             accentColor={themeAccent}
                             headlineColor={flyerHeadlineColor}
                             subtitleColor={flyerSubtitleColor}
@@ -2374,6 +2400,7 @@ export default function MarketingAssetModal({
                       flyerLanguage,
                       showHelpLine: flyerSpanishHelp,
                       showQrLink: flyerShowQrLink,
+                      scanText: flyerScanText,
                       accentColor: themeAccent,
                       headlineColor: flyerHeadlineColor,
                       subtitleColor: flyerSubtitleColor,
@@ -2987,6 +3014,26 @@ export default function MarketingAssetModal({
       {/* Flyer: Footer contact phone + email — either, both, or neither */}
       {atEditorStep && !noFlyerTemplates && (
         <div className="space-y-3">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <Label htmlFor="flyerScanText">Footer scan text</Label>
+              <span className="text-[11px] text-muted-foreground tabular-nums">
+                {flyerScanText.length}/{FLYER_SCAN_TEXT_MAX}
+              </span>
+            </div>
+            <Input
+              id="flyerScanText"
+              value={flyerScanText}
+              maxLength={FLYER_SCAN_TEXT_MAX}
+              placeholder={FLYER_SCAN_TEXT_DEFAULT}
+              onChange={(e) =>
+                setFlyerScanText(e.target.value.slice(0, FLYER_SCAN_TEXT_MAX))
+              }
+            />
+            <p className="text-[11px] text-muted-foreground">
+              The large call-to-action beside the QR code. Defaults to &ldquo;Scan to save your seat&rdquo;.
+            </p>
+          </div>
           <div className="space-y-1.5">
             <Label htmlFor="flyerContactPhone">
               Footer phone number
@@ -3835,6 +3882,7 @@ export default function MarketingAssetModal({
                         flyerLanguage={flyerLanguage}
                         showHelpLine={flyerSpanishHelp}
                         showQrLink={flyerShowQrLink}
+                        scanText={flyerScanText}
                         accentColor={themeAccent}
                         headlineColor={flyerHeadlineColor}
                         subtitleColor={flyerSubtitleColor}
@@ -3886,6 +3934,7 @@ export default function MarketingAssetModal({
                   flyerLanguage={flyerLanguage}
                   showHelpLine={flyerSpanishHelp}
                   showQrLink={flyerShowQrLink}
+                  scanText={flyerScanText}
                   accentColor={themeAccent}
                   headlineColor={flyerHeadlineColor}
                   subtitleColor={flyerSubtitleColor}
@@ -4468,6 +4517,7 @@ function PreviewPane({
   flyerLanguage,
   showHelpLine,
   showQrLink,
+  scanText,
   accentColor,
   headlineColor,
   subtitleColor,
@@ -4515,6 +4565,8 @@ function PreviewPane({
   showHelpLine?: boolean;
   /** Prints the QR code's destination URL in the flyer footer. */
   showQrLink?: boolean;
+  /** Overrides the QR footer's large scan call-to-action. */
+  scanText?: string;
   /** Brand accent for headline/subtitle text (undefined on Light/Dark). */
   accentColor?: string;
   /** Whether the headline wears the template's accent colour. */
@@ -4707,6 +4759,7 @@ function PreviewPane({
             flyerLanguage={flyerLanguage}
             showHelpLine={showHelpLine}
             showQrLink={showQrLink}
+            scanText={scanText}
             accentColor={accentColor}
             headlineColor={headlineColor}
             subtitleColor={subtitleColor}
