@@ -27,6 +27,8 @@ const newClientTests = [
   "lib/__tests__/new-client-wizard-store.test.ts",
   // Wizard chrome (footer bar, gates, validation UX, duplicate dialog)
   "components/wizard/__tests__/new-client-wizard.test.tsx",
+  // Hero Banner / brand image crop editor (preview stability across canvas measurement)
+  "components/ui/__tests__/simple-image-editor-modal.test.tsx",
   // Brand-image utilities (hero/thumbnail crops, URL resolution)
   "components/wizard/new-client-steps/sections/utils/__tests__/utils.test.ts",
   // The theme picker's example cards carry their own theme's shape and fonts

@@ -656,6 +656,15 @@ export function SimpleImageEditorModal({
       canvasRef.current &&
       !isInitializedRef.current
     ) {
+      // The stage's first measurement often lands a few frames after the modal
+      // opens (and can change again if the layout around the portalled modal
+      // resizes). That re-runs this effect and rebuilds the canvas at the new
+      // size. Track a cancel flag and the preview timer so an older image load
+      // or timeout can never write onto the newer canvas — that race put the
+      // image off-centre and made the preview crop jump between opens.
+      let cancelled = false;
+      let initialPreviewTimer: ReturnType<typeof setTimeout> | null = null;
+
       // Dispose existing canvas if any
       if (fabricCanvasRef.current) {
         fabricCanvasRef.current.dispose();
@@ -674,149 +683,156 @@ export function SimpleImageEditorModal({
 
       FabricImage.fromURL(imageSrc)
         .then((img: FabricImage) => {
-          if (img && fabricCanvasRef.current) {
-            if (fabricCanvasRef.current.getObjects().length > 0) {
-              fabricCanvasRef.current.clear();
-            }
-            // Calculate scale to fit image within canvas
-            const scaleX = (canvasWidth * 0.9) / (img.width || 1);
-            const scaleY = (canvasHeight * 0.9) / (img.height || 1);
-            const initialScale = Math.min(scaleX, scaleY);
+          if (cancelled || fabricCanvasRef.current !== canvas) return;
+          if (!img) return;
 
-            img.scale(initialScale);
-            img.set({
-              // Centred on the editing canvas, which is also the crop frame's
-              // centre. `canvasWidth`/`canvasHeight` are deliberately still what
-              // sets the initial *scale* (the framing rule the editor has always
-              // used), but they are no longer where the artwork is anchored — the
-              // pasteboard made the canvas bigger than the caller's.
-              left: canvas.getWidth() / 2,
-              top: canvas.getHeight() / 2,
-              originX: "center",
-              originY: "center",
-              selectable: true,
-              hasControls: true,
-              hasBorders: true,
-              borderColor: "#3b82f6",
-              cornerColor: "#3b82f6",
-              cornerStyle: "circle",
-              transparentCorners: false,
-              lockRotation: true,
-              lockScalingFlip: true,
-              uniformScaling: true,
+          if (canvas.getObjects().length > 0) {
+            canvas.clear();
+          }
+          // Calculate scale to fit image within canvas
+          const scaleX = (canvasWidth * 0.9) / (img.width || 1);
+          const scaleY = (canvasHeight * 0.9) / (img.height || 1);
+          const initialScale = Math.min(scaleX, scaleY);
+
+          img.scale(initialScale);
+          img.set({
+            // Centred on the editing canvas, which is also the crop frame's
+            // centre. `canvasWidth`/`canvasHeight` are deliberately still what
+            // sets the initial *scale* (the framing rule the editor has always
+            // used), but they are no longer where the artwork is anchored — the
+            // pasteboard made the canvas bigger than the caller's.
+            left: canvas.getWidth() / 2,
+            top: canvas.getHeight() / 2,
+            originX: "center",
+            originY: "center",
+            selectable: true,
+            hasControls: true,
+            hasBorders: true,
+            borderColor: "#3b82f6",
+            cornerColor: "#3b82f6",
+            cornerStyle: "circle",
+            transparentCorners: false,
+            lockRotation: true,
+            lockScalingFlip: true,
+            uniformScaling: true,
+          });
+
+          img.setControlsVisibility({
+            mt: false,
+            mb: false,
+            ml: false,
+            mr: false,
+            tl: true,
+            tr: true,
+            bl: true,
+            br: true,
+            mtr: false,
+          });
+
+          canvas.add(img);
+          canvas.setActiveObject(img);
+
+          setScale(initialScale);
+          setBaseScale(initialScale);
+          setInitialScale(initialScale);
+          setMinScale(initialScale * 0.05);
+          setMaxScale(initialScale * 5);
+
+          canvas.renderAll();
+          isInitializedRef.current = true;
+          // The framing the editor opens with is the baseline the cancel check
+          // compares against — see `pristineGeometryRef`.
+          capturePristineGeometry();
+          evaluateGuidelineBounds();
+
+          // Generate initial preview. This runs from the effect that built THIS
+          // canvas, so `getGuidelineMetrics()` matches the canvas dimensions; the
+          // cleanup clears the timer if the effect is superseded.
+          initialPreviewTimer = setTimeout(() => {
+            if (cancelled || fabricCanvasRef.current !== canvas) return;
+            const activeObj = canvas.getActiveObject();
+            if (!activeObj) return;
+
+            const prevControls = activeObj.hasControls;
+            const prevBorders = activeObj.hasBorders;
+            activeObj.hasControls = false;
+            activeObj.hasBorders = false;
+
+            setGuidelinesVisibility(false);
+            canvas.discardActiveObject();
+            canvas.renderAll();
+
+            // Get guideline bounds for cropping
+            const { outerLeft, outerTop, outerRight, outerBottom } =
+              getGuidelineMetrics();
+            const guidelineWidth = outerRight - outerLeft;
+            const guidelineHeight = outerBottom - outerTop;
+
+            // Export full canvas first
+            const fullCanvasData = canvas.toDataURL({
+              format: "png",
+              quality: 1,
+              multiplier: 1,
             });
 
-            img.setControlsVisibility({
-              mt: false,
-              mb: false,
-              ml: false,
-              mr: false,
-              tl: true,
-              tr: true,
-              bl: true,
-              br: true,
-              mtr: false,
-            });
+            const previewImage = new Image();
+            previewImage.onload = () => {
+              if (cancelled || fabricCanvasRef.current !== canvas) return;
+              // Fabric exports the canvas at the device retina scale even at
+              // multiplier 1, so the crop source rect must be scaled by the
+              // actual exported size — otherwise the preview crop shifts and
+              // clips whenever devicePixelRatio (browser zoom / HiDPI) ≠ 1.
+              const logicalW = canvas.getWidth();
+              const srcScale =
+                logicalW > 0 && previewImage.naturalWidth > 0
+                  ? previewImage.naturalWidth / logicalW
+                  : 1;
+              // Draw only the guideline area from the full canvas
+              const dataURL = cropImageToDataUrl({
+                source: previewImage,
+                sx: outerLeft * srcScale,
+                sy: outerTop * srcScale,
+                sw: guidelineWidth * srcScale,
+                sh: guidelineHeight * srcScale,
+                dw: guidelineWidth,
+                dh: guidelineHeight,
+                format: "image/png",
+              });
 
-            fabricCanvasRef.current.add(img);
-            fabricCanvasRef.current.setActiveObject(img);
-
-            setScale(initialScale);
-            setBaseScale(initialScale);
-            setInitialScale(initialScale);
-            setMinScale(initialScale * 0.05);
-            setMaxScale(initialScale * 5);
-
-            fabricCanvasRef.current.renderAll();
-            isInitializedRef.current = true;
-            // The framing the editor opens with is the baseline the cancel check
-            // compares against — see `pristineGeometryRef`.
-            capturePristineGeometry();
-            evaluateGuidelineBounds();
-
-            // Generate initial preview
-            setTimeout(() => {
-              const activeObj = fabricCanvasRef.current?.getActiveObject();
-              if (activeObj && fabricCanvasRef.current) {
-                const prevControls = activeObj.hasControls;
-                const prevBorders = activeObj.hasBorders;
-                activeObj.hasControls = false;
-                activeObj.hasBorders = false;
-
-                setGuidelinesVisibility(false);
-                fabricCanvasRef.current.discardActiveObject();
-                fabricCanvasRef.current.renderAll();
-
-                // Get guideline bounds for cropping
-                const { outerLeft, outerTop, outerRight, outerBottom } =
-                  getGuidelineMetrics();
-                const guidelineWidth = outerRight - outerLeft;
-                const guidelineHeight = outerBottom - outerTop;
-
-                // Export full canvas first
-                const fullCanvasData = fabricCanvasRef.current.toDataURL({
+              if (dataURL) {
+                setPreviewSrc(dataURL);
+              } else {
+                // Fallback to original export if crop canvas creation fails
+                const fallback = canvas.toDataURL({
                   format: "png",
-                  quality: 1,
+                  quality: 0.9,
                   multiplier: 1,
                 });
-
-                const img = new Image();
-                img.onload = () => {
-                  // Fabric exports the canvas at the device retina scale even at
-                  // multiplier 1, so the crop source rect must be scaled by the
-                  // actual exported size — otherwise the preview crop shifts and
-                  // clips whenever devicePixelRatio (browser zoom / HiDPI) ≠ 1.
-                  const fab = fabricCanvasRef.current;
-                  const logicalW = fab ? fab.getWidth() : 0;
-                  const srcScale =
-                    logicalW > 0 && img.naturalWidth > 0
-                      ? img.naturalWidth / logicalW
-                      : 1;
-                  // Draw only the guideline area from the full canvas
-                  const dataURL = cropImageToDataUrl({
-                    source: img,
-                    sx: outerLeft * srcScale,
-                    sy: outerTop * srcScale,
-                    sw: guidelineWidth * srcScale,
-                    sh: guidelineHeight * srcScale,
-                    dw: guidelineWidth,
-                    dh: guidelineHeight,
-                    format: "image/png",
-                  });
-
-                  if (dataURL) {
-                    setPreviewSrc(dataURL);
-                  } else if (fabricCanvasRef.current) {
-                    // Fallback to original export if crop canvas creation fails
-                    const fallback = fabricCanvasRef.current.toDataURL({
-                      format: "png",
-                      quality: 0.9,
-                      multiplier: 1,
-                    });
-                    if (fallback) setPreviewSrc(fallback);
-                  }
-
-                  // Restore controls
-                  if (fabricCanvasRef.current) {
-                    setGuidelinesVisibility(true);
-                    activeObj.hasControls = prevControls;
-                    activeObj.hasBorders = prevBorders;
-                    fabricCanvasRef.current.setActiveObject(activeObj);
-                    fabricCanvasRef.current.renderAll();
-                  }
-                };
-                img.src = fullCanvasData;
+                if (fallback) setPreviewSrc(fallback);
               }
-            }, 100);
-          }
+
+              // Restore controls
+              if (fabricCanvasRef.current === canvas) {
+                setGuidelinesVisibility(true);
+                activeObj.hasControls = prevControls;
+                activeObj.hasBorders = prevBorders;
+                canvas.setActiveObject(activeObj);
+                canvas.renderAll();
+              }
+            };
+            previewImage.src = fullCanvasData;
+          }, 100);
         })
         .catch((error) => {
+          if (cancelled || fabricCanvasRef.current !== canvas) return;
           console.error("Error loading image:", error);
           setError("Failed to load image");
         });
 
       return () => {
-        if (fabricCanvasRef.current) {
+        cancelled = true;
+        if (initialPreviewTimer) clearTimeout(initialPreviewTimer);
+        if (fabricCanvasRef.current === canvas) {
           fabricCanvasRef.current.dispose();
           fabricCanvasRef.current = null;
         }
@@ -828,6 +844,8 @@ export function SimpleImageEditorModal({
     imageSrc,
     editorCanvasWidth,
     editorCanvasHeight,
+    canvasWidth,
+    canvasHeight,
     evaluateGuidelineBounds,
     getGuidelineMetrics,
     capturePristineGeometry,
@@ -1792,16 +1810,18 @@ export function SimpleImageEditorModal({
                       }`}
                       style={{ aspectRatio: previewAspectRatio }}
                     >
-                      {previewSrc || imageSrc ? (
+                      {previewSrc ? (
                         <img
-                          src={previewSrc || imageSrc || ""}
+                          src={previewSrc}
                           alt="Preview"
-                          className={`w-full h-full ${
+                          className={`block w-full h-full ${
                             circularPreview ? "object-cover" : "object-contain"
                           }`}
                         />
                       ) : (
-                        <span className="text-gray-400 dark:text-gray-500 text-xs">No image</span>
+                        <span className="text-gray-400 dark:text-gray-500 text-xs">
+                          {imageSrc ? "Preparing preview…" : "No image"}
+                        </span>
                       )}
                     </div>
                   </div>

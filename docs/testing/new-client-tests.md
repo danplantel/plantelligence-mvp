@@ -4,7 +4,7 @@ This document is the test inventory for [`app/(dashboard)/new-client/page.tsx`](
 
 ## Summary
 
-- **Unit tests:** 316 passing in 17 files
+- **Unit tests:** 317 passing in 18 files
 - **E2E:** 4 Playwright tests in [`e2e/new-client.spec.ts`](../../e2e/new-client.spec.ts), env-gated
 - **Runner:** Vitest + React Testing Library + jsdom; Playwright for E2E
 
@@ -15,7 +15,7 @@ The suites are layered on purpose. The page suite mocks the store and the step s
 Create Plan-only commands:
 
 ```bash
-pnpm test:new-client           # all 17 suites (316 tests)
+pnpm test:new-client           # all 18 suites (317 tests)
 pnpm test:new-client:watch     # watch mode
 pnpm test:new-client:coverage  # suite + V8 coverage
 ```
@@ -65,6 +65,7 @@ pnpm test:e2e
 | 15  | `hooks/__tests__/use-autosave.test.tsx`                                             |     5 | Quiet period, failure latch, manual `saveNow` retry, in-flight serialisation, clean-draft no-op                |
 | 16  | `lib/__tests__/new-client-wizard-errors.test.ts`                                    |     6 | Friendly save/publish copy: 413 upload limit, network/auth/permission/not-found/rate-limit/server mapping, no raw API text, publish guidance, payload-size preflight |
 | 17  | `lib/__tests__/new-client-wizard-payload.test.ts`                                   |     4 | Save-payload sanitisation: strips duplicate brand-image preview/original/crop copies, keeps R2 keys and crop metadata, fits a 949 KB Hero Banner save under the 4.5 MB limit, falls back to dropping inline data URLs |
+| 18  | `components/ui/__tests__/simple-image-editor-modal.test.tsx`                        |     1 | Hero Banner crop preview: a superseded image load cannot clear/re-centre the live canvas, and the preview crops from the measured canvas rather than stale metrics |
 
 ## Unit test inventory
 

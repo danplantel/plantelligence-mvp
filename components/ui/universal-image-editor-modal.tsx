@@ -1724,6 +1724,9 @@ export function UniversalImageEditorModal({
       !isDetectingMode &&
       !reseedPendingRef.current
     ) {
+      // Ignore a load that resolves after this effect was cleaned up (e.g. the
+      // canvas was rebuilt at a new size or the modal closed).
+      let cancelled = false;
       const canvas = new Canvas(canvasRef.current, {
         width: responsiveCanvasWidth,
         height: responsiveCanvasHeight,
@@ -1733,7 +1736,7 @@ export function UniversalImageEditorModal({
       fabricCanvasRef.current = canvas;
 
       FabricImage.fromURL(imageSrc).then((img: FabricImage) => {
-        if (img) {
+        if (img && !cancelled && fabricCanvasRef.current === canvas) {
           // Compute aspect ratio and set max-AR warning for logos/normalizer
           if (type === "logo" || type === "normalizer") {
             const originalW = img.width || 1;
@@ -1905,7 +1908,8 @@ export function UniversalImageEditorModal({
       });
 
       return () => {
-        if (fabricCanvasRef.current) {
+        cancelled = true;
+        if (fabricCanvasRef.current === canvas) {
           fabricCanvasRef.current.dispose();
           fabricCanvasRef.current = null;
         }
