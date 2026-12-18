@@ -538,6 +538,68 @@ describe("saving", () => {
     expect(ok).toBe(false);
     expect(mocks.toastError).toHaveBeenCalledWith("Failed to update client");
   });
+
+  it("names the body limit when the platform rejects a save with 413", async () => {
+    const { result } = await loaded({ status: "draft" });
+    mocks.fetch.mockResolvedValue(response(413));
+
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "That change is too large to save. Try a smaller image, then save again.",
+    );
+  });
+
+  it("drops preview-only base64 copies from the brand-image payload", async () => {
+    const huge = "data:image/png;base64," + "A".repeat(400_000);
+    const { result } = await loaded({
+      status: "draft",
+      brandImages: {
+        header: {
+          url: "org/user-1/plans/plan-1/branding/background/hero.png",
+          previewUrl: huge,
+          originalUrl: huge,
+          fileName: "hero.png",
+          fileSize: 1200,
+          width: 2030,
+          height: 840,
+          warnings: [],
+          cropData: {
+            cropped: true,
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 100,
+            originalImage: huge,
+          },
+        },
+      },
+    });
+    mocks.fetch.mockResolvedValue(response(200, { success: true }));
+
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    const body = putBody();
+    const header = body.brandImages.header;
+    expect(header.url).toBe(
+      "org/user-1/plans/plan-1/branding/background/hero.png",
+    );
+    expect(header.previewUrl).toBeUndefined();
+    expect(header.originalUrl).toBeUndefined();
+    expect(header.cropData).toEqual({
+      cropped: true,
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+    });
+    // The multi-hundred-KB preview copies must not make it into the PUT body.
+    expect(JSON.stringify(header)).not.toContain("data:image/png");
+  });
 });
 
 describe("form helpers", () => {

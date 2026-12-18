@@ -46,6 +46,80 @@ interface Client {
   updatedAt: string;
 }
 
+/** Vercel caps a serverless function's request body at 4.5 MB; leave JSON headroom. */
+const MAX_CLIENT_PUT_BYTES = 4_000_000;
+
+/**
+ * Drop the client-only copies of a brand image before it goes into the PUT body.
+ *
+ * `SimpleImageEditorModal` hands back several references to the same picture:
+ * `url` (the exported crop), `previewUrl` (a second copy `BrandImagesSection`
+ * keeps for instant display) and the full original (`originalUrl` /
+ * `cropData.originalImage`) so the editor can re-frame it. For a wide hero photo
+ * those are multi-megabyte base64 strings — doubled — and the JSON body then
+ * exceeds Vercel's 4.5 MB platform limit, which rejects the request at the edge
+ * with a bare 413 before this app's route ever runs.
+ *
+ * The Edit Client page uploads the crop to R2 and persists its key as `url`, so
+ * on the normal path none of these copies are read server-side:
+ *  - `previewUrl` is never read by the API;
+ *  - `originalUrl` is a browser-only re-crop reference;
+ *  - `cropData.originalImage` is only needed by the server's legacy base64 crop
+ *    fallback, which runs only while `url` itself is a data URL.
+ */
+function brandImageSlotForPayload(slot: unknown): unknown {
+  if (!slot || typeof slot !== "object") return slot;
+
+  const { previewUrl: _previewUrl, ...rest } = slot as Record<string, unknown>;
+  const url = typeof rest.url === "string" ? rest.url : "";
+  const urlIsInlineData = url.startsWith("data:");
+
+  if (
+    typeof rest.originalUrl === "string" &&
+    rest.originalUrl.startsWith("data:")
+  ) {
+    delete rest.originalUrl;
+  }
+
+  const cropData = rest.cropData;
+  if (!urlIsInlineData && cropData && typeof cropData === "object") {
+    const { originalImage: _originalImage, ...cropRest } =
+      cropData as Record<string, unknown>;
+    rest.cropData = cropRest;
+  }
+
+  return rest;
+}
+
+/**
+ * Last-resort guard: replace any remaining large inline data URL with
+ * `undefined` (which JSON serialization omits) so the payload fits. The API
+ * route treats a missing brand-image URL as "keep the stored image", so a value
+ * dropped here never wipes an existing picture.
+ */
+function stripLargeDataUrlsDeep<T>(value: T, maxLength = 256 * 1024): T {
+  if (typeof value === "string") {
+    return (
+      value.startsWith("data:") && value.length > maxLength
+        ? undefined
+        : value
+    ) as T;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) =>
+      stripLargeDataUrlsDeep(item, maxLength),
+    ) as unknown as T;
+  }
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      out[key] = stripLargeDataUrlsDeep(item, maxLength);
+    }
+    return out as T;
+  }
+  return value;
+}
+
 export function useEditClient() {
   const params = useParams();
   const router = useRouter();
@@ -966,8 +1040,31 @@ export function useEditClient() {
         mobileDisplayStyle: keyContactsMobileDisplayStyle,
       };
 
+      // Image data URLs are preview-only: keep them out of the request body so
+      // a wide photo cannot trip the platform's 413 body-size limit.
+      const sanitizedCompanyData = (() => {
+        const clone: Record<string, any> = { ...companyData };
+        const brandImages = clone.brandImages;
+        if (brandImages && typeof brandImages === "object") {
+          const nextBrandImages: Record<string, unknown> = {};
+          for (const [key, slot] of Object.entries(
+            brandImages as Record<string, unknown>,
+          )) {
+            nextBrandImages[key] =
+              key === "_meta" ? slot : brandImageSlotForPayload(slot);
+          }
+          clone.brandImages = nextBrandImages;
+        }
+        if (clone.companyLogo && typeof clone.companyLogo === "object") {
+          const { previewUrl: _previewUrl, ...logoRest } = clone.companyLogo as
+            Record<string, unknown>;
+          clone.companyLogo = logoRest;
+        }
+        return clone;
+      })();
+
       const payload = {
-        ...companyData,
+        ...sanitizedCompanyData,
         heroTitle,
         heroDescription,
         missionHeadline,
@@ -981,15 +1078,29 @@ export function useEditClient() {
         categoryPortalVisibility: getCategoryPortalVisibility(categoryPortalVisibility),
       };
 
+      let bodyText = JSON.stringify(payload);
+      if (bodyText.length > MAX_CLIENT_PUT_BYTES) {
+        console.warn(
+          "[Edit Client] save payload is too large (%d chars) — dropping inline image data",
+          bodyText.length,
+        );
+        bodyText = JSON.stringify(stripLargeDataUrlsDeep(payload));
+      }
+
       const response = await fetch(`/api/clients/${clientId}`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(payload),
+        body: bodyText,
       });
 
       if (!response.ok) {
+        if (response.status === 413) {
+          throw new Error(
+            "That change is too large to save. Try a smaller image, then save again.",
+          );
+        }
         throw new Error("Failed to update client");
       }
 
@@ -1002,7 +1113,15 @@ export function useEditClient() {
       }
     } catch (error) {
       console.error("Error updating client:", error);
-      if (!options.silent) toast.error("Failed to update client");
+      if (!options.silent) {
+        toast.error(
+          error instanceof Error &&
+            error.message &&
+            error.message !== "Failed to update client"
+            ? error.message
+            : "Failed to update client",
+        );
+      }
     } finally {
       setSaving(false);
     }

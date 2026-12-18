@@ -3313,6 +3313,12 @@ export default function EditClientPage() {
   // Number of newly-uploaded documents still awaiting the "I confirm these
   // documents are accurate..." checkbox. Blocks Save Changes until confirmed.
   const [pendingDocumentUploads, setPendingDocumentUploads] = useState(0);
+  // In-flight brand-image uploads (crop → R2). Autosave and explicit saves wait
+  // for these so the PUT carries the R2 key rather than the editor's
+  // multi-megabyte data URL, which Vercel rejects with a 413 before the route
+  // even runs.
+  const [pendingBrandImageUploads, setPendingBrandImageUploads] = useState(0);
+  const pendingBrandImageUploadsRef = useRef<Promise<void>>(Promise.resolve());
   // Step 1 (Company Basics) error scroll-to target. Set when Save finds missing
   // required fields; the effect below switches to the Company tab and scrolls.
   const [step1ScrollTarget, setStep1ScrollTarget] = useState<string | null>(null);
@@ -3992,6 +3998,8 @@ export default function EditClientPage() {
         : clientStatus === "Active" && !isFormValid()
           ? "Complete the required fields to save"
           : null;
+  /** A crop is still being uploaded to R2 — don't write the inline data URL. */
+  const isUploadingBrandImages = pendingBrandImageUploads > 0;
 
   const hasUnsavedChanges =
     savedSignature !== null && savedSignature !== draftSignature;
@@ -4015,6 +4023,20 @@ export default function EditClientPage() {
   }, [draftSignature]);
 
   /**
+   * Persist through the hook, first waiting for any brand-image upload that is
+   * still turning a data URL into an R2 key. Every save path uses this: the
+   * autosave, the explicit Save button, the disclaimer confirmation dialog and
+   * the Preview overlay's Save.
+   */
+  const persistClient = useCallback(
+    async (options?: { silent?: boolean }) => {
+      await pendingBrandImageUploadsRef.current;
+      return handleSave(options);
+    },
+    [handleSave],
+  );
+
+  /**
    * The autosave's write. Silent on purpose — the autosave status toast reports
    * the outcome — and it moves the baseline only to the state it actually SENT,
    * so an edit made while the request was in flight stays dirty and goes out on
@@ -4023,17 +4045,17 @@ export default function EditClientPage() {
   const autosavePlan = useCallback(async (): Promise<boolean> => {
     if (autosavePauseReason) return true;
     const sentSignature = draftSignature;
-    const ok = await handleSave({ silent: true });
+    const ok = await persistClient({ silent: true });
     if (!ok) {
       setAutosaveFailed(true);
       return false;
     }
     setSavedSignature(sentSignature);
     return true;
-  }, [autosavePauseReason, draftSignature, handleSave]);
+  }, [autosavePauseReason, draftSignature, persistClient]);
 
   useAutosave({
-    isDirty: hasUnsavedChanges && !autosavePauseReason,
+    isDirty: hasUnsavedChanges && !autosavePauseReason && !isUploadingBrandImages,
     version: draftSignature,
     save: autosavePlan,
   });
@@ -4044,15 +4066,17 @@ export default function EditClientPage() {
    * cluster keeps its spacing; the footer bar keeps only Cancel/Save actions.
    */
   const autosaveStatus: { status: SaveStatus; label: string } =
-    autosavePauseReason
-      ? { status: "paused", label: autosavePauseReason }
-      : autosaveFailed
-        ? { status: "error", label: "Couldn’t save — your changes are kept" }
-        : saving
-          ? { status: "saving", label: "Saving…" }
-          : hasUnsavedChanges
-            ? { status: "pending", label: "Saving automatically…" }
-            : { status: "saved", label: "All changes saved" };
+    isUploadingBrandImages
+      ? { status: "saving", label: "Uploading image…" }
+      : autosavePauseReason
+        ? { status: "paused", label: autosavePauseReason }
+        : autosaveFailed
+          ? { status: "error", label: "Couldn’t save — your changes are kept" }
+          : saving
+            ? { status: "saving", label: "Saving…" }
+            : hasUnsavedChanges
+              ? { status: "pending", label: "Saving automatically…" }
+              : { status: "saved", label: "All changes saved" };
 
   const headlineRef = useRef<HTMLInputElement>(null);
   const bodyTextRef = useRef<HTMLTextAreaElement>(null);
@@ -4269,28 +4293,59 @@ export default function EditClientPage() {
       return;
     }
 
-    // Phase 1 — show the crop now.
+    // Phase 1 — show the crop now. The state carries the inline data URLs so the
+    // card paints immediately; `useEditClient.handleSave` strips them from the
+    // request body and autosave waits for the R2 keys below before writing.
     handleInputChange("brandImages", brandImages);
 
+    setPendingBrandImageUploads((count) => count + 1);
+
     const updated = { ...brandImages };
-    return Promise.all(
+    const uploads = Promise.all(
       slots.map(async ({ key, r2Slot }) => {
         const img = updated[key];
         if (img?.url?.startsWith?.("data:")) {
-          const keyResult = await uploadBrandingToR2({
-            dataUrlOrFile: img.url,
-            fileName: img.fileName || key,
-            clientId,
-            slot: r2Slot,
-          });
-          if (keyResult) {
-            (updated as Record<string, unknown>)[key] = { ...img, url: keyResult };
+          try {
+            const keyResult = await uploadBrandingToR2({
+              dataUrlOrFile: img.url,
+              fileName: img.fileName || key,
+              clientId,
+              slot: r2Slot,
+            });
+            if (keyResult) {
+              (updated as Record<string, unknown>)[key] = { ...img, url: keyResult };
+            }
+          } catch (error) {
+            // Keep the inline crop on screen; the save path strips it rather
+            // than blowing the request limit, and the advisor is told why.
+            console.error(
+              `[edit-client] failed to upload ${String(key)} branding image:`,
+              error,
+            );
+            toast.error(
+              "We couldn’t upload that image to storage. Try again, or use a smaller image.",
+            );
           }
         }
       }),
     ).then(() => {
       handleInputChange("brandImages", updated);
     });
+
+    const tracked = uploads
+      .catch(() => {
+        // Individual upload failures are reported above; never reject the
+        // caller's await on one slot.
+      })
+      .finally(() => {
+        setPendingBrandImageUploads((count) => Math.max(0, count - 1));
+      });
+
+    // Chain so a save started during any upload waits for all of them.
+    pendingBrandImageUploadsRef.current = pendingBrandImageUploadsRef.current.then(
+      () => tracked,
+    );
+    return tracked;
   };
 
   useEffect(() => {
@@ -4502,7 +4557,7 @@ export default function EditClientPage() {
       setActiveTab("preview");
       setTab2ScrollField(tab2ErrorFields[0]);
     }
-    const ok = await handleSave();
+    const ok = await persistClient();
     // The rename creates a new alias — record the newly saved slug and refresh
     // the Previous URLs list so the old slug shows as a saved alias (with a
     // Release action) instead of "Pending save".
@@ -4540,7 +4595,7 @@ export default function EditClientPage() {
     }
     setIsSavingDisclaimer(true);
     try {
-      const ok = await handleSave();
+      const ok = await persistClient();
       // Only close the dialog once the save succeeds (the success toast is
       // shown by handleSave). On failure it stays open so the user can retry.
       if (ok) {
@@ -4672,7 +4727,7 @@ export default function EditClientPage() {
         welcomeData={welcomeData}
         keyContacts={keyContacts}
         onBackClick={() => setShowPreview(false)}
-        onSave={handleSave}
+        onSave={persistClient}
         saving={saving}
       />
     );
