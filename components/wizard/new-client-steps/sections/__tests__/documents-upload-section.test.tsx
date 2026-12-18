@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -422,5 +422,130 @@ describe("DocumentsUploadSection review list", () => {
     expect(screen.getByText("one.pdf")).toBeInTheDocument();
     expect(screen.getByText("two.pdf")).toBeInTheDocument();
     expect(screen.getByText("three.pdf")).toBeInTheDocument();
+  });
+
+  it("flags a single duplicate immediately at selection time, before upload and AI naming", async () => {
+    render(
+      <DocumentsUploadSection
+        documents={[
+          {
+            id: "cm-existing",
+            name: "Summary Plan Description",
+            file: "r2:stored",
+            type: "other",
+            size: 10,
+            status: "success",
+            originalFileName: "existing.pdf",
+            category: "Retirement",
+          } as any,
+        ]}
+        onDocumentsChange={vi.fn()}
+      />,
+    );
+
+    dropFile("existing.pdf");
+
+    // Duplicate is caught right away: no category dialog, no upload, no AI naming.
+    await waitFor(() =>
+      expect(mocks.toast.info).toHaveBeenCalledWith(
+        '"existing.pdf" is already in the documents list.',
+      ),
+    );
+    expect(
+      screen.queryByRole("button", { name: /Start uploading/i }),
+    ).not.toBeInTheDocument();
+    expect(mocks.suggest).not.toHaveBeenCalled();
+    expect(mocks.toast.info).not.toHaveBeenCalledWith(
+      "Some files were skipped as duplicates.",
+    );
+    expect(screen.queryByText(/Review \d+ file/)).not.toBeInTheDocument();
+  });
+
+  it("filters duplicates out of a mixed batch at selection time and uploads the rest", async () => {
+    render(
+      <DocumentsUploadSection
+        documents={[
+          {
+            id: "cm-existing",
+            name: "Summary Plan Description",
+            file: "r2:stored",
+            type: "other",
+            size: 10,
+            status: "success",
+            originalFileName: "existing.pdf",
+            category: "Retirement",
+          } as any,
+        ]}
+        onDocumentsChange={vi.fn()}
+      />,
+    );
+
+    const input = document.getElementById("document-file") as HTMLInputElement;
+    fireEvent.change(input, {
+      target: { files: [pdf("existing.pdf"), pdf("fresh.pdf")] },
+    });
+
+    // Only the fresh file proceeds to the category dialog.
+    const confirm = await screen.findByRole("button", {
+      name: /Start uploading 1 file/i,
+    });
+    expect(mocks.toast.info).toHaveBeenCalledWith(
+      "1 of 2 files were skipped as duplicates.",
+    );
+    fireEvent.click(confirm);
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(/Review 1 file\s+before adding/i),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.getByText("fresh.pdf")).toBeInTheDocument();
+    expect(screen.queryByText("existing.pdf")).not.toBeInTheDocument();
+  });
+
+  it("still flags a single duplicate when the documents list arrives mid-upload", async () => {
+    let setDocsExternal: React.Dispatch<React.SetStateAction<any[]>> = () => {};
+    function Harness() {
+      const [docs, setDocs] = React.useState<any[]>([]);
+      setDocsExternal = setDocs;
+      return (
+        <DocumentsUploadSection documents={docs} onDocumentsChange={vi.fn()} />
+      );
+    }
+    render(<Harness />);
+
+    // Hold AI naming open so the initial server load lands mid-upload.
+    const pendingNaming = deferred<any[]>();
+    mocks.suggest.mockImplementationOnce(() => pendingNaming.promise);
+
+    dropFile("existing.pdf");
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Start uploading 1 file/i }),
+    );
+    await screen.findByText(/Naming 1 of 1/i);
+
+    act(() => {
+      setDocsExternal([
+        {
+          id: "cm-existing",
+          name: "Summary Plan Description",
+          file: "r2:stored",
+          type: "other",
+          size: 10,
+          status: "success",
+          originalFileName: "existing.pdf",
+          category: "Retirement",
+        },
+      ]);
+    });
+
+    pendingNaming.resolve([{}]);
+
+    await waitFor(() =>
+      expect(mocks.toast.info).toHaveBeenCalledWith(
+        '"existing.pdf" is already in the documents list.',
+      ),
+    );
+    expect(screen.queryByText(/Review \d+ file/)).not.toBeInTheDocument();
   });
 });

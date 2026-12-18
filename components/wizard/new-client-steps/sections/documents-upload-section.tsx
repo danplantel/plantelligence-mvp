@@ -114,6 +114,24 @@ function describeReviewConfirmLabel(count: number): string {
   return `Add all ${count} documents`;
 }
 
+/**
+ * Announce files skipped because they duplicate documents already present
+ * (committed or staged in review). Uses singular wording when a single file
+ * was picked so "Some files were skipped…" never shows for one document.
+ */
+function notifySkippedDuplicates(total: number, skippedNames: string[]) {
+  if (skippedNames.length === 0) return;
+  if (total === 1) {
+    toast.info(`"${skippedNames[0]}" is already in the documents list.`);
+  } else if (skippedNames.length === total) {
+    toast.info(`All ${total} files are already in the documents list.`);
+  } else {
+    toast.info(
+      `${skippedNames.length} of ${total} files were skipped as duplicates.`,
+    );
+  }
+}
+
 interface DocumentsUploadSectionProps {
   documents: Document[];
   onDocumentsChange: (documents: Document[]) => void;
@@ -205,6 +223,11 @@ export function DocumentsUploadSection({
    *  they never act on a stale render's list. */
   const reviewDocumentsRef = useRef<Document[]>(reviewDocuments);
   reviewDocumentsRef.current = reviewDocuments;
+  /** Latest committed documents — the server load / auto-persist can land while
+   *  a file is uploading, so the duplicate check must not use the stale
+   *  `documents` snapshot captured when the upload began. */
+  const documentsRef = useRef<Document[]>(documents);
+  documentsRef.current = documents;
   /** Scroll target for the review list when uploads finish. */
   const reviewSectionRef = useRef<HTMLDivElement>(null);
   /** Scroll target for the "Uploading…" status card shown while files upload/naming. */
@@ -873,27 +896,35 @@ export function DocumentsUploadSection({
 
         // Build dedup keys: when fixedCategory is set, include category so the same
         // file can exist in different categories without being flagged as a duplicate.
-        // Include rows already staged in the review list so a follow-up upload
-        // can never stage the same file twice.
+        // Read the LATEST committed documents + staged review rows (refs) rather
+        // than the closure's `documents` snapshot: the initial server load or an
+        // auto-persist response can land while the file is still uploading, which
+        // made duplicate detection depend on timing (sometimes flagged, sometimes
+        // not). Adding each kept key as we go also drops duplicates that share a
+        // name within the same batch.
+        const dedupKey = (d: Document) => {
+          const name = (d.originalFileName || d.name || "").toLowerCase();
+          return fixedCategory ? `${name}::${d.category || ""}` : name;
+        };
         const existingKeys = new Set(
-          [...documents, ...reviewDocumentsRef.current].map((d) => {
-            const name = (d.originalFileName || d.name || "").toLowerCase();
-            return fixedCategory ? `${name}::${d.category || ""}` : name;
-          }),
+          [...documentsRef.current, ...reviewDocumentsRef.current].map(
+            dedupKey,
+          ),
         );
-        const toAdd = newDocuments.filter((d) => {
-          const name = (d.originalFileName || d.name || "").toLowerCase();
-          const key = fixedCategory ? `${name}::${d.category || ""}` : name;
-          return !existingKeys.has(key);
-        });
-        toAdd.forEach((d) => {
-          const name = (d.originalFileName || d.name || "").toLowerCase();
-          const key = fixedCategory ? `${name}::${d.category || ""}` : name;
+        const toAdd: Document[] = [];
+        const skippedNames: string[] = [];
+        for (const d of newDocuments) {
+          const key = dedupKey(d);
+          if (existingKeys.has(key)) {
+            skippedNames.push(
+              d.originalFileName || d.name || "This file",
+            );
+            continue;
+          }
           existingKeys.add(key);
-        });
-        if (toAdd.length < newDocuments.length) {
-          toast.info("Some files were skipped as duplicates.");
+          toAdd.push(d);
         }
+        notifySkippedDuplicates(newDocuments.length, skippedNames);
         if (cancelUploadRef.current) {
           // If cancelled, bail out without adding documents or showing review
           return;
@@ -942,7 +973,7 @@ export function DocumentsUploadSection({
               return next;
             });
           } else {
-            onDocumentsChange([...documents, ...toAdd]);
+            onDocumentsChange([...documentsRef.current, ...toAdd]);
             const needsCategory = toAdd.filter((d) => !d.category?.trim());
             if (needsCategory.length > 0) {
               toast.info("Category required", {
@@ -993,22 +1024,45 @@ export function DocumentsUploadSection({
       return;
     }
 
-    if (files.length === 1) {
+    // Reject duplicates immediately — before the category dialog, R2 upload,
+    // analysis and AI naming — so the advisor gets the answer right away
+    // instead of waiting for the whole upload pipeline to finish.
+    const existingKeys = new Set<string>();
+    for (const d of [...documentsRef.current, ...reviewDocumentsRef.current]) {
+      const name = (d.originalFileName || d.name || "").toLowerCase();
+      existingKeys.add(fixedCategory ? `${name}::${d.category || ""}` : name);
+    }
+    const uniqueFiles: File[] = [];
+    const skippedNames: string[] = [];
+    for (const file of files) {
+      const name = file.name.toLowerCase();
+      const key = fixedCategory ? `${name}::${fixedCategory}` : name;
+      if (existingKeys.has(key)) {
+        skippedNames.push(file.name);
+        continue;
+      }
+      existingKeys.add(key);
+      uniqueFiles.push(file);
+    }
+    notifySkippedDuplicates(files.length, skippedNames);
+    if (uniqueFiles.length === 0) return;
+
+    if (uniqueFiles.length === 1) {
       // Route single file through the same flow as multi-file (category dialog + AI naming + review UI)
       if (!fixedCategory) {
         setBatchCategory("Retirement");
-        setPendingBatchFiles(files);
+        setPendingBatchFiles(uniqueFiles);
         setBatchCategoryDialogOpen(true);
         return;
       }
-      void addDocumentsFromFiles(files);
+      void addDocumentsFromFiles(uniqueFiles);
       return;
     }
 
     // Enforce batch limit
-    if (files.length > MAX_BATCH_FILE_COUNT) {
+    if (uniqueFiles.length > MAX_BATCH_FILE_COUNT) {
       toast.error(
-        `You can only upload up to ${MAX_BATCH_FILE_COUNT} documents at a time. You selected ${files.length}. Please upload ${MAX_BATCH_FILE_COUNT} or fewer.`,
+        `You can only upload up to ${MAX_BATCH_FILE_COUNT} documents at a time. You selected ${uniqueFiles.length}. Please upload ${MAX_BATCH_FILE_COUNT} or fewer.`,
       );
       return;
     }
@@ -1016,12 +1070,12 @@ export function DocumentsUploadSection({
     // Multiple files — show category dialog before processing
     if (!fixedCategory) {
       setBatchCategory("Retirement");
-      setPendingBatchFiles(files);
+      setPendingBatchFiles(uniqueFiles);
       setBatchCategoryDialogOpen(true);
       return;
     }
 
-    void addDocumentsFromFiles(files);
+    void addDocumentsFromFiles(uniqueFiles);
   };
 
   const handleFilesSelected = async (files: File[]) => {
@@ -1374,8 +1428,9 @@ export function DocumentsUploadSection({
     isAddingRef.current = true;
 
     try {
+      const latestDocuments = documentsRef.current;
       const existingNames = new Set(
-        documents.map((d) =>
+        latestDocuments.map((d) =>
           (d.originalFileName || d.name || "").toLowerCase(),
         ),
       );
@@ -1386,7 +1441,15 @@ export function DocumentsUploadSection({
           ),
       );
       if (unique.length === 0) {
-        toast.info("All files are duplicates of existing documents.");
+        toast.info(
+          reviewDocuments.length === 1
+            ? `"${
+                reviewDocuments[0].originalFileName ||
+                reviewDocuments[0].name ||
+                "This file"
+              }" is already in the documents list.`
+            : `All ${reviewDocuments.length} files are already in the documents list.`,
+        );
         setReviewDocuments([]);
         setIsReviewing(false);
         setConfirmedReview(false);
@@ -1395,12 +1458,18 @@ export function DocumentsUploadSection({
       }
       if (unique.length < reviewDocuments.length) {
         toast.info(
-          `${
-            reviewDocuments.length - unique.length
-          } duplicate file(s) skipped.`,
+          reviewDocuments.length === 1
+            ? `"${
+                reviewDocuments[0].originalFileName ||
+                reviewDocuments[0].name ||
+                "This file"
+              }" is already in the documents list.`
+            : `${
+                reviewDocuments.length - unique.length
+              } of ${reviewDocuments.length} files were skipped as duplicates.`,
         );
       }
-      onDocumentsChange([...documents, ...unique]);
+      onDocumentsChange([...latestDocuments, ...unique]);
       // Auto-saving callers report the save lifecycle themselves once the
       // write completes; announcing "added" here would fire before the save
       // starts (and then be followed by "Saving…").
