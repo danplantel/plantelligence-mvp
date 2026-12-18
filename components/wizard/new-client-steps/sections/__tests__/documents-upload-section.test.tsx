@@ -548,4 +548,37 @@ describe("DocumentsUploadSection review list", () => {
     );
     expect(screen.queryByText(/Review \d+ file/)).not.toBeInTheDocument();
   });
+
+  it("keeps an AI-suggested document name in Spanish for Spanish documents", async () => {
+    mocks.suggest.mockImplementationOnce(async (inputs: any[]) =>
+      inputs.map(() => ({
+        display_title: "Folleto de Inscripción - Plan de Jubilación",
+        description: "Explica los beneficios del plan.",
+        language: "es",
+      })),
+    );
+
+    render(
+      <DocumentsUploadSection documents={[]} onDocumentsChange={vi.fn()} />,
+    );
+
+    dropFile("guia-de-inscripcion.pdf");
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Start uploading 1 file/i }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(/Review 1 file\s+before adding/i),
+      ).toBeInTheDocument(),
+    );
+    // Spanish title is standardized in Spanish (Spanish coverage word), not
+    // run through the English Title Case / English coverage rules.
+    expect(
+      screen.getByDisplayValue("Folleto de Inscripción - Jubilación"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByDisplayValue("Explica los beneficios del plan."),
+    ).toBeInTheDocument();
+  });
 });

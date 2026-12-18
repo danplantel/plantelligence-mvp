@@ -860,12 +860,29 @@ export function DocumentsUploadSection({
                   typeof descriptionCandidate === "string"
                     ? descriptionCandidate.trim()
                     : "";
+                // Standardize in the document's language: Spanish documents keep
+                // a Spanish document name (Spanish casing + Spanish coverage
+                // words) rather than being forced through the English rules.
+                const resultLanguageRaw =
+                  typeof parsed?.language === "string"
+                    ? parsed.language.toLowerCase()
+                    : "";
+                const titleLanguage: "en" | "es" = resultLanguageRaw.startsWith(
+                  "es",
+                )
+                  ? "es"
+                  : resultLanguageRaw
+                  ? "en"
+                  : newDocuments[i].language === "ES"
+                  ? "es"
+                  : "en";
                 // Enforce the standardized naming convention (no company/plan
                 // names, no years/codes, `[Document Type] - [Coverage Type]`),
                 // even if an older API response is in play.
                 const standardizedTitle = standardizeDocumentTitle(title, {
                   companyName,
                   planName: companyName,
+                  language: titleLanguage,
                 });
                 if (standardizedTitle) {
                   newDocuments[i] = {

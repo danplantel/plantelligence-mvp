@@ -95,6 +95,7 @@ Always produce a standardized employee-facing document title in exactly one of t
 
 - [Document Type]: a concise Title Case noun phrase naming what the document IS (for example: "Summary Plan Description", "Summary of Benefits and Coverage", "Enrollment Guide", "Beneficiary Designation Form", "Fee Disclosure Notice", "QDIA Notice", "Plan Highlights", "Claim Form", "Benefit Summary").
 - [Coverage Type]: OPTIONAL, and only one of these generic benefit coverages: Medical, Dental, Vision, Life, Disability, Retirement, 401(k), 403(b), 457(b), HSA, FSA, HRA, Accident, Critical Illness, Hospital Indemnity, EAP, PTO, Wellness. Include it only when the document is specific to that coverage; otherwise omit it.
+- Spanish documents: write BOTH parts of the title in Spanish — a Spanish [Document Type] (for example "Folleto de Inscripción", "Resumen del Plan", "Solicitud de Beneficiario", "Aviso de Divulgación") and the Spanish [Coverage Type]: Médico, Dental, Visión, Vida, Discapacidad, Jubilación, 401(k), 403(b), 457(b), HSA, FSA, HRA, Accidentes, Enfermedad Crítica, Indemnización Hospitalaria, EAP, PTO, Bienestar. Never use an English coverage word in a Spanish title, and keep Spanish connector words ("de", "del", "la", "y", "para") lowercase.
 - Separate the two parts with a single hyphen surrounded by spaces: " - ". Never list more than one coverage type.
 - The title must make sense to an employee without the employer's name.
 
@@ -494,11 +495,21 @@ ${JSON.stringify(availableDocumentTypes || {})}`;
       }
     }
 
+    // Normalize the document language first: the standardized title must be
+    // produced in that language (Spanish documents get a Spanish document name
+    // with Spanish casing and Spanish coverage words).
+    const normalizedLanguage: "en" | "es" =
+      result.language === "es" ||
+      String(result.language || "").toLowerCase().startsWith("es")
+        ? "es"
+        : "en";
+
     // Validate required fields
     const validated = {
       display_title: standardizeDocumentTitle(result.display_title || "", {
         companyName: typeof companyName === "string" ? companyName : null,
         planName: typeof planName === "string" ? planName : null,
+        language: normalizedLanguage,
       }),
       description: result.description || "",
       canonical_document_type: result.canonical_document_type ?? null,
@@ -510,11 +521,7 @@ ${JSON.stringify(availableDocumentTypes || {})}`;
       provider: result.provider ?? null,
       plan_option: result.plan_option ?? null,
       document_year: result.document_year ?? null,
-      language:
-        result.language === "es" ||
-        String(result.language || "").toLowerCase().startsWith("es")
-          ? "es"
-          : "en",
+      language: normalizedLanguage,
       document_completion_status: result.document_completion_status || "informational",
       is_combined_document: typeof result.is_combined_document === "boolean" ? result.is_combined_document : false,
       combined_document_types: Array.isArray(result.combined_document_types) ? result.combined_document_types : [],

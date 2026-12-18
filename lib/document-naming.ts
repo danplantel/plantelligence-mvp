@@ -60,6 +60,84 @@ const GENERIC_COVERAGES: CoverageRule[] = [
   { keywords: ["wellness"], display: "Wellness" },
 ];
 
+/**
+ * Spanish coverage names. Spanish documents keep a Spanish document name, so
+ * the coverage segment is rendered in Spanish (and English model output such
+ * as "Retirement" is translated to its Spanish equivalent).
+ */
+const GENERIC_COVERAGES_ES: CoverageRule[] = [
+  {
+    keywords: ["médico", "medico", "médica", "medica", "salud", "medical", "health", "group health"],
+    display: "Médico",
+  },
+  { keywords: ["dental"], display: "Dental" },
+  { keywords: ["visión", "vision"], display: "Visión" },
+  { keywords: ["vida", "life", "group life", "seguro de vida"], display: "Vida" },
+  {
+    keywords: ["discapacidad", "incapacidad", "disability"],
+    display: "Discapacidad",
+  },
+  { keywords: ["jubilación", "jubilacion", "retiro", "retirement"], display: "Jubilación" },
+  { keywords: ["401(k)", "401k"], display: "401(k)" },
+  { keywords: ["403(b)", "403b"], display: "403(b)" },
+  { keywords: ["457(b)", "457b"], display: "457(b)" },
+  { keywords: ["hsa", "cuenta de ahorros de salud", "health savings account"], display: "HSA" },
+  { keywords: ["fsa", "cuenta de gastos flexibles", "flexible spending account"], display: "FSA" },
+  { keywords: ["hra", "acuerdo de reembolso de salud", "health reimbursement arrangement"], display: "HRA" },
+  { keywords: ["accidente", "accidentes", "accident"], display: "Accidentes" },
+  {
+    keywords: ["enfermedad crítica", "enfermedad critica", "enfermedad grave", "critical illness"],
+    display: "Enfermedad Crítica",
+  },
+  {
+    keywords: ["indemnización hospitalaria", "indemnizacion hospitalaria", "hospital indemnity"],
+    display: "Indemnización Hospitalaria",
+  },
+  { keywords: ["eap", "programa de asistencia al empleado", "employee assistance program"], display: "EAP" },
+  { keywords: ["pto", "tiempo libre pagado", "vacaciones", "paid time off"], display: "PTO" },
+  { keywords: ["bienestar", "wellness"], display: "Bienestar" },
+];
+
+/** Spanish connector words that stay lowercase inside a document name. */
+const SMALL_WORDS_ES = new Set([
+  "a",
+  "al",
+  "ante",
+  "bajo",
+  "con",
+  "contra",
+  "de",
+  "del",
+  "desde",
+  "durante",
+  "e",
+  "el",
+  "en",
+  "entre",
+  "hacia",
+  "hasta",
+  "la",
+  "las",
+  "lo",
+  "los",
+  "o",
+  "para",
+  "por",
+  "que",
+  "se",
+  "sin",
+  "sobre",
+  "su",
+  "sus",
+  "tras",
+  "u",
+  "un",
+  "una",
+  "unas",
+  "unos",
+  "y",
+]);
+
 const SMALL_WORDS = new Set([
   "a",
   "an",
@@ -125,9 +203,12 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Lowercase alphanumeric key used for coverage matching ("401(k)" → "401 k"). */
+/** Lowercase alphanumeric key used for coverage matching ("401(k)" → "401 k").
+ *  Diacritics are folded so "jubilación" matches the same key as "jubilacion". */
 function normalizeKey(value: string): string {
   return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, " ")
     .replace(/\s+/g, " ")
@@ -140,12 +221,16 @@ function normalizeKey(value: string): string {
  * Returns null when the qualifier is a plan/company name rather than a
  * recognized coverage type.
  */
-function pickGenericCoverage(rawQualifier: string): string | null {
+function pickGenericCoverage(
+  rawQualifier: string,
+  language: DocumentTitleLanguage = "en",
+): string | null {
   const key = normalizeKey(rawQualifier);
   if (!key) return null;
 
   const candidates: { keyword: string; display: string }[] = [];
-  for (const rule of GENERIC_COVERAGES) {
+  const rules = language === "es" ? GENERIC_COVERAGES_ES : GENERIC_COVERAGES;
+  for (const rule of rules) {
     for (const keyword of rule.keywords) {
       const normalizedKeyword = normalizeKey(keyword);
       if (!normalizedKeyword) continue;
@@ -167,7 +252,12 @@ function pickGenericCoverage(rawQualifier: string): string | null {
   return best?.display ?? null;
 }
 
-function caseToken(token: string, index: number, total: number): string {
+function caseToken(
+  token: string,
+  index: number,
+  total: number,
+  language: DocumentTitleLanguage = "en",
+): string {
   if (!token) return token;
 
   // Preserve a trailing punctuation tail; do NOT strip ")" because tokens such
@@ -191,7 +281,8 @@ function caseToken(token: string, index: number, total: number): string {
   // their shape rather than being re-cased.
   if (/\d/.test(core)) return leading + core + tail;
 
-  if (SMALL_WORDS.has(lower) && index > 0 && index < total - 1) {
+  const smallWords = language === "es" ? SMALL_WORDS_ES : SMALL_WORDS;
+  if (smallWords.has(lower) && index > 0 && index < total - 1) {
     return leading + lower + tail;
   }
 
@@ -201,7 +292,7 @@ function caseToken(token: string, index: number, total: number): string {
       const partLower = part.toLowerCase();
       const acronym = KNOWN_ACRONYMS[partLower];
       if (acronym) return acronym;
-      if (SMALL_WORDS.has(partLower)) return partLower;
+      if (smallWords.has(partLower)) return partLower;
       return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
     });
     return leading + parts.join("-") + tail;
@@ -210,9 +301,14 @@ function caseToken(token: string, index: number, total: number): string {
   return leading + core.charAt(0).toUpperCase() + core.slice(1).toLowerCase() + tail;
 }
 
-function titleCasePhrase(phrase: string): string {
+function titleCasePhrase(
+  phrase: string,
+  language: DocumentTitleLanguage = "en",
+): string {
   const tokens = phrase.split(/\s+/).filter(Boolean);
-  return tokens.map((token, i) => caseToken(token, i, tokens.length)).join(" ");
+  return tokens
+    .map((token, i) => caseToken(token, i, tokens.length, language))
+    .join(" ");
 }
 
 function clampAtWordBoundary(text: string, maxLength: number): string {
@@ -224,11 +320,20 @@ function clampAtWordBoundary(text: string, maxLength: number): string {
   return trimmed || text.slice(0, maxLength).trim();
 }
 
+/** Language of the document whose name is being standardized. */
+export type DocumentTitleLanguage = "en" | "es";
+
 export interface DocumentTitleOptions {
   /** The plan's company / employer name — must never appear in a title. */
   companyName?: string | null;
   /** Optional plan name — must never appear in a title. */
   planName?: string | null;
+  /**
+   * Document language. Spanish documents keep Spanish connector casing and a
+   * Spanish coverage name (e.g. "Folleto de Inscripción - Jubilación") instead
+   * of being forced through the English Title Case + English coverage rules.
+   */
+  language?: DocumentTitleLanguage;
 }
 
 /**
@@ -243,6 +348,9 @@ export function standardizeDocumentTitle(
 ): string {
   let title = String(rawTitle ?? "");
   if (!title.trim()) return "";
+
+  const language: DocumentTitleLanguage =
+    options.language === "es" ? "es" : "en";
 
   title = title
     .replace(/\u0026amp;/gi, "&")
@@ -300,18 +408,18 @@ export function standardizeDocumentTitle(
   // Summary Plan Description") by promoting the non-coverage segment.
   let documentTypeSegment = segments[0];
   let coverageSegments = segments.slice(1);
-  if (segments.length > 1 && pickGenericCoverage(segments[0])) {
+  if (segments.length > 1 && pickGenericCoverage(segments[0], language)) {
     const typeSegment = segments
       .slice(1)
-      .find((segment) => !pickGenericCoverage(segment));
+      .find((segment) => !pickGenericCoverage(segment, language));
     if (typeSegment) {
       documentTypeSegment = typeSegment;
       coverageSegments = segments.filter((segment) => segment !== typeSegment);
     }
   }
 
-  const documentType = titleCasePhrase(documentTypeSegment);
-  const coverage = pickGenericCoverage(coverageSegments.join(" "));
+  const documentType = titleCasePhrase(documentTypeSegment, language);
+  const coverage = pickGenericCoverage(coverageSegments.join(" "), language);
   const standardized = (coverage
     ? `${documentType} - ${coverage}`
     : documentType

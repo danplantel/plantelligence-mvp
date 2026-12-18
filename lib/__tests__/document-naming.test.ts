@@ -97,3 +97,50 @@ describe("standardizeDocumentTitle", () => {
     expect(longTitle.startsWith(result)).toBe(true);
   });
 });
+
+describe("standardizeDocumentTitle — Spanish documents", () => {
+  it("keeps Spanish connector words lowercase and keeps a Spanish coverage", () => {
+    expect(
+      standardizeDocumentTitle("folleto de inscripción - plan de jubilación", {
+        language: "es",
+      }),
+    ).toBe("Folleto de Inscripción - Jubilación");
+    expect(
+      standardizeDocumentTitle("GUÍA DE INSCRIPCIÓN - PLAN DE SALUD", {
+        language: "es",
+      }),
+    ).toBe("Guía de Inscripción - Médico");
+  });
+
+  it("translates an English coverage word to Spanish in a Spanish title", () => {
+    expect(
+      standardizeDocumentTitle(
+        "Resumen de Beneficios y Cobertura - Retirement",
+        { language: "es" },
+      ),
+    ).toBe("Resumen de Beneficios y Cobertura - Jubilación");
+  });
+
+  it("keeps accented document types and strips company/plan names", () => {
+    expect(
+      standardizeDocumentTitle(
+        "Precision Optical - Folleto de Inscripción - Dental",
+        { companyName: "Precision Optical", language: "es" },
+      ),
+    ).toBe("Folleto de Inscripción - Dental");
+    expect(
+      standardizeDocumentTitle(
+        "Solicitud de Beneficiario - Plan de Jubilación 401(k)",
+        { language: "es" },
+      ),
+    ).toBe("Solicitud de Beneficiario - Jubilación");
+  });
+
+  it("keeps English titles on the English rules when language is en", () => {
+    expect(
+      standardizeDocumentTitle("enrollment guide - retirement", {
+        language: "en",
+      }),
+    ).toBe("Enrollment Guide - Retirement");
+  });
+});
