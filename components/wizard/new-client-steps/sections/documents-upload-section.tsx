@@ -2111,11 +2111,8 @@ export function DocumentsUploadSection({
             <AlertDialogDescription className="dark:text-gray-400">
               <span className="block mb-3">
                 You&rsquo;re uploading{" "}
-                <span className="font-semibold text-foreground">
-                  {pendingBatchFiles.length} files
-                </span>{" "}
-                at once. Which category should be assigned to this group of
-                documents?
+                <span className="font-semibold text-foreground">file(s)</span>.
+                Which category should be assigned to this group of documents?
               </span>
               <span className="block text-muted-foreground text-xs">
                 You can change individual categories later in the review list.
