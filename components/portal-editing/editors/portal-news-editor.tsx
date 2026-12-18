@@ -406,14 +406,13 @@ export function PortalNewsEditor() {
         error instanceof Error
           ? error.message
           : "Could not delete this meeting.";
-      // The panel's bar sits at the bottom, out of sight once the list scrolled;
-      // the toast is what the advisor actually sees.
-      failSave(message);
+      // A delete is an immediate action, not a drafted save: report it with the
+      // action toast rather than the provider's autosave status.
       toast.error(message);
     } finally {
       setDeletingMeetingId(null);
     }
-  }, [meetingPendingDelete, refreshMeetings, failSave]);
+  }, [meetingPendingDelete, refreshMeetings]);
 
   /**
    * Delete the asset the advisor confirmed.
@@ -444,15 +443,15 @@ export function PortalNewsEditor() {
       });
       await refreshAssets();
     } catch (error) {
-      // The panel's own error bar: the row is still there, and so is the reason.
+      // The row is still there, and so is the reason. A delete is immediate, so
+      // it reports through its own action toast, not the autosave status.
       const message =
         error instanceof Error ? error.message : "Could not delete this asset.";
-      failSave(message);
       toast.error(message);
     } finally {
       setDeletingAssetId(null);
     }
-  }, [pendingDelete, refreshAssets, failSave]);
+  }, [pendingDelete, refreshAssets]);
 
   // The hero draft, and the flags the Save/Cancel handlers read. Refs because
   // the handlers are called from the action bar, outside the render that last
@@ -758,7 +757,7 @@ export function PortalNewsEditor() {
 
   return (
     <PortalEditorShell
-      footer={<PortalEditorActionBar isDirty={isDirty} />}
+      footer={<PortalEditorActionBar />}
     >
       <div className="space-y-8">
         {/* The page's hero background — the same "Page Image Header" slot Create

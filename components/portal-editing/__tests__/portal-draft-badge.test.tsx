@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * Every editor reports its own draft through `usePortalDirtyReport`; the provider
  * holds it so the autosave loop (and anything else that asks) knows there is work
  * left. The panel header itself no longer carries an "Unsaved changes" chip —
- * `PortalSaveStatusBadge` reports the write instead.
+ * `PortalSaveStatusToast` reports the write instead.
  */
 
 const mocks = vi.hoisted(() => ({

@@ -7,22 +7,19 @@ export interface PortalSaveSnapshot {
   isDirty: boolean;
   /** The server's message when `saveState` is `"error"`. */
   saveError?: string | null;
-  /** The hub-visibility switch's own write, which is outside the panel's save. */
-  publishing?: boolean;
 }
 
 /**
- * Map the portal panel's save state onto the header's `SaveStatusBadge`.
+ * Map the portal panel's save state onto the autosave toast's status.
  *
- * The Employee Resources admin page edits through the portal's own Editing
- * Panel, whose editors autosave (see `usePortalAutosave`) and report through
- * `beginSave` / `finishSave` / `failSave`. This turns that provider state into
- * the same pill Edit Client, Edit Benefit and the Create flows show, so the
- * advisor can leave the panel scrolled away and still see whether their edit
- * was kept.
+ * The portal Edit Panels autosave through `usePortalAutosave` and report the
+ * write through `beginSave` / `finishSave` / `failSave`. This turns that
+ * provider state into the same `SaveStatusToast` copy the Create/Edit Plan and
+ * Benefit flows show, so an advisor who scrolls the page away from the panel
+ * still sees whether the edit was kept.
  *
  * `"saved"` is the resting state: with no edit and no write in flight, the
- * hub on screen is exactly what the server holds.
+ * page on screen is exactly what the server holds.
  */
 export function describePortalSaveStatus(
   snapshot: PortalSaveSnapshot,
@@ -35,7 +32,7 @@ export function describePortalSaveStatus(
     };
   }
 
-  if (snapshot.saveState === "saving" || snapshot.publishing) {
+  if (snapshot.saveState === "saving") {
     return { status: "saving", label: "Saving…" };
   }
 

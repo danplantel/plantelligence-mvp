@@ -4,7 +4,7 @@ This document is the test inventory for [`components/layout/header.tsx`](../../c
 
 ## Summary
 
-- **Unit tests:** 99 passing across 9 files
+- **Unit tests:** 98 passing across 9 files
 - **Header:** 22 tests
 - **Sidebar:** 34 tests
 - **Layout client:** 6 tests
@@ -12,7 +12,7 @@ This document is the test inventory for [`components/layout/header.tsx`](../../c
 - **Save-status badge:** 8 tests
 - **Header save-status portal wrapper:** 7 tests
 - **Save-status toast:** 7 tests
-- **Portal save-status mapping:** 6 tests
+- **Portal save-status mapping:** 5 tests
 - **Video wizard save-status mapping:** 4 tests
 - **Runner:** Vitest + React Testing Library + jsdom
 - **E2E:** 4 Playwright journeys in `e2e/header-sidebar.spec.ts` (skipped unless configured)
@@ -22,7 +22,7 @@ This document is the test inventory for [`components/layout/header.tsx`](../../c
 Chrome-only commands:
 
 ```bash
-pnpm test:header-sidebar           # Header + Sidebar + layout + save-status suites (99 tests)
+pnpm test:header-sidebar           # Header + Sidebar + layout + save-status suites (98 tests)
 pnpm test:header-sidebar:watch     # watch mode
 pnpm test:header-sidebar:coverage  # suites + V8 coverage
 ```
@@ -67,7 +67,7 @@ Still worth adding: a Viewer-specific nav journey and a real Edit Plan/Edit Bene
 | 4   | `components/layout/__tests__/notifications-menu.test.tsx` | 5 | The bell's feed, folded by message type (Team / Meetings / Documents)                                                                                                                                     |
 | 5   | `components/layout/__tests__/save-status-badge.test.tsx`  | 8 | The autosave pill's palettes, spinner vs. pulsing dot, status role/tooltip, and the generic-label override                                                                                               |
 | 6   | `components/layout/__tests__/header-save-status.test.tsx` | 7 | Quiet on arrival, the 10s "saved" confirmation window (and no restart while it stays saved), failures staying put, tooltips, `confirmationKey` re-arming, and no target                                              |
-| 7   | `lib/__tests__/portal-save-status.test.ts`                | 6 | The Employee Resources page's provider `saveState` → header pill mapping (idle / saving / pending / error / publish)                                                                                      |
+| 7   | `lib/__tests__/portal-save-status.test.ts`                | 5 | The Portal Edit Panels' provider `saveState` → shared autosave toast mapping (idle / saving / pending / error)                                                                                             |
 | 8   | `lib/__tests__/video-wizard-save-status.test.ts`          | 4 | The Video wizard's local-only draft → header pill mapping (resting / draft kept in this browser / finishing)                                                                                              |
 | 9   | `components/layout/__tests__/save-status-toast.test.tsx`  | 7 | Toast counterpart used by Create/Edit Client and Benefit: quiet on arrival, saving → saved confirmation, persistent errors/pauses, `confirmationKey` re-arming, dismiss on unmount |
 
@@ -176,10 +176,10 @@ shows no pill at all; a successful write shows one for ten seconds. `saving`,
 - re-arms the confirmation when a new local write lands (`confirmationKey`)
 - dismisses its toast when the page unmounts
 
-The toast component mirrors `HeaderSaveStatus` for the Create/Edit Client and
-Create/Edit Benefit pages. It updates one Sonner toast in place, keeps the
-header's action cluster free of the pill, and preserves the same quiet-on-arrival
-and persistent-error semantics.
+The toast component mirrors `HeaderSaveStatus` for the Create/Edit Client,
+Create/Edit Benefit and Portal Edit Panel pages. It updates one Sonner toast in
+place, keeps the header's action cluster free of the pill, and preserves the
+same quiet-on-arrival and persistent-error semantics.
 
 ### `lib/__tests__/video-wizard-save-status.test.ts`
 

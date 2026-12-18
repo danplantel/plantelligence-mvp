@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useRef } from "react";
-import { toast } from "sonner";
 
 import { PortalFooterDialog } from "@/components/portal-editing/portal-footer-dialog";
 import { useOptionalPortalEditing } from "@/components/portal-editing/portal-editing-provider";
@@ -83,13 +82,13 @@ export function PortalFooterSection() {
 
       previousRef.current = payload;
       pendingRef.current = null;
+      // The panel's shared autosave toast reports both outcomes; the dialog's
+      // own Done button carries the in-flight spinner.
       editing.finishSave();
-      toast.success("Footer saved");
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Could not save the footer.";
       editing.failSave(message);
-      toast.error(message);
       // Put the live footer back on what the server last accepted; the page's
       // other drafts are left alone.
       editing.patchClientData({

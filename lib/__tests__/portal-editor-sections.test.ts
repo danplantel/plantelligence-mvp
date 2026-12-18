@@ -81,6 +81,7 @@ describe("benefitEditAnchor", () => {
       video: "benefit-video",
       help: "benefit-help",
       quickAnswers: "benefit-quick-answers",
+      documents: "benefit-documents",
       haveQuestions: "benefit-have-questions",
     });
   });

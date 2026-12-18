@@ -9,10 +9,10 @@ import { useOptionalPortalEditing } from "@/components/portal-editing/portal-edi
  *
  * Portal panels write their own drafts (see
  * [`usePortalAutosave`](./use-portal-autosave.ts:1)), so nothing in the header
- * needs an "Unsaved changes" chip any more — the save-status chip reports the
- * write itself. The provider still tracks the flag, because "the panel is
+ * needs an "Unsaved changes" chip any more — the shared autosave toast reports
+ * the write itself. The provider still tracks the flag, because "the panel is
  * showing something the server does not have yet" is worth knowing outside the
- * badge: it is what tells the autosave loop there is work left.
+ * toast: it is what tells the autosave loop there is work left.
  *
  * Each editor owns its own draft state (a pending field map, a blob, dirty asset
  * ids), so it reports it here rather than the provider guessing from

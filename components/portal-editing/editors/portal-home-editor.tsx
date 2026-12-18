@@ -362,7 +362,7 @@ export function PortalHomeEditor() {
       return true;
     } catch (error) {
       // Keep the draft (and its live preview) so the advisor can retry; the
-      // bar and the header chip carry the message.
+      // panel's shared autosave toast carries the message.
       failSave(
         error instanceof Error ? error.message : "Could not save this page.",
       );
@@ -541,8 +541,9 @@ export function PortalHomeEditor() {
             </span>
           ) : undefined
         }
-        // The autosave status and the way out, docked to the panel's own footer.
-        footer={<PortalEditorActionBar isDirty={isDirty} />}
+        // The way out, docked to the panel's own footer. The write's status is
+        // the panel's shared autosave toast.
+        footer={<PortalEditorActionBar />}
       />
       {modals}
     </>

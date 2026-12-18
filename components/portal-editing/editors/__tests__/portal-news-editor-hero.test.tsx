@@ -164,11 +164,10 @@ describe("PortalNewsEditor hero background", () => {
     expect(slot.dataset.preview).toBe("false");
   });
 
-  it("gives the panel a Done button and reports it starts clean", () => {
+  it("gives the panel a Done button", () => {
     render(<PortalNewsEditor />);
 
     expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
-    expect(screen.getByText("All changes saved")).toBeInTheDocument();
   });
 
   it("previews the new header without writing anything", async () => {
@@ -186,8 +185,8 @@ describe("PortalNewsEditor hero background", () => {
         }),
       ),
     );
-    // …and the bar reports the write that is on its way, but nothing has left yet.
-    expect(screen.getByText("Saving automatically…")).toBeInTheDocument();
+    // …and nothing has left yet: the shared autosave toast (mounted by the
+    // panel host) reports the pending draft, not this editor's footer.
     expect(putCalls()).toHaveLength(0);
   });
 

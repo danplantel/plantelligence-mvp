@@ -15,16 +15,6 @@ describe("describePortalSaveStatus", () => {
     ).toEqual({ status: "saving", label: "Saving…" });
   });
 
-  it("also reports the hub-visibility switch's own write", () => {
-    expect(
-      describePortalSaveStatus({
-        saveState: "idle",
-        isDirty: false,
-        publishing: true,
-      }),
-    ).toEqual({ status: "saving", label: "Saving…" });
-  });
-
   it("waits on a dirty draft before the debounce fires", () => {
     expect(
       describePortalSaveStatus({ saveState: "idle", isDirty: true }),

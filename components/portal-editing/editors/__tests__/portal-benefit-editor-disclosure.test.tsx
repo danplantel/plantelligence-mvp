@@ -134,11 +134,9 @@ vi.mock("@/components/ui/dialog", () => ({
 }));
 
 // The bar is shared chrome; this suite cares about the write the panel triggers
-// by itself, so the footer is reduced to the status it would print.
+// by itself, so the footer is reduced to its Done button.
 vi.mock("@/components/portal-editing/portal-editor-action-bar", () => ({
-  PortalEditorActionBar: ({ isDirty }: { isDirty: boolean }) => (
-    <div data-testid="action-bar">{isDirty ? "saving" : "saved"}</div>
-  ),
+  PortalEditorActionBar: () => <div data-testid="action-bar" />,
 }));
 
 import { PortalBenefitEditor } from "@/components/portal-editing/editors/portal-benefit-editor";

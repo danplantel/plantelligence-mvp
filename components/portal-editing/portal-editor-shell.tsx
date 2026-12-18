@@ -3,14 +3,16 @@
 import { EditorPanelWrapper } from "@/components/wizard/new-client-steps/sections/components/editor-panel-wrapper";
 import type { EditorSection } from "@/components/wizard/new-client-steps/sections/components/editor-panel-wrapper";
 import { PortalLiveBadge } from "@/components/portal-editing/portal-live-badge";
-import { PortalSaveStatusBadge } from "@/components/portal-editing/portal-save-status-badge";
 import { usePortalEditing } from "@/components/portal-editing/portal-editing-provider";
 
 interface PortalEditorShellProps {
   children?: React.ReactNode;
   /** Structured sections (Home uses the exact Step 2 / Edit Client list). */
   sections?: EditorSection[];
-  /** Optional status footer (e.g. the Home editor's save indicator). */
+  /**
+   * Optional action footer (the Home editor's Done bar). The panel's save
+   * status is reported by the autosave toast, not in this row.
+   */
   footer?: React.ReactNode;
   /** Title shown in the panel header. */
   title?: string;
@@ -18,7 +20,8 @@ interface PortalEditorShellProps {
   eyebrow?: string;
   /**
    * Extra badge rendered beside the title. The red **Live** badge is always
-   * rendered first, on every portal panel.
+   * rendered first, on every portal panel; the write's status is the shared
+   * autosave toast rather than a header chip.
    */
   headerBadge?: React.ReactNode;
 }
@@ -62,8 +65,6 @@ export function PortalEditorShell({
       headerBadge={
         <>
           <PortalLiveBadge />
-          {/* The panel's own write, right beside the red tag: Saving…/Saved. */}
-          <PortalSaveStatusBadge />
           {headerBadge}
         </>
       }

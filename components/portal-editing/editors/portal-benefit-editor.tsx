@@ -8,7 +8,6 @@ import { BenefitsEditorPanel } from "@/components/wizard/benefits-steps/benefits
 import { PortalFooterDialog } from "@/components/portal-editing/portal-footer-dialog";
 import { PortalBenefitDocumentsSection } from "@/components/portal-editing/editors/portal-benefit-documents-section";
 import { PortalLiveBadge } from "@/components/portal-editing/portal-live-badge";
-import { PortalSaveStatusBadge } from "@/components/portal-editing/portal-save-status-badge";
 import { PortalEditorActionBar } from "@/components/portal-editing/portal-editor-action-bar";
 import { PortalEditorShell } from "@/components/portal-editing/portal-editor-shell";
 import { usePortalDirtyReport } from "@/components/portal-editing/portal-draft-badge";
@@ -634,14 +633,9 @@ export function PortalBenefitEditor() {
           <PortalBenefitVisibilityToggle category={apiCategory} />
         ) : undefined
       }
-      // The portal's red Live tag (and the write's own status beside it), next to
-      // the plan/category badge.
-      headerBadgePrefix={
-        <>
-          <PortalLiveBadge />
-          <PortalSaveStatusBadge />
-        </>
-      }
+      // The portal's red Live tag, next to the plan/category badge. The write's
+      // status is the panel's shared autosave toast.
+      headerBadgePrefix={<PortalLiveBadge />}
       planCompanyName={String(clientData?.companyName || "")}
       companyWebsite={clientData?.companyWebsite || ""}
       // A hub page's blue button (and the layout's "Edit footer") asks for a
@@ -649,8 +643,9 @@ export function PortalBenefitEditor() {
       focusRequest={focusRequest}
       // A light grey tool surface, matching the portal's other editor panels.
       surfaceClassName="bg-gray-100 dark:bg-gray-900"
-      // The autosave status and the way out, docked to the panel's own footer.
-      footer={<PortalEditorActionBar isDirty={isDirty} />}
+      // The way out, docked to the panel's own footer. The write's status is the
+      // panel's shared autosave toast.
+      footer={<PortalEditorActionBar />}
       // Quick Answers writes placements through its own endpoint. The page beside
       // this panel renders its questions from the BENEFIT payload, so the board is
       // patched in here the moment a topic moves — the row leaves the section in the

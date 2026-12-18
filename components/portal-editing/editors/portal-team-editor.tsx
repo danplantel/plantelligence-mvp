@@ -128,11 +128,19 @@ export function PortalTeamEditor() {
     setBlob(next);
   }, [clientData]);
 
-  /** Write the blob to the plan. Reports whether the server accepted it. */
+  /**
+   * Write the blob to the plan. Reports whether the server accepted it.
+   *
+   * The debounced autosave reports through the provider's save state so the
+   * panel's shared toast follows the write. A row's own **Save Changes** /
+   * delete has its own action toast, so it opts out of that reporting instead
+   * of firing both.
+   */
   const persist = useCallback(
-    async (next: KeyContactsBlob) => {
+    async (next: KeyContactsBlob, options?: { report?: boolean }) => {
       if (!planId) return false;
-      beginSave();
+      const report = options?.report !== false;
+      if (report) beginSave();
       try {
         const response = await fetch(`/api/clients/${planId}`, {
           method: "PUT",
@@ -145,12 +153,14 @@ export function PortalTeamEditor() {
         }
         // What the server accepted becomes the baseline the badge compares to.
         baselineRef.current = next;
-        finishSave();
+        if (report) finishSave();
         return true;
       } catch (error) {
-        failSave(
-          error instanceof Error ? error.message : "Could not save the team.",
-        );
+        if (report) {
+          failSave(
+            error instanceof Error ? error.message : "Could not save the team.",
+          );
+        }
         return false;
       }
     },
@@ -224,7 +234,7 @@ export function PortalTeamEditor() {
     async (contactId: string | number) => {
       void contactId;
       dirtyRef.current = false;
-      const accepted = await persist(blobRef.current);
+      const accepted = await persist(blobRef.current, { report: false });
       if (!accepted) {
         toast.error("Could not save this contact. Please try again.");
         return false;
@@ -254,7 +264,7 @@ export function PortalTeamEditor() {
       setBlob(next);
       patchClientData({ keyContacts: next });
 
-      const accepted = await persist(next);
+      const accepted = await persist(next, { report: false });
       if (!accepted) {
         toast.error("Could not delete that contact. Please try again.");
         return;
@@ -266,8 +276,8 @@ export function PortalTeamEditor() {
 
   return (
     <div className="space-y-8">
-      {/* The write's own status lives in the panel header now (the shell's save
-          chip), so this body starts with the first section. */}
+      {/* The write's own status is the panel's shared autosave toast, so this
+          body starts with the first section. */}
       <MainContactStyleSection
         value={normalizeKeyContactCardStyle(blob.mainContactStyle)}
         onChange={setMainContactStyle}

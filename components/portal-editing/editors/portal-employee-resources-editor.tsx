@@ -695,7 +695,7 @@ export function PortalEmployeeResourcesEditor() {
   }, [refetchPortal, resetSave, reseedFromPlan]);
 
   return (
-    <PortalEditorShell footer={<PortalEditorActionBar isDirty={isDirty} />}>
+    <PortalEditorShell footer={<PortalEditorActionBar />}>
       <div className="space-y-8">
         {/* Section 1 — can employees reach this page at all? The hub is opt-in per
             plan, so its state belongs at the top: an advisor who sets up questions on

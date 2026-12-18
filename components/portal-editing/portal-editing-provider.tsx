@@ -76,8 +76,8 @@ interface PortalEditingContextValue {
    *
    * Reported by each editor through [`usePortalDirtyReport`](components/portal-editing/portal-draft-badge.tsx:1)
    * rather than derived here: only the editor knows whether what it shows differs
-   * from the saved row. The panel header turns it into the amber **Unsaved changes**
-   * badge beside **Live**, so the warning sits where the advisor looks.
+   * from the saved row. The shared autosave toast turns it into **Saving
+   * automatically…** until the write lands.
    */
   isDirty: boolean;
   setDirty: (dirty: boolean) => void;
@@ -242,11 +242,24 @@ export function PortalEditingProvider({
   const [isDirty, setIsDirty] = useState(false);
   const setDirty = useCallback((dirty: boolean) => setIsDirty(dirty), []);
 
-  // A different page or hub means a different editor: a badge left on by the
-  // previous draft must not follow the advisor onto the next panel.
-  useEffect(() => {
+  /**
+   * A different page or hub means a different editor: a draft flag or save
+   * failure left by the previous panel must not follow the advisor onto the
+   * next one.
+   *
+   * Adjusted during render rather than in an effect so the next panel's FIRST
+   * committed frame is already clean. With the effect, the save toast would
+   * mount against the previous page's failure and then read the reset as a
+   * fresh `saved` transition — announcing "All changes saved" after an error
+   * the advisor never resolved.
+   */
+  const [statusTarget, setStatusTarget] = useState(target);
+  if (statusTarget !== target) {
+    setStatusTarget(target);
     setIsDirty(false);
-  }, [target]);
+    setSaveState("idle");
+    setSaveError(null);
+  }
 
   // A viewer who loses edit access (or navigates to a page they cannot edit)
   // must not keep a panel open over read-only content.
@@ -270,8 +283,6 @@ export function PortalEditingProvider({
 
   const openPanel = useCallback(() => {
     if (!canEdit) return;
-    setSaveState("idle");
-    setSaveError(null);
     setIsOpen(true);
   }, [canEdit]);
 
@@ -327,8 +338,9 @@ export function PortalEditingProvider({
   const focusSection = useCallback(
     (sectionId: string) => {
       if (!canEdit) return;
-      setSaveState("idle");
-      setSaveError(null);
+      // Do NOT reset the save state here: reopening the panel must not turn a
+      // previous failure into a fresh "saved" confirmation. Editing again (or
+      // Cancel) is what resolves the status.
       setFocusRequest({ id: sectionId, nonce: Date.now() });
       setIsOpen(true);
     },

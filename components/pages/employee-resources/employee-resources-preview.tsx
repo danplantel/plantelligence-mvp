@@ -14,7 +14,6 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { HeaderSaveStatus } from "@/components/layout/header-save-status";
 import { Switch } from "@/components/ui/switch";
 import { Footer } from "@/components/layout/footer";
 import { PortalHeader } from "@/components/pages/client-portal/sections/portal-header";
@@ -28,7 +27,6 @@ import {
 } from "@/components/portal-editing/portal-editing-provider";
 import { PortalEditingPanel } from "@/components/portal-editing/portal-editing-panel";
 import { EmployeeResourcesPortalPage } from "@/components/pages/employee-resources/employee-resources-portal-page";
-import { describePortalSaveStatus } from "@/lib/portal-save-status";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
 import { useViewerAccess } from "@/hooks/useViewerAccess";
 import {
@@ -319,24 +317,6 @@ export function EmployeeResourcesPreview({ planId }: { planId: string }) {
   const enabled = hubData?.enabled === true;
   const panelOpen = panelControl?.isOpen ?? false;
 
-  /**
-   * What the header pill reports.
-   *
-   * The editors autosave (`usePortalAutosave` in the panel), so their provider
-   * state is the same "was my edit kept?" signal Edit Client's pill shows. It
-   * renders only once the provider has reported, so nothing is claimed before
-   * the plan (and its panel) has loaded, and the visibility switch's own write
-   * (`saving`) counts as a save in flight too.
-   */
-  const portalSaveStatus = panelControl
-    ? describePortalSaveStatus({
-        saveState: panelControl.saveState,
-        isDirty: panelControl.isDirty,
-        saveError: panelControl.saveError,
-        publishing: saving,
-      })
-    : null;
-
   /* ── Replica geometry ──
      This page is an employee-facing layout: it is laid out at a desktop width and then
      photographed smaller, exactly as the portal does while its Comments rail is open.
@@ -514,16 +494,6 @@ export function EmployeeResourcesPreview({ planId }: { planId: string }) {
 
   return (
     <>
-      {/* The hub's save state lives in the dashboard header, as it does on the
-          other editing surfaces: the panel only shows it while open, and
-          `HeaderSaveStatus` keeps it to a ten-second confirmation. */}
-      {portalSaveStatus ? (
-        <HeaderSaveStatus
-          status={portalSaveStatus.status}
-          label={portalSaveStatus.label}
-          title={portalSaveStatus.title}
-        />
-      ) : null}
       <div className="flex h-[calc(100vh-4rem)] flex-col">
       {/* The control strip. It is deliberately OUTSIDE the portal providers: the plan
           read draws its own skeleton in place of the children, and the toolbar must not

@@ -63,9 +63,9 @@ const portalHubTests = [
   "components/portal-editing/__tests__/portal-employee-resources-visibility-toggle.test.tsx",
   // The same switch as Section 1 of a benefit hub's panel: the category map write
   "components/portal-editing/__tests__/portal-benefit-visibility-toggle.test.tsx",
-  // The panel header's save chip: Saving… / Saved / Couldn't save, and the moment
-  // "Saved" gets out of the way
-  "components/portal-editing/__tests__/portal-save-status-badge.test.tsx",
+  // The panels' shared autosave toast: quiet on arrival, Saving automatically… →
+  // Saving… → All changes saved, a persistent failure, and dismiss on unmount
+  "components/portal-editing/__tests__/portal-save-status-toast.test.tsx",
   // The write loop behind the Save button that is gone: debounce, one at a time,
   // quiet after a failure, flushed on close
   "components/portal-editing/__tests__/use-portal-autosave.test.tsx",

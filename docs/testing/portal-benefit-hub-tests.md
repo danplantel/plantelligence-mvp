@@ -13,12 +13,12 @@ The first three are the same page with different constants; the fourth adds a UR
 
 ## Summary
 
-- **Unit tests:** 459 passing in 28 files (the sections the four pages render, the floating benefits assistant, the portal benefit read, the hub Edit Panel's Disclosure section, and the pages' blue edit affordances)
+- **Unit tests:** 629 passing in 45 files (the sections the four pages render, the floating benefits assistant, the portal benefit read, the hub Edit Panel's Disclosure section, the Portal Edit Panels' shared autosave toast, and the pages' blue edit affordances)
 - **E2E:** none yet
 - **Runner:** Vitest + React Testing Library + jsdom
 
 ```bash
-pnpm test:portal-hubs           # the hub sections + assistant + portal benefit read (459 tests)
+pnpm test:portal-hubs           # the hub sections + assistant + portal benefit read (629 tests)
 pnpm test:portal-hubs:watch
 pnpm test:portal-hubs:coverage
 ```
@@ -159,16 +159,19 @@ The buttons render nothing for a participant (no editing provider ⇒ no button)
 the anchors live in [`lib/portal-editor-sections.ts`](../../lib/portal-editor-sections.ts:33)
 so the page and the panel cannot spell one differently.
 
-The dashboard route (`/employee-resources/[planId]`) also mirrors the other editing
-surfaces' save feedback: the panel editors autosave through `usePortalAutosave`, and
-the page lifts the provider's `saveState` / `isDirty` into the header's
-`SaveStatusBadge` via [`lib/portal-save-status.ts`](../../lib/portal-save-status.ts:1)
-(covered by `lib/__tests__/portal-save-status.test.ts`). The pill reads *Saving… /
-Saving automatically… / All changes saved / Couldn't save*, so an advisor who scrolls
-the preview away from the panel still sees whether the edit was kept. The *saved*
-state is a ten-second confirmation from the shared
-[`HeaderSaveStatus`](../../components/layout/header-save-status.tsx:65): arriving on
-the page with nothing written shows no pill, and the confirmation clears itself.
+Every Portal Edit Panel reports its save feedback through the same in-place Sonner
+toast the Create/Edit Plan and Benefit flows use: the panel editors autosave through
+`usePortalAutosave`, and [`PortalEditingPanel`](../../components/portal-editing/portal-editing-panel.tsx:29)
+mounts one [`PortalSaveStatusToast`](../../components/portal-editing/portal-save-status-toast.tsx:1)
+mapped from the provider's `saveState` / `isDirty` / `saveError` by
+[`lib/portal-save-status.ts`](../../lib/portal-save-status.ts:1) (covered by
+`lib/__tests__/portal-save-status.test.ts` and
+`components/portal-editing/__tests__/portal-save-status-toast.test.tsx`). The toast
+moves through *Saving automatically… → Saving… → All changes saved* (quiet on
+arrival, confirmation for four seconds) and keeps *Couldn't save — your changes are
+kept* on screen with the server's reason until it is resolved. The panel header keeps
+only the red **Live** tag and the footer keeps only **Done** — there is no save chip
+or footer sentence to contradict the toast.
 [`page-edit-affordances.test.tsx`](<../../app/(portal)/[id]/employee-resources/__tests__/page-edit-affordances.test.tsx:1>)
 pins all three: one button per region in page order, each asking for its own anchor.
 
@@ -308,6 +311,7 @@ suite (`portal-disclosures.test.ts`, `portal-disclosure-section.test.tsx`).
 | 26  | `components/pages/client-portal/sections/__tests__/portal-welcome-banner-mobile-gradient.test.tsx` | 4 | The banner's phone-wide gradient: full-bleed on the section, no card plate, content above the plate |
 | 27  | `components/pages/client-portal/sections/__tests__/quick-answers-section.test.tsx`          |    24 | Grouping, search, deep links; the placement-loading skeleton; the phone answer sheet slides up/down with a pinned Close + CTA bar |
 | 28  | `components/pages/client-portal/sections/__tests__/portal-welcome-banner-default-copy.test.tsx` | 2 | The hero's no-copy fallback: the plan sponsor's name and THIS hub's own message — never a hard-coded advisor firm or a 401(k) paragraph |
+| 29  | `components/portal-editing/__tests__/portal-save-status-toast.test.tsx`                       | 6 | The Portal Edit Panels' shared autosave toast: quiet on arrival, Saving automatically… → Saving… → All changes saved, persistent failure with reason, dismiss on unmount |
 
 ## Remaining coverage
 
