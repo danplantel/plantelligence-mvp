@@ -13,6 +13,8 @@ const documentsTests = [
   "app/(dashboard)/documents/__tests__/page.test.tsx",
   "app/api/documents/__tests__/routes.test.ts",
   "components/pages/documents/components/__tests__/compliance-documents-upload.test.tsx",
+  // Uploader review list: follow-up uploads append to already-staged rows
+  "components/wizard/new-client-steps/sections/__tests__/documents-upload-section.test.tsx",
   "components/pages/documents/components/__tests__/document-edit-modal.test.tsx",
   "components/pages/documents/components/__tests__/document-preview-modal.test.tsx",
   "components/pages/documents/tabs/__tests__/document-list-tab.test.tsx",

@@ -408,7 +408,6 @@ export function ComplianceDocumentsUpload({
       // Clear documents when switching clients
       setRetirementPlanDocuments([]);
       // Reset auto-persist guards for the new client
-      autoPersistGate.current = true;
       persistedStorageKeys.current.clear();
     }
 
@@ -438,7 +437,32 @@ export function ComplianceDocumentsUpload({
               ),
             );
 
-            setRetirementPlanDocuments(convertedDocuments);
+            // Server rows are already persisted — mark their storage keys so
+            // the auto-persist effect never treats a loaded row as a new upload
+            // (this also replaces the old one-shot gate that could swallow a
+            // real upload performed while the initial load was in flight).
+            for (const doc of convertedDocuments) {
+              const key = String((doc as any).storageKey ?? "").trim();
+              if (key) persistedStorageKeys.current.add(key);
+            }
+
+            // Merge instead of overwriting: if the advisor staged an upload
+            // while this load was in flight, keep those rows alongside the
+            // loaded library so the upload is not lost.
+            setRetirementPlanDocuments((prev) => {
+              if (prev.length === 0) return convertedDocuments;
+              const loadedKeys = new Set(
+                convertedDocuments.map((d) =>
+                  String((d as any).storageKey || d.id),
+                ),
+              );
+              const inFlight = prev.filter(
+                (d) => !loadedKeys.has(String((d as any).storageKey || d.id)),
+              );
+              return inFlight.length > 0
+                ? [...convertedDocuments, ...inFlight]
+                : convertedDocuments;
+            });
 
             // Update the saved state reference after loading
             // Update saved state with the same format as tracking
@@ -462,8 +486,11 @@ export function ComplianceDocumentsUpload({
               onHasUnsavedChangesChange(false);
             }
           } else {
-            // No documents found, set empty state
-            setRetirementPlanDocuments([]);
+            // No documents found on the server. Keep any upload staged while
+            // this load was in flight rather than wiping it.
+            setRetirementPlanDocuments((prev) =>
+              prev.length > 0 ? prev : [],
+            );
             lastSavedDocumentsRef.current = JSON.stringify([]);
             setHasUnsavedChanges(false);
             if (onHasUnsavedChangesChange) {
@@ -481,10 +508,6 @@ export function ComplianceDocumentsUpload({
         console.error("Error loading documents from server:", error);
       } finally {
         initialized.current = true;
-        // Clear the gate now that initial load is complete.
-        // Subsequent document additions (user uploads) will trigger
-        // the "Adding Documents" dialog via auto-persist.
-        autoPersistGate.current = false;
       }
     };
 
@@ -521,18 +544,8 @@ export function ComplianceDocumentsUpload({
   // DISABLED when showSaveButton is true (manual save mode, e.g. wizard).
   const isPersistingRef = useRef(false);
   const persistedStorageKeys = useRef<Set<string>>(new Set());
-  // Gate: skip the first trigger after clientId changes (initial load).
-  // This prevents the dialog from appearing when documents are loaded from
-  // the API on mount — only user-added documents trigger the dialog.
-  const autoPersistGate = useRef(true);
   useEffect(() => {
     if (!autoPersistTriggerKey) return;
-    // Skip initial trigger — only auto-persist documents added by the user
-    // during this session, not documents loaded from the API on mount.
-    if (autoPersistGate.current) {
-      autoPersistGate.current = false;
-      return;
-    }
     // Don't auto-persist while a manual save is in progress (and vice versa)
     if (isSavingRef.current) return;
 

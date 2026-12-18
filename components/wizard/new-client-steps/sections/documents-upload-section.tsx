@@ -201,6 +201,14 @@ export function DocumentsUploadSection({
     string[]
   >(["Retirement"]);
   const [reviewDocuments, setReviewDocuments] = useState<Document[]>([]);
+  /** Latest staged review rows — read inside async upload handlers and effects so
+   *  they never act on a stale render's list. */
+  const reviewDocumentsRef = useRef<Document[]>(reviewDocuments);
+  reviewDocumentsRef.current = reviewDocuments;
+  /** Scroll target for the review list when uploads finish. */
+  const reviewSectionRef = useRef<HTMLDivElement>(null);
+  /** Scroll target for the "Uploading…" status card shown while files upload/naming. */
+  const uploadStatusRef = useRef<HTMLDivElement>(null);
   /** IDs of review documents that were originally uncategorized — the category dropdown
    *  stays visible until the user confirms, even after a category is selected. */
   const [uncategorizedReviewIds, setUncategorizedReviewIds] = useState<
@@ -254,6 +262,35 @@ export function DocumentsUploadSection({
       onPendingReviewCountChangeRef.current?.(0);
     };
   }, [isReviewing, confirmedReview, reviewDocuments.length]);
+
+  // Scroll down as soon as the "Uploading …" status appears (before the
+  // review list with its "Add document" button renders) so the advisor sees
+  // the upload/naming progress without scrolling. When the upload finishes
+  // and the review list replaces the status card, scroll the review list into
+  // view too. For a follow-up upload the review list stays mounted below the
+  // status card, so the effect still scrolls back up to the status card to
+  // show the new files uploading/naming, then back to the merged review list.
+  const hasUploadStatus = !!(uploadProgress && uploadProgress.total > 0);
+  useEffect(() => {
+    let target: HTMLDivElement | null = null;
+    if (isUploading && hasUploadStatus) {
+      target = uploadStatusRef.current;
+    } else if (
+      !isUploading &&
+      isReviewing &&
+      reviewDocumentsRef.current.length > 0
+    ) {
+      target = reviewSectionRef.current;
+    }
+    if (!target) return;
+    const raf = requestAnimationFrame(() => {
+      target?.scrollIntoView?.({
+        behavior: "smooth",
+        block: "center",
+      });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [isReviewing, isUploading, hasUploadStatus]);
 
   const isAutoCategorized = useMemo(() => {
     return (
@@ -836,8 +873,10 @@ export function DocumentsUploadSection({
 
         // Build dedup keys: when fixedCategory is set, include category so the same
         // file can exist in different categories without being flagged as a duplicate.
+        // Include rows already staged in the review list so a follow-up upload
+        // can never stage the same file twice.
         const existingKeys = new Set(
-          documents.map((d) => {
+          [...documents, ...reviewDocumentsRef.current].map((d) => {
             const name = (d.originalFileName || d.name || "").toLowerCase();
             return fixedCategory ? `${name}::${d.category || ""}` : name;
           }),
@@ -866,22 +905,42 @@ export function DocumentsUploadSection({
             // without a valid review date (e.g. the AI/Gemini naming step was
             // skipped or unavailable) is defaulted to a valid "1 year from now"
             // date so the field never shows a malformed value.
-            setReviewDocuments(
-              toAdd.map((d) => ({
-                ...d,
-                expirationDate: isValidDateValue(d.expirationDate)
-                  ? d.expirationDate
-                  : defaultReviewDateISO(),
-              })),
-            );
+            const normalizedToAdd = toAdd.map((d) => ({
+              ...d,
+              expirationDate: isValidDateValue(d.expirationDate)
+                ? d.expirationDate
+                : defaultReviewDateISO(),
+            }));
+            // Append to any rows already staged in the review list so uploading
+            // more files while the review is open works without losing the
+            // edits already made to the earlier rows.
+            setReviewDocuments((prev) => {
+              if (prev.length === 0) return normalizedToAdd;
+              const prevKeys = new Set(
+                prev.map((d) =>
+                  (d.originalFileName || d.name || "").toLowerCase(),
+                ),
+              );
+              const fresh = normalizedToAdd.filter(
+                (d) =>
+                  !prevKeys.has(
+                    (d.originalFileName || d.name || "").toLowerCase(),
+                  ),
+              );
+              return [...prev, ...fresh];
+            });
             setIsReviewing(true);
+            // New rows must be re-confirmed before they can be added.
+            setConfirmedReview(false);
             // Track which docs were uncategorized so the category dropdown
             // stays visible even after the user selects a value.
-            setUncategorizedReviewIds(
-              new Set(
-                toAdd.filter((d) => !d.category?.trim()).map((d) => d.id),
-              ),
-            );
+            setUncategorizedReviewIds((prev) => {
+              const next = new Set(prev);
+              toAdd
+                .filter((d) => !d.category?.trim())
+                .forEach((d) => next.add(d.id));
+              return next;
+            });
           } else {
             onDocumentsChange([...documents, ...toAdd]);
             const needsCategory = toAdd.filter((d) => !d.category?.trim());
@@ -967,8 +1026,10 @@ export function DocumentsUploadSection({
 
   const handleFilesSelected = async (files: File[]) => {
     if (files.length === 0) return;
-    // Prevent new file selections while an upload or review is in progress
-    if (isUploading || isReviewing || isAnalyzingNames) return;
+    // Prevent new file selections only while a file is actually uploading or
+    // being analyzed. An open review list (documents already uploaded/staged)
+    // must not block adding more: new files are processed and appended to it.
+    if (isUploading || isAnalyzingNames) return;
 
     // If any .zip was dropped, extract its PDF/DOC/DOCX files and show a picker
     // (with thumbnails/icons) so the user chooses which ones to import.
@@ -1383,6 +1444,100 @@ export function DocumentsUploadSection({
   return (
     <Card className="dark:bg-gray-800 dark:border-gray-700 pt-6">
       <CardContent className={compactDropzone ? "space-y-3 pt-0" : "space-y-4"}>
+        {/* Drag & Drop Upload Area — always FIRST, before the upload progress,
+            AI-naming and review sections, so the advisor can keep adding files
+            even when documents are already uploaded. */}
+        {!currentDocumentFile &&
+          !currentDocumentFileUrl &&
+          !editingDocument && (
+            <div
+              className={`relative border-2 border-dashed rounded-lg transition-colors ${
+                compactDropzone ? "p-4 sm:p-5" : "p-6 sm:p-8 md:p-12"
+              } ${
+                isDragOver
+                  ? "border-accent-blue bg-accent-blue/5"
+                  : "border-gray-300 hover:border-accent-blue dark:border-gray-600 dark:hover:border-accent-blue"
+              }`}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+            >
+              <div className="text-center">
+                <Upload
+                  className={`mx-auto text-gray-400 dark:text-gray-500 ${
+                    compactDropzone
+                      ? "w-7 h-7 sm:w-8 sm:h-8 mb-2"
+                      : "w-8 h-8 sm:w-10 sm:h-10 md:w-12 md:h-12 mb-3 sm:mb-4"
+                  }`}
+                />
+                <p
+                  className={
+                    compactDropzone
+                      ? "text-gray-700 font-medium mb-1.5 text-sm dark:text-gray-300"
+                      : "text-gray-700 font-medium mb-2 text-sm sm:text-base dark:text-gray-300"
+                  }
+                >
+                  Drag & Drop Files Here
+                </p>
+                <p
+                  className={
+                    compactDropzone
+                      ? "text-gray-500 text-xs mb-2 dark:text-gray-400"
+                      : "text-gray-500 text-xs sm:text-sm mb-3 sm:mb-4 dark:text-gray-400"
+                  }
+                >
+                  or
+                </p>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2 sm:gap-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleButtonClick}
+                    className="border-accent-blue text-accent-blue hover:bg-accent-blue/10 w-full sm:w-auto"
+                  >
+                    Choose Files
+                  </Button>
+                  {hasLibrary && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setIsLibraryPickerOpen(true)}
+                      className="border-neutral-300 bg-white text-foreground shadow-sm hover:border-accent-blue hover:bg-accent-blue/5 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:border-accent-blue dark:hover:bg-accent-blue/10 w-full sm:w-auto"
+                    >
+                      <Library className="w-4 h-4 mr-1.5" />
+                      Choose from My Library
+                    </Button>
+                  )}
+                  {secondaryAction && !editingDocument && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={secondaryAction.onClick}
+                      disabled={secondaryAction.disabled}
+                      className="text-accent-blue hover:text-accent-blue/80 w-full sm:w-auto"
+                    >
+                      {secondaryAction.label}
+                    </Button>
+                  )}
+                </div>
+                <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-2">
+                  Tip: you can also drop a .zip folder of PDFs &mdash;
+                  we&rsquo;ll extract them for you.
+                </p>
+              </div>
+
+              <input
+                ref={fileInputRef}
+                id="document-file"
+                type="file"
+                className="hidden"
+                accept={pdfOnly ? ".pdf,.zip" : ".pdf,.doc,.docx,.zip"}
+                multiple
+                onChange={handleFileSelect}
+              />
+            </div>
+          )}
+
         {pdfOnly && failedBatchFiles.length > 0 && !isUploading && (
           <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 dark:border-red-800/40 dark:bg-red-900/10">
             <p className="text-sm text-destructive font-medium">
@@ -1426,7 +1581,10 @@ export function DocumentsUploadSection({
         />
         {/* Upload progress: bar + per-file status (multi-file only) */}
         {uploadProgress && uploadProgress.total > 0 && (
-          <div className="min-w-0 rounded-lg border border-accent-blue/30 bg-accent-blue/5 p-4 space-y-3 dark:border-accent-blue/20 dark:bg-accent-blue/10">
+          <div
+            ref={uploadStatusRef}
+            className="min-w-0 rounded-lg border border-accent-blue/30 bg-accent-blue/5 p-4 space-y-3 scroll-mt-24 dark:border-accent-blue/20 dark:bg-accent-blue/10"
+          >
             {/* The card is sometimes a narrow column (the portal's Editing
                 Panel), so the file name is the part that gives way: it truncates
                 and the Cancel button and the percentage keep their place INSIDE
@@ -1553,9 +1711,14 @@ export function DocumentsUploadSection({
           </div>
         )}
 
-        {/* Batch Review UI — shown after multi-file upload processing before committing */}
-        {isReviewing && reviewDocuments.length > 0 && !isUploading && (
-          <div className="min-w-0 rounded-lg border border-accent-blue/40 bg-accent-blue/5 p-4 space-y-4 dark:border-accent-blue/30 dark:bg-accent-blue/10">
+        {/* Batch Review UI — shown after upload processing before committing.
+            Stays mounted while a follow-up upload runs so the rows already
+            under review keep their inputs, edits and expanded state. */}
+        {isReviewing && reviewDocuments.length > 0 && (
+          <div
+            ref={reviewSectionRef}
+            className="min-w-0 rounded-lg border border-accent-blue/40 bg-accent-blue/5 p-4 space-y-4 scroll-mt-24 dark:border-accent-blue/30 dark:bg-accent-blue/10"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="min-w-0 text-sm font-semibold text-accent-blue">
                 Review {reviewDocuments.length} file
@@ -1756,6 +1919,7 @@ export function DocumentsUploadSection({
                 onClick={handleReviewConfirm}
                 disabled={
                   isAddingRef.current ||
+                  isUploading ||
                   !confirmedReview ||
                   reviewDocuments.some(
                     (d) => !d.category?.trim() && !fixedCategory,
@@ -1776,98 +1940,6 @@ export function DocumentsUploadSection({
             </div>
           </div>
         )}
-
-        {/* Drag & Drop Upload Area - shown when no file selected and not editing */}
-        {!currentDocumentFile &&
-          !currentDocumentFileUrl &&
-          !editingDocument && (
-            <div
-              className={`relative border-2 mt-6 border-dashed rounded-lg transition-colors ${
-                compactDropzone ? "p-4 sm:p-5" : "p-6 sm:p-8 md:p-12"
-              } ${
-                isDragOver
-                  ? "border-accent-blue bg-accent-blue/5"
-                  : "border-gray-300 hover:border-accent-blue dark:border-gray-600 dark:hover:border-accent-blue"
-              }`}
-              onDragOver={handleDragOver}
-              onDragLeave={handleDragLeave}
-              onDrop={handleDrop}
-            >
-              <div className="text-center">
-                <Upload
-                  className={`mx-auto text-gray-400 dark:text-gray-500 ${
-                    compactDropzone
-                      ? "w-7 h-7 sm:w-8 sm:h-8 mb-2"
-                      : "w-8 h-8 sm:w-10 sm:h-10 md:w-12 md:h-12 mb-3 sm:mb-4"
-                  }`}
-                />
-                <p
-                  className={
-                    compactDropzone
-                      ? "text-gray-700 font-medium mb-1.5 text-sm dark:text-gray-300"
-                      : "text-gray-700 font-medium mb-2 text-sm sm:text-base dark:text-gray-300"
-                  }
-                >
-                  Drag & Drop Files Here
-                </p>
-                <p
-                  className={
-                    compactDropzone
-                      ? "text-gray-500 text-xs mb-2 dark:text-gray-400"
-                      : "text-gray-500 text-xs sm:text-sm mb-3 sm:mb-4 dark:text-gray-400"
-                  }
-                >
-                  or
-                </p>
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2 sm:gap-3">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={handleButtonClick}
-                    className="border-accent-blue text-accent-blue hover:bg-accent-blue/10 w-full sm:w-auto"
-                  >
-                    Choose Files
-                  </Button>
-                  {hasLibrary && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setIsLibraryPickerOpen(true)}
-                      className="border-neutral-300 bg-white text-foreground shadow-sm hover:border-accent-blue hover:bg-accent-blue/5 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:border-accent-blue dark:hover:bg-accent-blue/10 w-full sm:w-auto"
-                    >
-                      <Library className="w-4 h-4 mr-1.5" />
-                      Choose from My Library
-                    </Button>
-                  )}
-                  {secondaryAction && !editingDocument && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      onClick={secondaryAction.onClick}
-                      disabled={secondaryAction.disabled}
-                      className="text-accent-blue hover:text-accent-blue/80 w-full sm:w-auto"
-                    >
-                      {secondaryAction.label}
-                    </Button>
-                  )}
-                </div>
-                <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-2">
-                  Tip: you can also drop a .zip folder of PDFs &mdash;
-                  we&rsquo;ll extract them for you.
-                </p>
-              </div>
-
-              <input
-                ref={fileInputRef}
-                id="document-file"
-                type="file"
-                className="hidden"
-                accept={pdfOnly ? ".pdf,.zip" : ".pdf,.doc,.docx,.zip"}
-                multiple
-                onChange={handleFileSelect}
-              />
-            </div>
-          )}
 
         {/* Document Form - shown after file is selected or when editing */}
         {(currentDocumentFile || currentDocumentFileUrl || editingDocument) && (
