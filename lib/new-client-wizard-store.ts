@@ -2472,6 +2472,12 @@ export const useNewClientWizardStore = create<NewClientWizardState>()(
               const fileUrl = dbDoc.fileUrl || "";
               // If fileUrl is base64, store empty string to avoid localStorage quota issues
               const cleanedFileUrl = fileUrl.startsWith("data:") ? "" : fileUrl;
+              const expirationDate =
+                dbDoc.expirationDate == null || dbDoc.expirationDate === ""
+                  ? undefined
+                  : typeof dbDoc.expirationDate === "string"
+                    ? dbDoc.expirationDate
+                    : new Date(dbDoc.expirationDate).toISOString();
 
               return {
                 id: dbDoc.id,
@@ -2483,6 +2489,18 @@ export const useNewClientWizardStore = create<NewClientWizardState>()(
                 shortDescription: dbDoc.shortDescription || null,
                 originalFileName: dbDoc.fileName,
                 language: dbDoc.language || "EN",
+                // Keep the row's metadata so resuming the wizard / completing a
+                // hub doesn't write documents back without their Review Date,
+                // category, R2 pointer or category hints.
+                ...(dbDoc.category ? { category: dbDoc.category } : {}),
+                ...(dbDoc.categorySuggested
+                  ? { categorySuggested: dbDoc.categorySuggested }
+                  : {}),
+                ...(dbDoc.categoryConfidence != null
+                  ? { categoryConfidence: dbDoc.categoryConfidence }
+                  : {}),
+                ...(dbDoc.storageKey ? { storageKey: dbDoc.storageKey } : {}),
+                ...(expirationDate ? { expirationDate } : {}),
               };
             };
 

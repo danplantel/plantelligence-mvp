@@ -1013,12 +1013,35 @@ export async function PUT(
         const storageKeyById = new Map<string, string>();
         const allDbDocs = await prisma.document.findMany({
           where: { clientId },
-          select: { id: true, fileUrl: true, storageKey: true },
+          select: {
+            id: true,
+            fileUrl: true,
+            storageKey: true,
+            type: true,
+            expirationDate: true,
+            categorySuggested: true,
+            categoryConfidence: true,
+            showQrCode: true,
+            sortOrder: true,
+            uploadedAt: true,
+            archivedAt: true,
+          },
         });
+        type ExistingDocRow = (typeof allDbDocs)[number];
+        // Only Document-type rows are deleted/recreated below, so only they are
+        // candidates for id reuse and metadata carry-over (an SPD/SBC row keeps
+        // its own id and must not collide with a recreated Document row).
+        const existingDocsById = new Map<string, ExistingDocRow>();
+        const existingDocsByStorageKey = new Map<string, ExistingDocRow>();
         allDbDocs.forEach((d) => {
           existingDocsMap.set(d.id, d.fileUrl || "");
           const sk = d.storageKey && String(d.storageKey).trim();
           if (sk) storageKeyById.set(d.id, sk);
+          if ((d.type ?? "Document") !== "Document") return;
+          existingDocsById.set(d.id, d);
+          if (sk && !existingDocsByStorageKey.has(sk)) {
+            existingDocsByStorageKey.set(sk, d);
+          }
         });
 
         // Reverse index (R2 key -> _id) so a re-created row keeps its ORIGINAL id.
@@ -1030,6 +1053,58 @@ export async function PUT(
           const sk = d.storageKey && String(d.storageKey).trim();
           if (sk && !idByStorageKey.has(sk)) idByStorageKey.set(sk, d.id);
         });
+
+        // The replace below deletes every Document row and recreates it from the
+        // incoming payload. That payload only carries wizard-shape fields, so any
+        // metadata the caller did not send (Review Date, category hints, QR flag,
+        // custom order, original upload time, archive state) is carried over from
+        // the row it replaces — otherwise a plain Edit Plan save wipes every
+        // document's Review Date and the next page load shows no date.
+        const parseIncomingDate = (value: unknown): Date | null => {
+          if (value == null) return null;
+          if (value instanceof Date) {
+            return Number.isNaN(value.getTime()) ? null : value;
+          }
+          const raw = String(value).trim();
+          if (!raw) return null;
+          const parsed = new Date(raw);
+          return Number.isNaN(parsed.getTime()) ? null : parsed;
+        };
+        const resolveExpirationDate = (
+          incoming: any,
+          previous: ExistingDocRow | undefined,
+        ): Date | null => {
+          // An explicit `null` means the caller cleared the Review Date.
+          if (incoming && incoming.expirationDate === null) return null;
+          const parsed = parseIncomingDate(incoming?.expirationDate);
+          if (parsed) return parsed;
+          return previous?.expirationDate ?? null;
+        };
+        const preservedMetadata = (
+          incoming: any,
+          previous: ExistingDocRow | undefined,
+        ) => {
+          const expirationDate = resolveExpirationDate(incoming, previous);
+          return {
+            ...(expirationDate ? { expirationDate } : {}),
+            ...(previous?.categorySuggested != null
+              ? { categorySuggested: previous.categorySuggested }
+              : {}),
+            ...(previous?.categoryConfidence != null
+              ? { categoryConfidence: previous.categoryConfidence }
+              : {}),
+            ...(previous?.showQrCode != null
+              ? { showQrCode: previous.showQrCode }
+              : {}),
+            ...(previous?.sortOrder != null
+              ? { sortOrder: previous.sortOrder }
+              : {}),
+            ...(previous?.archivedAt != null
+              ? { archivedAt: previous.archivedAt }
+              : {}),
+            uploadedAt: previous?.uploadedAt ?? new Date(),
+          };
+        };
 
         // Create new documents
         const documentsToCreate = [];
@@ -1277,8 +1352,15 @@ export async function PUT(
               shortDescription = doc.shortDescription || null;
               storedLanguage = doc.language;
 
+              const previousDoc =
+                (doc.id ? existingDocsById.get(String(doc.id)) : undefined) ??
+                existingDocsByStorageKey.get(docStorageKey);
+              const reusedId =
+                previousDoc?.id ?? idByStorageKey.get(docStorageKey);
+
               await prisma.document.create({
                 data: {
+                  ...(reusedId ? { id: reusedId } : {}),
                   title: documentName,
                   fileName: originalFileName,
                   fileUrl: "r2:stored",
@@ -1296,7 +1378,7 @@ export async function PUT(
                     storedLanguage,
                   ),
                   clientId: clientId,
-                  uploadedAt: new Date(),
+                  ...preservedMetadata(doc, previousDoc),
                 },
               });
               continue;
@@ -1376,10 +1458,17 @@ export async function PUT(
             );
 
             // Create document, reusing the original _id when this row already existed
-            // (matched by its R2 key) so ids stay stable across saves.
-            const reusedId = docStorageKey
-              ? idByStorageKey.get(docStorageKey)
-              : undefined;
+            // (matched by incoming id or R2 key) so ids stay stable across saves, and
+            // carry over metadata the incoming payload does not include (Review Date,
+            // QR flag, custom order, upload time, archive state).
+            const previousDoc =
+              (doc.id ? existingDocsById.get(String(doc.id)) : undefined) ??
+              (docStorageKey
+                ? existingDocsByStorageKey.get(docStorageKey)
+                : undefined);
+            const reusedId =
+              previousDoc?.id ??
+              (docStorageKey ? idByStorageKey.get(docStorageKey) : undefined);
             // `fileUrl` is a `let` narrowed to `string` by the guard above; capture it
             // so the narrowing survives into the retry closure (TS discards
             // control-flow narrowing for captured `let` bindings).
@@ -1399,7 +1488,7 @@ export async function PUT(
                   ),
                   language: detectedLanguage,
                   clientId: clientId,
-                  uploadedAt: new Date(),
+                  ...preservedMetadata(doc, previousDoc),
                 },
               }),
             );

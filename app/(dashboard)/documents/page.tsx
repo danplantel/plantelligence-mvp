@@ -959,13 +959,13 @@ export default function DocumentsPage() {
                                         className="text-[10px] h-5 px-1.5 bg-[#002B5B]/10 text-[#002B5B] hover:bg-[#002B5B] hover:text-white dark:bg-blue-900/30 dark:text-blue-300 dark:hover:bg-blue-800 dark:hover:text-white border-transparent cursor-default transition-colors"
                                         title={docCategory?.includes(",") ? docCategory : undefined}
                                       >
-                                        {docCategory && docCategory.includes(",") ? "Multiple" : docCategory || "â€”"}
+                                        {docCategory && docCategory.includes(",") ? "Multiple" : docCategory || "—"}
                                       </Badge>
                                     </td>
                                     <td className="px-3 py-3">
                                       <Badge className="text-[10px] h-5 px-1.5 bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-100 border-transparent">{doc.language}</Badge>
                                     </td>
-                                    <td className="px-3 py-3 text-xs text-gray-600 dark:!text-gray-200 whitespace-nowrap">{expiration ? formatScheduleDayKey(toScheduleDayKey(expiration)) : "â€”"}</td>
+                                    <td className="px-3 py-3 text-xs text-gray-600 dark:!text-gray-200 whitespace-nowrap" title={expiration ? undefined : "No review date"}>{expiration ? formatScheduleDayKey(toScheduleDayKey(expiration)) : "—"}</td>
                                     <td className="px-3 py-3">
                                       <div className="flex items-center gap-0.5">
                                         <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0" title="View" onClick={(e) => { e.stopPropagation(); handlePreviewFromTable(docId, doc.title); }}>
@@ -998,7 +998,7 @@ export default function DocumentsPage() {
                         const items = Array.from(filteredDocs);
                         const [reordered] = items.splice(result.source.index, 1);
                         items.splice(result.destination.index, 0, reordered);
-                        // Reorder is local to the UI â€” items refilter when data re-fetches
+                        // Reorder is local to the UI — items refilter when data re-fetches
                       }}>
                         <div className="space-y-2">
                           <p className="text-[11px] text-muted-foreground flex items-center gap-1.5">
@@ -1056,7 +1056,7 @@ export default function DocumentsPage() {
                                               className="text-[10px] h-5 px-1.5 bg-[#002B5B]/10 text-[#002B5B] hover:bg-[#002B5B] hover:text-white dark:bg-blue-900/30 dark:text-blue-300 dark:hover:bg-blue-800 dark:hover:text-white border-transparent cursor-default transition-colors"
                                               title={docCategory?.includes(",") ? docCategory : undefined}
                                             >
-                                              {docCategory && docCategory.includes(",") ? "Multiple" : docCategory || "â€”"}
+                                              {docCategory && docCategory.includes(",") ? "Multiple" : docCategory || "—"}
                                             </Badge>
                                             {docLanguage && (
                                               <Badge className="text-[10px] h-5 px-1.5 bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-100 border-transparent">{docLanguage}</Badge>

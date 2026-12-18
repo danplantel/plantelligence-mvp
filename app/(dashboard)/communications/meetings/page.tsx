@@ -1884,7 +1884,7 @@ export default function MeetingsPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Post-Save Dialog â€” ask if user wants to duplicate */}
+      {/* Post-Save Dialog — ask if user wants to duplicate */}
       <Dialog open={postSaveDialogOpen} onOpenChange={(open) => { setPostSaveDialogOpen(open); if (!open) { setPostSaveView("created"); resetDuplicateChanges(); } }}>
         <DialogContent className="max-w-md max-h-[80vh] overflow-y-auto">
           {postSaveView === "created" ? (

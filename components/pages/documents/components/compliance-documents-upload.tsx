@@ -851,6 +851,7 @@ export function ComplianceDocumentsUpload({
           fileType,
           description: doc.shortDescription || "",
           language,
+          expirationDate: doc.expirationDate || undefined,
           ...((doc as any).storageKey && { storageKey: (doc as any).storageKey }),
           category: doc.category,
         };

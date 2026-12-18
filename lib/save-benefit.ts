@@ -509,6 +509,16 @@ export async function saveBenefit(
           category: d.category,
           language: d.language,
           shortDescription: d.shortDescription,
+          // Carry the Review Date (and category hints) through the plan-level
+          // PUT, which replaces Document rows — without this the review date is
+          // dropped for every document outside the hub being saved.
+          ...(d.expirationDate ? { expirationDate: d.expirationDate } : {}),
+          ...(d.categorySuggested
+            ? { categorySuggested: d.categorySuggested }
+            : {}),
+          ...(d.categoryConfidence != null
+            ? { categoryConfidence: d.categoryConfidence }
+            : {}),
         };
       });
 

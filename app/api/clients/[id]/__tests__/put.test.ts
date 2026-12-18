@@ -34,6 +34,8 @@ const mocks = vi.hoisted(() => ({
     },
     document: {
       findMany: vi.fn(),
+      deleteMany: vi.fn(),
+      create: vi.fn(),
     },
   },
   resolvePlanAccess: vi.fn(),
@@ -145,6 +147,8 @@ beforeEach(() => {
     }),
   );
   mocks.prisma.document.findMany.mockResolvedValue([]);
+  mocks.prisma.document.deleteMany.mockResolvedValue({ count: 0 });
+  mocks.prisma.document.create.mockResolvedValue({ id: "doc-created" });
   mocks.resolvePlanAccess.mockResolvedValue({ allowed: true, kind: "owner" });
   mocks.permissionAllows.mockReturnValue(true);
   mocks.isSlugTaken.mockResolvedValue(false);
@@ -559,6 +563,102 @@ describe("PUT /api/clients/[id] portal URL", () => {
 
     expect(response.status).toBe(200);
     expect(updateData()).not.toHaveProperty("slug");
+  });
+});
+
+describe("PUT /api/clients/[id] documents", () => {
+  it("preserves each document's Review Date and metadata across the replace", async () => {
+    const storedExpiration = new Date("2027-05-01T00:00:00.000Z");
+    const storedUploadedAt = new Date("2026-01-02T00:00:00.000Z");
+    mocks.prisma.document.findMany.mockResolvedValue([
+      {
+        id: "doc-1",
+        fileUrl: "r2:stored",
+        storageKey: "org/plans/documents/retirement/handbook.pdf",
+        expirationDate: storedExpiration,
+        categorySuggested: "Retirement",
+        categoryConfidence: 91,
+        showQrCode: false,
+        sortOrder: 2,
+        uploadedAt: storedUploadedAt,
+        archivedAt: null,
+      },
+    ]);
+
+    await callPut({
+      documentsData: {
+        spdFile: null,
+        otherDocuments: [],
+        retirementPlanDocuments: [
+          {
+            id: "doc-1",
+            name: "Benefits Handbook",
+            originalFileName: "handbook.pdf",
+            storageKey: "org/plans/documents/retirement/handbook.pdf",
+            type: "Document",
+            category: "Retirement",
+          },
+        ],
+      },
+    });
+
+    expect(mocks.prisma.document.deleteMany).toHaveBeenCalledWith({
+      where: { clientId: "plan-1", type: "Document" },
+    });
+    expect(mocks.prisma.document.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        id: "doc-1",
+        title: "Benefits Handbook",
+        storageKey: "org/plans/documents/retirement/handbook.pdf",
+        expirationDate: storedExpiration,
+        categorySuggested: "Retirement",
+        categoryConfidence: 91,
+        showQrCode: false,
+        sortOrder: 2,
+        uploadedAt: storedUploadedAt,
+      }),
+    });
+  });
+
+  it("uses an expirationDate supplied by the payload when present", async () => {
+    mocks.prisma.document.findMany.mockResolvedValue([
+      {
+        id: "doc-1",
+        fileUrl: "r2:stored",
+        storageKey: "org/plans/documents/retirement/handbook.pdf",
+        expirationDate: new Date("2027-05-01T00:00:00.000Z"),
+        categorySuggested: null,
+        categoryConfidence: null,
+        showQrCode: true,
+        sortOrder: null,
+        uploadedAt: new Date("2026-01-02T00:00:00.000Z"),
+        archivedAt: null,
+      },
+    ]);
+
+    await callPut({
+      documentsData: {
+        spdFile: null,
+        otherDocuments: [],
+        retirementPlanDocuments: [
+          {
+            id: "doc-1",
+            name: "Benefits Handbook",
+            originalFileName: "handbook.pdf",
+            storageKey: "org/plans/documents/retirement/handbook.pdf",
+            type: "Document",
+            category: "Retirement",
+            expirationDate: "2028-03-15",
+          },
+        ],
+      },
+    });
+
+    expect(mocks.prisma.document.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        expirationDate: new Date("2028-03-15"),
+      }),
+    });
   });
 });
 
