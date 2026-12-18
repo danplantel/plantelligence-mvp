@@ -473,6 +473,8 @@ export async function PUT(
     const HOME_ONLY_KEYS = new Set([
       "companyName",
       "companyWebsite",
+      // The portal Home panel's Company Information section edits the slug too.
+      "portalUrl",
       "companyLogo",
       "logoFileName",
       "brandImages",

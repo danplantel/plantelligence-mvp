@@ -387,7 +387,7 @@ export function PortalBenefits({
         // back to the Retirement stock photo for an unknown category, which would
         // put a retirement picture on the Employee Resources card.
         //
-        // The plan's own image (chosen in the Editing Panel's Section 5) wins; the
+        // The plan's own image (chosen in the Editing Panel's Section 6) wins; the
         // bundled Employee Resources default stands in while none is set.
         landingCardImage:
           readEmployeeResourcesLandingCard(employeePortalPreview).image ||
@@ -462,7 +462,7 @@ export function PortalBenefits({
 
   return (
     <section className="relative bg-white py-8 sm:py-10 lg:py-12 box-border flex flex-col items-center justify-center">
-      {/* The advisor's way into Section 5 of the Landing panel, which edits these
+      {/* The advisor's way into Section 6 of the Landing panel, which edits these
           four cards. Renders nothing without an editing provider, so a participant
           never sees it. */}
       <PortalSectionEditButton

@@ -18,6 +18,8 @@ import { fetchPlanDocumentsForClient } from "@/lib/fetch-plan-documents-client";
 
 export interface ClientData {
   id: string;
+  /** The plan's current portal URL slug (what `portalUrl` edits). */
+  slug?: string | null;
   companyName: string;
   companyWebsite?: string;
   companyLogo?: string;

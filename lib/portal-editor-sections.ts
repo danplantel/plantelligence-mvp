@@ -133,7 +133,7 @@ export const PORTAL_SECTION_IDS = {
   heroBackground: portalEditAnchor.heroBackground,
   missionStatement: portalSectionId("Mission Statement"),
   /**
-   * Section 5 — the four "Your Benefits at a Glance" cards. Derived from the
+   * Section 6 — the four "Your Benefits at a Glance" cards. Derived from the
    * section TITLE the Landing panel gives it, so the page's button and the panel's
    * `[data-section-id]` cannot be spelled differently.
    */

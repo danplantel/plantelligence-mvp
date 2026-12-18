@@ -1,10 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 
 import { usePlanPreviewEditorSections } from "@/components/wizard/new-client-steps/sections/components/plan-preview-editor-sections";
 import { PortalFooterDialog } from "@/components/portal-editing/portal-footer-dialog";
 import { PortalBenefitsGlanceSection } from "@/components/portal-editing/portal-benefits-glance-section";
+import {
+  PortalCompanyInformationSection,
+  type PortalUrlAvailability,
+} from "@/components/portal-editing/portal-company-information-section";
 import { PortalEditorActionBar } from "@/components/portal-editing/portal-editor-action-bar";
 import { PortalEditorShell } from "@/components/portal-editing/portal-editor-shell";
 import { usePortalDirtyReport } from "@/components/portal-editing/portal-draft-badge";
@@ -24,6 +29,10 @@ import {
   resolvePortalPrimaryContact,
 } from "@/lib/portal-primary-contact";
 import { sameDraft } from "@/lib/portal-draft-compare";
+import {
+  currentPortalRouteSlug,
+  redirectPortalToSlug,
+} from "@/lib/portal-url-redirect";
 import type {
   BrandImageData,
   BrandImagesData,
@@ -93,6 +102,8 @@ function companyFromClient(
   return {
     companyName: String(clientData?.companyName ?? ""),
     companyWebsite: String(clientData?.companyWebsite ?? ""),
+    // The plan's slug IS its portal URL; the field edits it under that name.
+    portalUrl: String(clientData?.slug ?? ""),
     companyLogo: logoUrl
       ? {
           url: logoUrl,
@@ -132,12 +143,28 @@ function companyFromClient(
   };
 }
 
+/**
+ * The snapshot `queueChange` / `save` compare drafts against. The plan's `slug`
+ * is its Portal URL, but the draft key is `portalUrl` (what the PUT accepts), so
+ * mirror the slug under that key.
+ */
+function baselineFromClient(
+  clientData: Record<string, any> | null,
+): Record<string, any> {
+  return {
+    ...(clientData ?? {}),
+    portalUrl: String(clientData?.slug ?? ""),
+  };
+}
+
 /** Fields the live portal reads directly — patched optimistically while typing. */
 function clientPatchForField(
   field: string,
   value: any,
 ): Record<string, unknown> {
   if (field === "primaryColor") return { brandColor: value };
+  // `Client.slug` is the portal route the page beside the panel is addressed by.
+  if (field === "portalUrl") return { slug: value };
 
   if (field === "brandImages") {
     const images = (value ?? {}) as BrandImagesData;
@@ -158,6 +185,7 @@ function clientPatchForField(
 /** The PUT payload for a single field. The route merges narrow payloads. */
 function payloadForField(field: string, value: any): Record<string, unknown> {
   if (field === "primaryColor") return { brandColor: value };
+  if (field === "portalUrl") return { portalUrl: value };
   return { [field]: value };
 }
 
@@ -212,6 +240,28 @@ export function PortalHomeEditor() {
   const savingRef = useRef(false);
   const [isDirty, setIsDirty] = useState(false);
   /**
+   * A Portal URL rename the server accepted while this tab is still addressed by
+   * the old slug. It becomes redirect-able only once the field's availability
+   * check confirms the accepted slug is free — see `validatedPortalRename`.
+   */
+  const [pendingPortalRename, setPendingPortalRename] = useState<{
+    id: number;
+    slug: string;
+  } | null>(null);
+  /** The latest availability result reported by the Portal URL field. */
+  const [portalUrlValidation, setPortalUrlValidation] = useState<{
+    slug: string;
+    status: PortalUrlAvailability;
+  } | null>(null);
+  const renameSeqRef = useRef(0);
+  const announcedRenameIdRef = useRef<number | null>(null);
+  const handlePortalUrlValidationChange = useCallback(
+    (validation: { slug: string; status: PortalUrlAvailability }) => {
+      setPortalUrlValidation(validation);
+    },
+    [],
+  );
+  /**
    * Moves on every edit so the autosave debounce restarts on each keystroke —
    * `isDirty` is already true for the second one and would not.
    */
@@ -234,7 +284,9 @@ export function PortalHomeEditor() {
     if (!clientData) return;
     if (hydratedKeyRef.current === hydrationKey) return;
     hydratedKeyRef.current = hydrationKey;
-    baselineRef.current = { ...(clientData as Record<string, any>) };
+    baselineRef.current = baselineFromClient(
+      clientData as Record<string, any>,
+    );
     setCompanyData(companyFromClient(clientData as Record<string, any>));
     setUseDefaultWelcomeMessage(
       !clientData.heroDescription ||
@@ -336,29 +388,101 @@ export function PortalHomeEditor() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      const body = await response.json().catch(() => null);
       if (!response.ok) {
-        const body = await response.json().catch(() => null);
         throw new Error(body?.error || "Could not save this page.");
       }
+      // The server is the authority on what it accepted: an empty Company Name
+      // falls back to the stored one, and a Portal URL already in use is suffixed
+      // until free. Carry those corrected values into the baseline (and back into
+      // the field when the advisor has not typed something newer) so the pending
+      // queue compares against what is actually stored.
+      const serverSaved = (body?.data ?? null) as Record<string, any> | null;
+      const acceptedPayload: Record<string, any> = { ...payload };
+      if (serverSaved) {
+        if (
+          payload.companyName !== undefined &&
+          typeof serverSaved.companyName === "string" &&
+          serverSaved.companyName !== payload.companyName
+        ) {
+          acceptedPayload.companyName = serverSaved.companyName;
+        }
+        if (
+          payload.portalUrl !== undefined &&
+          typeof serverSaved.slug === "string" &&
+          serverSaved.slug !== payload.portalUrl
+        ) {
+          acceptedPayload.portalUrl = serverSaved.slug;
+        }
+      }
+      const previousPortalUrl = String(baselineRef.current?.portalUrl ?? "");
+      const requestedPortalUrl =
+        typeof payload.portalUrl === "string" ? payload.portalUrl.trim() : null;
+      const savedPortalUrl = String(acceptedPayload.portalUrl ?? "").trim();
+      const portalUrlChanged =
+        requestedPortalUrl !== null &&
+        savedPortalUrl !== "" &&
+        savedPortalUrl !== previousPortalUrl;
+      const currentRouteSlug = currentPortalRouteSlug(planId);
+      const redirectSlug =
+        portalUrlChanged && savedPortalUrl !== currentRouteSlug
+          ? savedPortalUrl
+          : null;
       // The baseline moves to what the server accepted, so the next edit is
       // compared against what is now stored.
-      baselineRef.current = { ...(baselineRef.current ?? {}), ...payload };
+      baselineRef.current = {
+        ...(baselineRef.current ?? {}),
+        ...acceptedPayload,
+      };
+      const corrected: Record<string, any> = {};
+      for (const key of Object.keys(acceptedPayload)) {
+        if (
+          acceptedPayload[key] !== payload[key] &&
+          sameDraft(pendingRef.current[key], payload[key])
+        ) {
+          corrected[key] = acceptedPayload[key];
+        }
+      }
+      if (Object.keys(corrected).length) {
+        setCompanyData(
+          (previous) => ({ ...previous, ...corrected }) as CompanyBasicsData,
+        );
+        const patch: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(corrected)) {
+          Object.assign(patch, clientPatchForField(key, value));
+        }
+        patchClientData(patch);
+        pendingRef.current = { ...pendingRef.current, ...corrected };
+      }
       // Only fields the advisor has NOT touched again since this request left
       // stay queued. Anything typed while it was in flight is still a draft and
       // goes out on the autosave's next pass — it must not be dropped here.
       const remaining: Record<string, any> = {};
       for (const key of Object.keys(pendingRef.current)) {
         const value = pendingRef.current[key];
-        const saved = baselineRef.current?.[key];
+        const savedValue = baselineRef.current?.[key];
         const unchanged =
           key === "companyLogo"
-            ? logoUrlOf(value) === logoUrlOf(saved)
-            : sameDraft(value, saved);
+            ? logoUrlOf(value) === logoUrlOf(savedValue)
+            : sameDraft(value, savedValue);
         if (!unchanged) remaining[key] = value;
       }
       pendingRef.current = remaining;
       setIsDirty(Object.keys(remaining).length > 0);
       finishSave();
+      if (portalUrlChanged) {
+        // Remember the accepted slug; the redirect prompt unlocks only after the
+        // Portal URL field's availability check confirms THIS slug is free.
+        if (redirectSlug) {
+          renameSeqRef.current += 1;
+          setPendingPortalRename({
+            id: renameSeqRef.current,
+            slug: redirectSlug,
+          });
+        } else {
+          setPendingPortalRename(null);
+        }
+      }
       return true;
     } catch (error) {
       // Keep the draft (and its live preview) so the advisor can retry; the
@@ -370,10 +494,46 @@ export function PortalHomeEditor() {
     } finally {
       savingRef.current = false;
     }
-  }, [planId, beginSave, finishSave, failSave]);
+  }, [planId, beginSave, finishSave, failSave, patchClientData]);
 
   // No Save button: every edit previews at once and writes a beat later.
   usePortalAutosave({ isDirty, version: draftVersion, save });
+
+  /**
+   * A saved Portal URL rename that is safe to offer as a redirect.
+   *
+   * All three must hold: the slug was saved successfully, the availability
+   * check has answered "available" for that exact slug, and the field still
+   * holds it (a newer draft hides the old prompt). Only then is the "Go to new
+   * URL" option shown — in the panel and in the confirmation toast.
+   */
+  const validatedPortalRename =
+    pendingPortalRename &&
+    portalUrlValidation?.status === "available" &&
+    portalUrlValidation.slug === pendingPortalRename.slug &&
+    String(companyData.portalUrl ?? "").trim() === pendingPortalRename.slug &&
+    pendingPortalRename.slug !== currentPortalRouteSlug(planId)
+      ? pendingPortalRename
+      : null;
+
+  useEffect(() => {
+    if (!validatedPortalRename) return;
+    if (announcedRenameIdRef.current === validatedPortalRename.id) return;
+    announcedRenameIdRef.current = validatedPortalRename.id;
+    const slug = validatedPortalRename.slug;
+    // The old slug stays as a redirecting alias, so the tab keeps working — offer
+    // the equivalent URL on the new slug instead of making the advisor edit the
+    // address bar themselves.
+    toast.success("Portal URL updated", {
+      id: "portal-url-updated",
+      description: `Your portal now lives at /${slug}.`,
+      duration: 8000,
+      action: {
+        label: "Go to new URL",
+        onClick: () => redirectPortalToSlug(slug),
+      },
+    });
+  }, [validatedPortalRename]);
 
   /**
    * Throw the draft away: refetch the saved plan and re-seed the panel from it.
@@ -388,7 +548,9 @@ export function PortalHomeEditor() {
 
     const fresh = await refetchPortal();
     if (fresh) {
-      baselineRef.current = { ...(fresh as Record<string, any>) };
+      baselineRef.current = baselineFromClient(
+        fresh as Record<string, any>,
+      );
       setCompanyData(companyFromClient(fresh as Record<string, any>));
       setUseDefaultWelcomeMessage(
         !fresh.heroDescription ||
@@ -458,11 +620,45 @@ export function PortalHomeEditor() {
     String((clientData as any)?.branding?.organizationName || "") ||
     companyData.companyName;
   /**
-   * Section 5: the four "Your Benefits at a Glance" cards.
+   * Section 1: Company Information.
+   *
+   * The panel edits the plan's live settings, so the company name, website and
+   * portal URL belong at the top — the same fields Create Client's Step 1 shows.
+   * Prepending this section renumbers the shared Step 2 sections (Typography
+   * becomes Section 2) and everything after them automatically, because
+   * `EditorPanelWrapper` numbers the `sections` array by position.
+   */
+  const portalUrlRedirectSlug = validatedPortalRename?.slug ?? null;
+  const companyInformationSection = {
+    title: "Company Information",
+    content: (
+      <PortalCompanyInformationSection
+        companyName={companyData.companyName}
+        companyWebsite={companyData.companyWebsite}
+        portalUrl={companyData.portalUrl ?? ""}
+        // Exclude this plan from the availability check (its id or portal slug).
+        clientId={String(clientData?.id || planId || "")}
+        onCompanyNameChange={(value) => updateField("companyName", value)}
+        onCompanyWebsiteChange={(value) =>
+          updateField("companyWebsite", value)
+        }
+        onPortalUrlChange={(value) => updateField("portalUrl", value)}
+        onPortalUrlValidationChange={handlePortalUrlValidationChange}
+        redirectToSlug={portalUrlRedirectSlug}
+        onGoToNewPortalUrl={
+          portalUrlRedirectSlug
+            ? () => redirectPortalToSlug(portalUrlRedirectSlug)
+            : undefined
+        }
+      />
+    ),
+  };
+  /**
+   * Section 6: the four "Your Benefits at a Glance" cards.
    *
    * They are Benefit rows, not plan fields, so this section carries its own saves
    * (one per card) instead of feeding the panel's plan PUT. It sits BEFORE the
-   * disclosure so the footer stays the panel's last section (6).
+   * disclosure so the footer stays the panel's last section (7).
    */
   const glanceSection = {
     title: "Your Benefits at a Glance",
@@ -531,7 +727,12 @@ export function PortalHomeEditor() {
   return (
     <>
       <PortalEditorShell
-        sections={[...sections, glanceSection, disclosureSection]}
+        sections={[
+          companyInformationSection,
+          ...sections,
+          glanceSection,
+          disclosureSection,
+        ]}
         eyebrow="Plan Branding & Messaging"
         title="Editing Panel"
         headerBadge={

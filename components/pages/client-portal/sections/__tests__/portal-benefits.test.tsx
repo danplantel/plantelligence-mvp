@@ -503,7 +503,7 @@ describe("PortalBenefits incomplete benefits", () => {
     );
   });
 
-  it("opens the panel's Section 5 from the section's blue button", async () => {
+  it("opens the panel's Section 6 from the section's blue button", async () => {
     const user = userEvent.setup();
     mocks.editing.value = {
       canEdit: true,

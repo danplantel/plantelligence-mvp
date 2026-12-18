@@ -39,6 +39,8 @@ const portalLandingTests = [
   // The Landing panel itself: every edit previews live, and the Disclosure
   // section is carried as the panel's last one
   "components/portal-editing/editors/__tests__/portal-home-editor-live-preview.test.tsx",
+  // Section 1 Company Information: company name, website, portal URL, availability
+  "components/portal-editing/editors/__tests__/portal-home-editor-company-info.test.tsx",
   // The page's blue edit affordances: hero → Hero Content, mission → Mission
   // Statement, and nothing at all for a participant
   "app/(portal)/[id]/__tests__/page-edit-affordances.test.tsx",

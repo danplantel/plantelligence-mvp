@@ -254,6 +254,24 @@ describe("PUT /api/clients/[id] authorization", () => {
     expect(mocks.prisma.client.update).toHaveBeenCalled();
   });
 
+  it("accepts a portal-url-only save from a teammate with plan-details edit", async () => {
+    mocks.resolvePlanAccess.mockResolvedValue({
+      allowed: true,
+      kind: "teammate",
+      permissionSet: { plan_details_branding: "edit" },
+    });
+    mocks.permissionAllows.mockImplementation(
+      (_set: unknown, permission: string) =>
+        permission === "plan_details_branding",
+    );
+
+    // The Home panel's Company Information section sends this shape.
+    const response = await callPut({ portalUrl: "acme-holdings" });
+
+    expect(response.status).toBe(200);
+    expect(mocks.prisma.client.update).toHaveBeenCalled();
+  });
+
   it("refuses a Home-only save from a teammate without plan-details edit", async () => {
     mocks.resolvePlanAccess.mockResolvedValue({
       allowed: true,

@@ -6,7 +6,7 @@ Unlike Edit Plan, this page owns almost no UI of its own. It is a **projection**
 
 ## Summary
 
-- **Unit tests:** 246 passing in 17 files
+- **Unit tests:** 276 passing in 18 files
 - **E2E:** none yet — see [Remaining coverage](#remaining-coverage)
 - **Runner:** Vitest + React Testing Library + jsdom
 
@@ -21,7 +21,7 @@ Unlike Edit Plan, this page owns almost no UI of its own. It is a **projection**
 ## Running these tests
 
 ```bash
-pnpm test:portal-landing           # all Portal Landing suites (246 tests)
+pnpm test:portal-landing           # all Portal Landing suites (276 tests)
 pnpm test:portal-landing:watch     # watch mode
 pnpm test:portal-landing:coverage  # suites + V8 coverage
 ```
@@ -45,12 +45,43 @@ Backed by [`config/vitest/vitest.portal-landing.config.mts`](../../config/vitest
 | 11  | `lib/__tests__/portal-editor-sections.test.ts`                                          | 11 | The section ids the page and the panel agree on, and the in-section anchors     |
 | 12  | `components/wizard/new-client-steps/sections/__tests__/editor-panel-focus.test.tsx`     | 7 | The panel scrolling itself to a section — or to an anchor inside one            |
 | 13  | `components/portal-editing/__tests__/portal-section-edit-button.test.tsx`               | 7 | The blue button: hidden for participants, opens in place or navigates           |
-| 14  | `components/portal-editing/__tests__/portal-benefits-glance-section.test.tsx`           | 9 | Section 5: four card accordions, their saves, preview, and the Create Benefit link |
-| 15  | `lib/__tests__/benefit-hub-data.test.ts`                                                | 5 | Which benefit category each hub path reads, and the one endpoint key the provider and the pages agree on |
+| 14  | `components/portal-editing/__tests__/portal-benefits-glance-section.test.tsx`           | 9 | Section 6: four card accordions, their saves, preview, and the Create Benefit link |
+| 15  | `lib/__tests__/benefit-hub-data.test.ts`                                                |     5 | Which benefit category each hub path reads, and the one endpoint key the provider and the pages agree on |
+| 16  | `components/portal-editing/editors/__tests__/portal-home-editor-company-info.test.tsx` |    10 | Section 1 Company Information: name/website/portal URL values, live patch, PUT payload, availability check, server-corrected slug, gated "Go to new URL" redirect prompt, and every following section renumbered |
+
+## The Edit Panel's Section 1: Company Information
+
+Section **1** of the Landing panel carries the Company Name, Company Website and
+Portal URL fields from Create Client's Step 1. The plan's live slug is loaded as
+the Portal URL; renaming the company never rewrites an existing slug (only a
+missing one is seeded from the name). Each edit patches the portal context at once
+— `companyName`/`companyWebsite` directly, `portalUrl` as the context `slug` — and
+autosaves `companyName`, `companyWebsite` or `portalUrl` through
+`PUT /api/clients/:id`. The Portal URL field runs the same debounced
+`/api/check-portal-url?slug=…&clientId=…` check Step 1 uses and adopts a slug the
+server had to suffix instead of retrying the taken one.
+
+**Redirect option after a rename.** Once a changed Portal URL has BOTH been saved
+successfully AND been validated as available for the exact slug now stored, the
+panel offers **Go to new URL** twice: as the action on a "Portal URL updated" Sonner
+toast and as an inline prompt in the Portal URL card. It stays hidden while the
+availability check is still pending, when the check says the slug is taken, when
+the save fails, or while the field has moved on to a newer unsaved draft. Accepting
+it navigates to the same portal page on the new slug, preserving the sub-path,
+query string (`?edit=true`, etc.) and hash via
+[`lib/portal-url-redirect.ts`](../../lib/portal-url-redirect.ts:1). The old slug
+remains a server-side redirect alias, so the tab keeps working until the advisor
+accepts.
+
+Because `EditorPanelWrapper` numbers the `sections` array by position, prepending
+this section renumbers everything after it: **Typography 2, Images 3, Hero
+Content 4, Mission Statement 5, Your Benefits at a Glance 6, Disclosure 7**.
+`portal-home-editor-company-info.test.tsx` pins the field values, patches, PUT
+payload, availability check, server-corrected slug and the section numbering.
 
 ## The Edit Panel's "Your Benefits at a Glance" section
 
-Section **5** of the Landing panel. Each of the page's four cards is drawn from a
+Section **6** of the Landing panel. Each of the page's four cards is drawn from a
 BENEFIT row (`landingCardImage` / `landingCardBody`), so this section is the
 portal's copy of Create/Edit Benefit → Step 1 → Branding → **Your Benefits at a
 Glance Card** — one accordion per category, the same two fields, plus a one-press
@@ -90,7 +121,7 @@ patched: pushing one would conjure a card for a category the plan has no benefit
 for. Nothing is written until that card's Save.
 
 The section is inserted BEFORE the disclosure, which is why the footer is now
-Section 6.
+Section 7.
 
 ## The Edit Panel's Disclosure section
 
@@ -152,7 +183,7 @@ owns it.
 | Mission copy | hover ring + blue pencil (from `PortalMission`) | `mission-statement` |
 | **Featured image** | blue **Edit featured image** button | the Featured Image card |
 | **Footer** | blue **Edit footer** button (rendered by the layout, so every portal page has it) | `disclosure` — or, from another portal page, a trip here (below) |
-| **Your Benefits at a Glance** section | blue **Edit benefits at a glance** button (top-right) | `your-benefits-at-a-glance` — the panel's Section 5, below |
+| **Your Benefits at a Glance** section | blue **Edit benefits at a glance** button (top-right) | `your-benefits-at-a-glance` — the panel's Section 6, below |
 
 **The photograph is named.** Its button reads **Edit Hero Banner Image** rather
 than "Edit image" or a bare pencil: the region edited is a card two levels inside
@@ -162,7 +193,7 @@ photograph stays clickable too (hover ring) — both paths call the provider's
 
 **One button for the whole section.** "Your Benefits at a Glance" draws a single
 blue button for the SECTION rather than one per card, because the four cards are
-edited together in the panel's **Section 5** (below) — a per-card button would open
+edited together in the panel's **Section 6** (below) — a per-card button would open
 the same accordion list four times. The cards themselves keep their own click
 (each still links to its hub page), so the button sits above them. Its id is
 derived from the section title the panel gives it
