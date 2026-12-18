@@ -41,6 +41,27 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { SAVE_STATUS_TOAST_ID } from "@/components/layout/save-status-toast";
+
+/** "1 document" / "3 documents" — used by the upload save toasts. */
+function uploadCountLabel(count: number): string {
+  return `${count} document${count === 1 ? "" : "s"}`;
+}
+
+/**
+ * Ids minted client-side for uploads that have not been persisted yet. Only
+ * documents carrying one of these prefixes were newly uploaded in this session
+ * — everything else came from the server.
+ */
+function isTempDocumentId(id: unknown): boolean {
+  const value = String(id ?? "");
+  return (
+    value.startsWith("temp-") ||
+    value.startsWith("doc-") ||
+    value.startsWith("plan-doc-") ||
+    value.startsWith("optional-doc-")
+  );
+}
 
 interface ComplianceDocumentsUploadProps {
   clientId?: string; // For documents tab - client ID from plan selector
@@ -89,6 +110,13 @@ interface ComplianceDocumentsUploadProps {
   /** Reports how many newly-uploaded documents are still awaiting the
    *  confirmation checkbox in the review step (0 = none pending). */
   onPendingReviewCountChange?: (count: number) => void;
+  /**
+   * Suppresses the review confirm's immediate "N document(s) added" toast.
+   * The auto-saving uploader always suppresses it (it reports the real save
+   * lifecycle itself); parents that persist or autosave the uploads can also
+   * opt in so only their completion toast is shown, in order.
+   */
+  suppressReviewConfirmToast?: boolean;
 }
 
 export function ComplianceDocumentsUpload({
@@ -116,6 +144,7 @@ export function ComplianceDocumentsUpload({
   onDocumentsAdded,
   onUploadingChange,
   onPendingReviewCountChange,
+  suppressReviewConfirmToast = false,
 }: ComplianceDocumentsUploadProps) {
   // Parents often pass inline `onDocumentsChange` (new identity each render). Stabilize for
   // effect deps and always invoke the latest callback via a ref to avoid notify → sync → fetch loops.
@@ -471,14 +500,8 @@ export function ComplianceDocumentsUpload({
     for (const d of retirementPlanDocuments) {
       const key = (d as any).storageKey as string | undefined;
       if (!key || !key.trim()) continue;
-      const sid = String(d.id);
-      if (
-        sid.startsWith("temp-") ||
-        sid.startsWith("doc-") ||
-        sid.startsWith("plan-doc-") ||
-        sid.startsWith("optional-doc-")
-      ) {
-        ids.push(`${sid}:${key.trim()}`);
+      if (isTempDocumentId(d.id)) {
+        ids.push(`${String(d.id)}:${key.trim()}`);
       }
     }
     ids.sort();
@@ -517,13 +540,8 @@ export function ComplianceDocumentsUpload({
     const tempDocs = docs.filter((d) => {
       const key = (d as any).storageKey as string | undefined;
       if (!key || !key.trim()) return false;
-      const sid = String(d.id);
       return (
-        (sid.startsWith("temp-") ||
-          sid.startsWith("doc-") ||
-          sid.startsWith("plan-doc-") ||
-          sid.startsWith("optional-doc-")) &&
-        !persistedStorageKeys.current.has(key.trim())
+        isTempDocumentId(d.id) && !persistedStorageKeys.current.has(key.trim())
       );
     });
     if (tempDocs.length === 0 || isPersistingRef.current) return;
@@ -537,8 +555,28 @@ export function ComplianceDocumentsUpload({
     isPersistingRef.current = true;
     // Show "Adding Documents" dialog (guarded — skipped on initial load)
     onDocumentsAdded?.();
+    // The save lifecycle owns a single toast slot, in order:
+    //   duplicates info (from the review confirm) → "Saving N document(s)…"
+    //   → "N document(s) added" (success) or the error toast below.
+    toast.loading(`Saving ${uploadCountLabel(tempDocs.length)}…`, {
+      id: SAVE_STATUS_TOAST_ID,
+      duration: Infinity,
+    });
     persistNewDocumentsToApi(clientId!, docs)
       .then((updated) => {
+        // `persistNewDocumentsToApi` reports failures by returning the list
+        // with the temp ids intact. Treat that as a failure so the sequence
+        // ends in an error instead of claiming the documents were added.
+        const persisted = tempDocs.every((d) => {
+          const key = String((d as any).storageKey ?? "").trim();
+          const match = updated.find(
+            (u) => String((u as any).storageKey ?? "").trim() === key,
+          );
+          return match != null && !isTempDocumentId(match.id);
+        });
+        if (!persisted) {
+          throw new Error("Documents were not persisted");
+        }
         setRetirementPlanDocuments(updated);
         const savedState = JSON.stringify(
           updated
@@ -556,7 +594,11 @@ export function ComplianceDocumentsUpload({
         lastSavedDocumentsRef.current = savedState;
         setHasUnsavedChanges(false);
         if (onHasUnsavedChangesChange) onHasUnsavedChangesChange(false);
-        // Notify parent — triggers fetchDocuments → close dialog → toast
+        toast.success(`${uploadCountLabel(tempDocs.length)} added`, {
+          id: SAVE_STATUS_TOAST_ID,
+          duration: 4000,
+        });
+        // Notify parent — triggers fetchDocuments → close dialog
         onSave?.(updated);
       })
       .catch((err) => {
@@ -565,6 +607,10 @@ export function ComplianceDocumentsUpload({
         for (const d of tempDocs) {
           persistedStorageKeys.current.delete((d as any).storageKey.trim());
         }
+        toast.error("Couldn't save the documents. Please try again.", {
+          id: SAVE_STATUS_TOAST_ID,
+          duration: Infinity,
+        });
         // Close dialog even on error so UI isn't stuck
         onSave?.(docs);
       })
@@ -624,9 +670,14 @@ export function ComplianceDocumentsUpload({
     // Skip if documents haven't changed or are empty — avoid saving an empty list
     if (retirementPlanDocuments.length === 0) return;
 
-    // Skip if all documents already have real MongoDB IDs (auto-persist already persisted them)
-    const isRealMongoId = (id: string) => /^[0-9a-fA-F]{24}$/.test(id);
-    if (retirementPlanDocuments.every((d) => isRealMongoId(String(d.id)))) return;
+    // Autosave only runs once a document is actually uploaded: uploads still
+    // carry a client-side temp id until they are persisted. Loading a plan,
+    // editing/archiving/deleting an existing row, or any other state change
+    // must never re-submit the library to the save endpoint.
+    const pendingUploads = retirementPlanDocuments.filter((d) =>
+      isTempDocumentId(d.id),
+    );
+    if (pendingUploads.length === 0) return;
 
     // Create a serialized version to compare (same format as tracking)
     const currentDocumentsSerialized = JSON.stringify(
@@ -660,9 +711,17 @@ export function ComplianceDocumentsUpload({
         return;
       }
 
+      toast.loading(`Saving ${uploadCountLabel(pendingUploads.length)}…`, {
+        id: SAVE_STATUS_TOAST_ID,
+        duration: Infinity,
+      });
+
       setIsSaving(true);
       try {
-        const optionalFiles = retirementPlanDocuments.map((doc) => {
+        // Only the newly uploaded rows are sent — already-persisted documents
+        // stay untouched (the endpoint upserts by storageKey, but legacy rows
+        // have no key and would be duplicated if re-sent).
+        const optionalFiles = pendingUploads.map((doc) => {
           const hasR2 = (doc as any).storageKey && String((doc as any).storageKey).trim() !== "";
           let fileData: string | undefined;
           if (hasR2 || doc.file === "r2:stored") {
@@ -718,12 +777,33 @@ export function ComplianceDocumentsUpload({
           const errorData = await response.json().catch(() => ({}));
           toast.error(
             errorData.error || "Failed to save documents. Please try again.",
+            { id: SAVE_STATUS_TOAST_ID, duration: Infinity },
           );
           console.error("Failed to save documents to server:", errorData);
         } else {
+          // Adopt the ids the endpoint returns (same order as the files sent) so
+          // these uploads stop being temp rows and a later unrelated state change
+          // can never save them again.
+          const responseData = await response.json().catch(() => null);
+          const savedRows: Array<{ id?: string }> = Array.isArray(
+            responseData?.documents,
+          )
+            ? responseData.documents
+            : [];
+          let persistedDocuments = retirementPlanDocuments;
+          if (savedRows.length === pendingUploads.length) {
+            const idByTempId = new Map<string, string | undefined>(
+              pendingUploads.map((d, i) => [String(d.id), savedRows[i]?.id]),
+            );
+            persistedDocuments = retirementPlanDocuments.map((d) => {
+              const realId = idByTempId.get(String(d.id));
+              return realId ? { ...d, id: realId } : d;
+            });
+            setRetirementPlanDocuments(persistedDocuments);
+          }
           // Update saved state with the same format as tracking
           const savedState = JSON.stringify(
-            retirementPlanDocuments
+            persistedDocuments
               .map((d) => ({
                 id: d.id,
                 name: d.name,
@@ -741,14 +821,20 @@ export function ComplianceDocumentsUpload({
           if (onHasUnsavedChangesChange) {
             onHasUnsavedChangesChange(false);
           }
-          toast.success("Documents saved successfully");
+          toast.success(`${uploadCountLabel(pendingUploads.length)} added`, {
+            id: SAVE_STATUS_TOAST_ID,
+            duration: 4000,
+          });
           if (onSave) {
-            onSave(retirementPlanDocuments);
+            onSave(persistedDocuments);
           }
         }
       } catch (error) {
         console.error("Error saving documents to server:", error);
-        toast.error("Error saving documents. Please try again.");
+        toast.error("Error saving documents. Please try again.", {
+          id: SAVE_STATUS_TOAST_ID,
+          duration: Infinity,
+        });
       } finally {
         setIsSaving(false);
       }
@@ -811,14 +897,8 @@ export function ComplianceDocumentsUpload({
     try {
       // Only send documents that haven't been persisted yet (temp IDs with storageKey).
       // Already-persisted documents with real DB IDs are skipped to avoid duplicates.
-      const isTempId = (id: string) =>
-        String(id).startsWith("temp-") ||
-        String(id).startsWith("doc-") ||
-        String(id).startsWith("plan-doc-") ||
-        String(id).startsWith("optional-doc-");
-
       const docsToSave = docs.filter(
-        (d) => isTempId(String(d.id)) && (d as any).storageKey,
+        (d) => isTempDocumentId(d.id) && (d as any).storageKey,
       );
 
       if (docsToSave.length === 0) {
@@ -1329,6 +1409,10 @@ export function ComplianceDocumentsUpload({
             }
             onUploadingChange={onUploadingChange}
             onPendingReviewCountChange={onPendingReviewCountChange}
+            suppressReviewConfirmToast={
+              suppressReviewConfirmToast ||
+              (!isWizardControlled && !showSaveButton)
+            }
           />
         </div>
       )}
@@ -1360,6 +1444,10 @@ export function ComplianceDocumentsUpload({
           }
           onUploadingChange={onUploadingChange}
           onPendingReviewCountChange={onPendingReviewCountChange}
+          suppressReviewConfirmToast={
+            suppressReviewConfirmToast ||
+            (!isWizardControlled && !showSaveButton)
+          }
         />
       )}
 

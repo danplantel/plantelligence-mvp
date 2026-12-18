@@ -17,6 +17,9 @@ const mocks = vi.hoisted(() => ({
   setSubtitle: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
+  toastLoading: vi.fn(),
+  toastWarning: vi.fn(),
+  toastDismiss: vi.fn(),
   fetch: vi.fn(),
   uploadFileToR2: vi.fn(),
   clientsData: { data: [] } as any,
@@ -62,7 +65,13 @@ vi.mock("@/hooks/use-navigate-away-guard", () => ({
 }));
 
 vi.mock("sonner", () => ({
-  toast: { success: mocks.toastSuccess, error: mocks.toastError },
+  toast: {
+    success: mocks.toastSuccess,
+    error: mocks.toastError,
+    loading: mocks.toastLoading,
+    warning: mocks.toastWarning,
+    dismiss: mocks.toastDismiss,
+  },
 }));
 
 vi.mock("@/lib/upload-to-r2", () => ({
@@ -105,6 +114,9 @@ vi.mock("@/components/pages/documents/tabs/document-upload-tab", () => ({
         onClick={() => props.onSaveFunctionReady?.(mocks.uploadSave)}
       >
         register-save
+      </button>
+      <button type="button" onClick={() => props.onUploadingChange?.(true)}>
+        simulate-uploading
       </button>
       <button type="button" onClick={() => props.onDocumentsAdded?.()}>
         simulate-added
@@ -369,18 +381,9 @@ async function renderReady(
 // Imported after the mocks so the page picks up every module mock.
 import DocumentsPage from "../page";
 
-afterEach(() => {
-  document.getElementById("header-save-status-portal")?.remove();
-});
-
 beforeEach(() => {
   localStorage.clear();
   window.history.replaceState({}, "", "/documents");
-  if (!document.getElementById("header-save-status-portal")) {
-    const portal = document.createElement("div");
-    portal.id = "header-save-status-portal";
-    document.body.appendChild(portal);
-  }
   mocks.searchParams = new URLSearchParams();
   mocks.clientsData = { data: CLIENTS };
   mocks.documents = [];
@@ -406,6 +409,9 @@ beforeEach(() => {
   mocks.setSubtitle.mockReset();
   mocks.toastSuccess.mockReset();
   mocks.toastError.mockReset();
+  mocks.toastLoading.mockReset();
+  mocks.toastWarning.mockReset();
+  mocks.toastDismiss.mockReset();
   mocks.uploadFileToR2.mockReset();
   mocks.uploadFileToR2.mockResolvedValue("uploaded-key");
 
@@ -1406,19 +1412,74 @@ describe("Upload tab and leave guard", () => {
     await waitFor(() => expect(mocks.guardOptions.hasUnsavedChanges).toBe(false));
   });
 
-  it("reports unsaved staged uploads in the header pill", async () => {
+  it("never renders the autosave status in the header and leaves the upload toast to the uploader", async () => {
     const user = userEvent.setup();
     await renderReady([makeDoc()]);
     await screen.findByText("SPD 2025");
     await user.click(screen.getByRole("button", { name: "Upload Documents" }));
 
-    // Nothing has been saved on arrival, so the header stays quiet.
+    // Nothing has been uploaded on arrival, so the autosave stays quiet and no
+    // status is rendered into the dashboard header.
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(mocks.toastLoading).not.toHaveBeenCalled();
 
+    // Staged uploads are announced by the uploader's own ordered sequence
+    // ("Saving N document(s)…" → "N document(s) added"); the page must not race
+    // it with a generic autosave toast.
+    await user.click(screen.getByText("mark-unsaved"));
+    expect(mocks.toastLoading).not.toHaveBeenCalled();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("reports the leave-guard save through the shared autosave toast", async () => {
+    const user = userEvent.setup();
+    const save = deferred<void>();
+    mocks.uploadSave = vi.fn(() => save.promise);
+    await renderReady([makeDoc()]);
+    await screen.findByText("SPD 2025");
+    await user.click(screen.getByRole("button", { name: "Upload Documents" }));
+    await user.click(screen.getByText("register-save"));
     await user.click(screen.getByText("mark-unsaved"));
 
+    let pending!: Promise<void>;
+    await act(async () => {
+      pending = mocks.guardOptions.onSaveAndExit().catch(() => {});
+    });
+
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent("Unsaved changes"),
+      expect(mocks.toastLoading).toHaveBeenCalledWith(
+        "Saving…",
+        expect.objectContaining({ id: "autosave-status" }),
+      ),
+    );
+
+    await act(async () => {
+      save.resolve();
+      await pending;
+    });
+
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledWith(
+        "All changes saved",
+        expect.objectContaining({ id: "autosave-status" }),
+      ),
+    );
+  });
+
+  it("stays quiet while files are uploading, analyzing or being named", async () => {
+    const user = userEvent.setup();
+    await renderReady([makeDoc()]);
+    await screen.findByText("SPD 2025");
+    await user.click(screen.getByRole("button", { name: "Upload Documents" }));
+
+    await user.click(screen.getByText("simulate-uploading"));
+
+    // Upload progress is preparation, not a save — no autosave toast until the
+    // advisor confirms with "Add all # documents".
+    expect(mocks.toastLoading).not.toHaveBeenCalled();
+    expect(mocks.toastSuccess).not.toHaveBeenCalledWith(
+      "All changes saved",
+      expect.anything(),
     );
   });
 
@@ -1467,7 +1528,7 @@ describe("Upload tab and leave guard", () => {
     expect(screen.queryByTestId("upload-tab")).not.toBeInTheDocument();
   });
 
-  it("toasts and refetches when the upload tab reports saved documents", async () => {
+  it("refetches when the upload tab reports saved documents without duplicating the save toast", async () => {
     const user = userEvent.setup();
     await renderReady([makeDoc()]);
     await screen.findByText("SPD 2025");
@@ -1476,12 +1537,11 @@ describe("Upload tab and leave guard", () => {
 
     await user.click(screen.getByText("simulate-saved"));
 
-    await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith(
-        "Documents added successfully",
-      ),
-    );
     await waitFor(() => expect(docListCalls().length).toBeGreaterThan(before));
+    // The uploader owns the save outcome toast; the page only refreshes.
+    expect(mocks.toastSuccess).not.toHaveBeenCalledWith(
+      "Documents added successfully",
+    );
   });
 });
 

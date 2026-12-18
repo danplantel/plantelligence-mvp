@@ -3029,6 +3029,10 @@ function EditComplianceDocumentsSection({
             onLanguageChange={setSelectedLanguage}
             compact={true}
             onPendingReviewCountChange={onPendingReviewCountChange}
+            // Edit Client autosaves the plan and reports that save through its
+            // own autosave toast; the review confirm must not fire a premature
+            // "N document(s) added" success before the save completes.
+            suppressReviewConfirmToast
           />
         </TabsContent>
 

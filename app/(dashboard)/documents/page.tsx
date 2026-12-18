@@ -27,8 +27,8 @@ import { BenefitDocumentSection, RetirementDocumentItem } from "@/components/pag
 import { DocumentPreviewModal } from "@/components/pages/documents/components/document-preview-modal";
 import { DocumentEditModal } from "@/components/pages/documents/components/document-edit-modal";
 import { DocumentUploadTab } from "@/components/pages/documents/tabs/document-upload-tab";
-import { HeaderSaveStatus } from "@/components/layout/header-save-status";
 import type { SaveStatus } from "@/components/layout/save-status-badge";
+import { SaveStatusToast } from "@/components/layout/save-status-toast";
 import { DocumentsCalendarView } from "@/components/pages/documents/views/documents-calendar-view";
 import type {
   Document,
@@ -178,8 +178,9 @@ export default function DocumentsPage() {
   const [selectedPlan, setSelectedPlan] = useState<string>("");
   const [hasUnsavedUploadChanges, setHasUnsavedUploadChanges] = useState(false);
   const [uploadSaveFn, setUploadSaveFn] = useState<(() => Promise<void>) | null>(null);
-  // The upload component's own write states, surfaced in the header pill.
-  const [isUploadingDocs, setIsUploadingDocs] = useState(false);
+  // The uploader's own save state, surfaced as an autosave toast. Upload
+  // progress itself (bytes → R2, PDF analysis, AI naming) is not a save and
+  // must not report as one.
   const [isSavingUploads, setIsSavingUploads] = useState(false);
   const [isTransitioningToDocuments, setIsTransitioningToDocuments] = useState(false);
   const [docPreviews, setDocPreviews] = useState<Record<string, { blobUrl: string; loading: boolean }>>({});
@@ -682,19 +683,18 @@ export default function DocumentsPage() {
   }, [pendingOrderIds, fetchDocuments]);
 
   /**
-   * What the header reports.
+   * What the autosave reports, as a toast instead of the header pill (same
+   * treatment as New/Edit Client).
    *
-   * Both drafts on this page are in-memory: the uploader's staged files and the
-   * Preview tab's reorder. "Unsaved changes" therefore means a refresh would
-   * lose something (the uploads raise a browser prompt for that reason). The
-   * saving branch covers file uploads, the uploader's save, and the order write.
+   * The uploader owns the "Add all # documents" toast sequence itself
+   * ("Saving N document(s)…" → "N document(s) added" / error) in the shared
+   * toast slot. This status only covers the page-owned save action (the leave
+   * guard's save handler), so it cannot race or duplicate that sequence.
    */
   const documentsSaveStatus: { status: SaveStatus; label: string } =
-    isUploadingDocs || isSavingUploads || isSavingOrder
+    isSavingUploads
       ? { status: "saving", label: "Saving…" }
-      : hasUnsavedUploadChanges || orderDirty
-        ? { status: "pending", label: "Unsaved changes" }
-        : { status: "saved", label: "All changes saved" };
+      : { status: "saved", label: "All changes saved" };
 
   const goToUploadTab = () => { setActiveSection("upload"); const url = new URL(window.location.href); url.searchParams.set("section", "upload"); window.history.pushState({}, "", url.toString()); };
   const goToDocumentsSection = () => { setActiveSection("documents"); const url = new URL(window.location.href); url.searchParams.set("section", "documents"); window.history.pushState({}, "", url.toString()); };
@@ -733,7 +733,7 @@ export default function DocumentsPage() {
 
   return (
     <div className="p-6">
-      <HeaderSaveStatus
+      <SaveStatusToast
         status={documentsSaveStatus.status}
         label={documentsSaveStatus.label}
       />
@@ -783,7 +783,6 @@ export default function DocumentsPage() {
                       showSaveButton={false}
                       onHasUnsavedChangesChange={setHasUnsavedUploadChanges}
                       onSaveFunctionReady={handleSaveFunctionReady}
-                      onUploadingChange={setIsUploadingDocs}
                       onDocumentsAdded={() => {
                         setIsTransitioningToDocuments(true);
                         setActiveSection("documents");
@@ -792,9 +791,12 @@ export default function DocumentsPage() {
                         window.history.pushState({}, "", url.toString());
                       }}
                       onDocumentsSaved={() => {
+                        // The uploader already reported the save outcome
+                        // ("N document(s) added" or the error toast); the page
+                        // only refreshes the list and closes the transition
+                        // dialog so no duplicate toast lands afterwards.
                         fetchDocuments().then(() => {
                           setIsTransitioningToDocuments(false);
-                          toast.success("Documents added successfully");
                         });
                       }}
                     /></>

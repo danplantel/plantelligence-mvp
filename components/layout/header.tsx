@@ -329,13 +329,14 @@ export default function Header({ stepper, stepTitle }: HeaderProps) {
               : "flex-none ml-auto shrink-0",
           )}
         >
-          {/* Some editing surfaces (Documents, Video, Employee Resources) portal
-              their autosave status here, at the left edge of the action cluster,
-              so the state of the draft is visible wherever the advisor scrolled.
-              Create/Edit Client and Benefit report autosave state as toasts
-              instead, so this node stays empty there and the action cluster
-              keeps its spacing. `empty:hidden` keeps it out of the flex row (and
-              its gap) on every page that does not own it. */}
+          {/* Some editing surfaces (Video, Employee Resources) portal their
+              autosave status here, at the left edge of the action cluster, so
+              the state of the draft is visible wherever the advisor scrolled.
+              Create/Edit Client, Create/Edit Benefit, Documents and every Portal
+              Edit Panel report autosave state as toasts instead, so this node
+              stays empty there and the action cluster keeps its spacing.
+              `empty:hidden` keeps it out of the flex row (and its gap) on every
+              page that does not own it. */}
           <div
             id="header-save-status-portal"
             className="flex min-w-0 items-center empty:hidden"

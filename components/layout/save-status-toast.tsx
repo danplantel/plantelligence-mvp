@@ -28,9 +28,9 @@ interface SaveStatusToastProps {
  * Report an editor's autosave state as Sonner toasts.
  *
  * This is the toast counterpart of `HeaderSaveStatus` for the Create/Edit
- * Client and Create/Edit Benefit flows. Keeping the status out of the header
- * preserves the header's action-cluster spacing; the toasts still give the
- * advisor the same "was my edit kept?" signal.
+ * Client, Create/Edit Benefit and Documents flows. Keeping the status out of
+ * the header preserves the header's action-cluster spacing; the toasts still
+ * give the advisor the same "was my edit kept?" signal.
  *
  * `saved` is treated as a confirmation: it appears only when the page has just
  * transitioned into that state (or a `confirmationKey` moved) so opening an

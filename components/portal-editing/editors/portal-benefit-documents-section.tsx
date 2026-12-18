@@ -366,6 +366,10 @@ export function PortalBenefitDocumentsSection({
         showInfoCard={false}
         showPreview={false}
         compact
+        // `handleUploadChange` owns the save + completion toast
+        // ("Document added to this benefit."), so the review confirm must not
+        // announce "added" before that write completes.
+        suppressReviewConfirmToast
         fixedCategory={toHubCategory(benefitCategory)}
         filterDocuments={(doc) =>
           resolvePersistedDocumentCategory(

@@ -132,6 +132,12 @@ interface DocumentsUploadSectionProps {
   /** Reports how many newly-uploaded documents are still awaiting the
    *  confirmation checkbox in the review step (0 = none pending). */
   onPendingReviewCountChange?: (count: number) => void;
+  /**
+   * When true, confirming the review does not announce "N document(s) added".
+   * Used by the auto-saving uploader, which reports the real save order itself
+   * ("Saving…" → "N document(s) added") once the write completes.
+   */
+  suppressReviewConfirmToast?: boolean;
 }
 
 export function DocumentsUploadSection({
@@ -151,6 +157,7 @@ export function DocumentsUploadSection({
   compactDropzone = false,
   onUploadingChange,
   onPendingReviewCountChange,
+  suppressReviewConfirmToast = false,
 }: DocumentsUploadSectionProps) {
   const [currentDocumentName, setCurrentDocumentName] = useState("");
   const [currentDocumentDescription, setCurrentDocumentDescription] =
@@ -1320,7 +1327,12 @@ export function DocumentsUploadSection({
         );
       }
       onDocumentsChange([...documents, ...unique]);
-      toast.success(`${unique.length} document(s) added`);
+      // Auto-saving callers report the save lifecycle themselves once the
+      // write completes; announcing "added" here would fire before the save
+      // starts (and then be followed by "Saving…").
+      if (!suppressReviewConfirmToast) {
+        toast.success(`${unique.length} document(s) added`);
+      }
       setReviewDocuments([]);
       setIsReviewing(false);
       setConfirmedReview(false);

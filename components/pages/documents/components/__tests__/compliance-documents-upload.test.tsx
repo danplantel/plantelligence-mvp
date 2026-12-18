@@ -6,13 +6,22 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
+  toastLoading: vi.fn(),
+  toastWarning: vi.fn(),
+  toastDismiss: vi.fn(),
   fetch: vi.fn(),
   persist: vi.fn(),
   saveFn: null as null | (() => Promise<void>),
 }));
 
 vi.mock("sonner", () => ({
-  toast: { success: mocks.toastSuccess, error: mocks.toastError },
+  toast: {
+    success: mocks.toastSuccess,
+    error: mocks.toastError,
+    loading: mocks.toastLoading,
+    warning: mocks.toastWarning,
+    dismiss: mocks.toastDismiss,
+  },
 }));
 
 vi.mock("@/lib/benefits-document-persist", () => ({
@@ -51,6 +60,38 @@ vi.mock("@/components/wizard/new-client-steps/sections/documents-upload-section"
         }
       >
         add-doc
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          props.onDocumentsChange?.([
+            ...props.documents,
+            {
+              id: "temp-3",
+              name: "New Base64 Doc",
+              file: "data:application/pdf;base64,zzz",
+              type: "SPD",
+              size: 10,
+              status: "success",
+              originalFileName: "new-base64.pdf",
+              category: "Retirement",
+            },
+          ])
+        }
+      >
+        add-doc-base64
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          props.onDocumentsChange?.(
+            props.documents.map((d: any) =>
+              d.id === "cm-persisted-1" ? { ...d, name: "Renamed" } : d,
+            ),
+          )
+        }
+      >
+        rename-loaded
       </button>
     </div>
   ),
@@ -354,5 +395,163 @@ describe("ComplianceDocumentsUpload", () => {
       expect(screen.queryByText("Uncategorized Documents")).not.toBeInTheDocument(),
     );
     expect(screen.getByText("secondary-enabled")).toBeInTheDocument();
+  });
+
+  it("does not autosave edits to already-persisted documents", async () => {
+    const user = userEvent.setup();
+    mocks.fetch.mockImplementation(async (url: string) => {
+      if (String(url).startsWith("/api/new-client-wizard/optional-documents?")) {
+        return {
+          ok: true,
+          json: async () => ({
+            optionalDocuments: {
+              retirementPlanDocuments: [
+                {
+                  id: "cm-persisted-1",
+                  fileName: "spd.pdf",
+                  fileData: "r2:stored",
+                  description: "Summary",
+                  category: "Retirement",
+                  language: "EN",
+                  storageKey: "key-1",
+                },
+              ],
+            },
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({ success: true }) };
+    });
+
+    // No `onDocumentsChange` → autosave mode, like the Documents page.
+    renderUpload({ onDocumentsChange: undefined, hideCategoryReview: true });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("upload-section")).toHaveAttribute("data-count", "1"),
+    );
+
+    await user.click(screen.getByText("rename-loaded"));
+
+    // Past the debounce window — renaming a loaded doc must not trigger a save.
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    const posts = mocks.fetch.mock.calls.filter(
+      ([url, init]) =>
+        String(url).includes("optional-documents") && init?.method === "POST",
+    );
+    expect(posts).toHaveLength(0);
+  });
+
+  it("autosaves only the newly uploaded document", async () => {
+    const user = userEvent.setup();
+    mocks.fetch.mockImplementation(async (url: string) => {
+      if (String(url).startsWith("/api/new-client-wizard/optional-documents?")) {
+        return {
+          ok: true,
+          json: async () => ({
+            optionalDocuments: {
+              retirementPlanDocuments: [
+                {
+                  id: "cm-persisted-1",
+                  fileName: "spd.pdf",
+                  fileData: "r2:stored",
+                  description: "Summary",
+                  category: "Retirement",
+                  language: "EN",
+                  storageKey: "key-1",
+                },
+              ],
+            },
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({ success: true }) };
+    });
+
+    renderUpload({ onDocumentsChange: undefined, hideCategoryReview: true });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("upload-section")).toHaveAttribute("data-count", "1"),
+    );
+
+    await user.click(screen.getByText("add-doc-base64"));
+
+    await waitFor(
+      () => {
+        const posts = mocks.fetch.mock.calls.filter(
+          ([url, init]) =>
+            String(url).includes("optional-documents") && init?.method === "POST",
+        );
+        expect(posts).toHaveLength(1);
+        const body = JSON.parse((posts[0][1] as any).body);
+        expect(body.optionalFiles).toHaveLength(1);
+        expect(body.optionalFiles[0]).toEqual(
+          expect.objectContaining({
+            fileName: "new-base64.pdf",
+            fileData: "zzz",
+          }),
+        );
+      },
+      { timeout: 2500 },
+    );
+  });
+
+  it("toasts the Add all save in order: saving first, then added", async () => {
+    const user = userEvent.setup();
+    mocks.fetch.mockImplementation(async (url: string) => {
+      if (String(url).startsWith("/api/new-client-wizard/optional-documents?")) {
+        return {
+          ok: true,
+          json: async () => ({
+            optionalDocuments: {
+              retirementPlanDocuments: [
+                {
+                  id: "cm-persisted-1",
+                  fileName: "spd.pdf",
+                  fileData: "r2:stored",
+                  description: "Summary",
+                  category: "Retirement",
+                  language: "EN",
+                  storageKey: "key-1",
+                },
+              ],
+            },
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({ success: true }) };
+    });
+    mocks.persist.mockImplementation(async (_clientId: string, docs: any[]) =>
+      docs.map((d: any) =>
+        d.id === "temp-2" ? { ...d, id: "cm-real-2" } : d,
+      ),
+    );
+
+    const { onSave, onDocumentsAdded } = renderUpload({
+      onDocumentsChange: undefined,
+      hideCategoryReview: true,
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("upload-section")).toHaveAttribute("data-count", "1"),
+    );
+
+    await user.click(screen.getByText("add-doc"));
+
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledWith(
+        "1 document added",
+        expect.objectContaining({ id: "autosave-status" }),
+      ),
+    );
+
+    expect(mocks.toastLoading).toHaveBeenCalledWith(
+      "Saving 1 document…",
+      expect.objectContaining({ id: "autosave-status" }),
+    );
+    expect(
+      mocks.toastLoading.mock.invocationCallOrder[0],
+    ).toBeLessThan(mocks.toastSuccess.mock.invocationCallOrder[0]);
+    expect(onDocumentsAdded).toHaveBeenCalled();
+    expect(onSave).toHaveBeenCalled();
   });
 });
