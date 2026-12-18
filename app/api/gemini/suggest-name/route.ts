@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { normalizePdfText, detectEnEsLanguage } from "@/lib/pdf-text-normalize";
+import { standardizeDocumentTitle } from "@/lib/document-naming";
 
 const API_KEY = process.env.GEMINI_API_KEY || "";
 
@@ -19,6 +20,12 @@ selected_category:
 
 custom_category_name:
 {{CUSTOM_CATEGORY_NAME_OR_NULL}}
+
+company_name:
+{{COMPANY_NAME_OR_NONE}}
+
+plan_name:
+{{PLAN_NAME_OR_NONE}}
 
 detected_language:
 {{DETECTED_LANGUAGE}}
@@ -81,28 +88,48 @@ LANGUAGE RULES
 
 TITLE RULES
 
-Use this format when applicable:
+Always produce a standardized employee-facing document title in exactly one of these two formats:
 
-[Document Type] - [Plan or Coverage Option]
+[Document Type]
+[Document Type] - [Coverage Type]
 
-Include the plan option only when clearly supported and useful.
+- [Document Type]: a concise Title Case noun phrase naming what the document IS (for example: "Summary Plan Description", "Summary of Benefits and Coverage", "Enrollment Guide", "Beneficiary Designation Form", "Fee Disclosure Notice", "QDIA Notice", "Plan Highlights", "Claim Form", "Benefit Summary").
+- [Coverage Type]: OPTIONAL, and only one of these generic benefit coverages: Medical, Dental, Vision, Life, Disability, Retirement, 401(k), 403(b), 457(b), HSA, FSA, HRA, Accident, Critical Illness, Hospital Indemnity, EAP, PTO, Wellness. Include it only when the document is specific to that coverage; otherwise omit it.
+- Separate the two parts with a single hyphen surrounded by spaces: " - ". Never list more than one coverage type.
+- The title must make sense to an employee without the employer's name.
 
-Do NOT include the document year in the display_title. The year belongs in the document_year field only, never in the title.
+NEVER include in display_title:
 
-Do not include:
-
-- Employer name
-- Advisor name
+- Employer, company, or organization name (including the company_name input)
+- Plan name or branded plan/coverage name (including the plan_name input) — use only the generic [Coverage Type] above
+- Advisor, provider, carrier, or recordkeeper name
 - Internal file name
 - Group, policy, contract, or form number
 - Revision code
-- Upload date
-- The word PDF
-- Any year or date (e.g., "2021", "2023", "2024")
+- Upload date, effective date, or any year or date (e.g., "2021", "2023", "2024")
+- The word "PDF"
+
+Always start the title with the Document Type — never lead with a company or plan name.
+
+Do NOT include the document year in the display_title. The year belongs in the document_year field only, never in the title.
 
 Do not treat a target-date fund year, copyright year, or form revision year as the document year.
 
-Keep the title concise and under 75 characters when practical.
+Keep the title concise: 60 characters or fewer.
+
+Use Title Case: capitalize major words, keep short connector words lowercase ("of", "and", "for", "the"), and preserve acronyms exactly (401(k), 403(b), HSA, FSA, HRA, PPO, HMO, HDHP, COBRA, HIPAA, QDIA, SPD, SBC, EAP, PTO).
+
+Examples:
+
+- Good: "Summary Plan Description"
+- Good: "Summary of Benefits and Coverage - Medical"
+- Good: "Enrollment Guide - Retirement"
+- Good: "Beneficiary Designation Form - Retirement"
+- Good: "Fee Disclosure Notice - 401(k)"
+- Bad: "Precision Optical 401(k) Plan - Summary Plan Description" (company and plan name)
+- Bad: "Ayres Hotel Employee Benefits Guide" (company name)
+- Bad: "2026 Enrollment Form" (year)
+- Bad: "G38410-Precision-Optical-EB-06124" (internal file name/code)
 
 DESCRIPTION RULES
 
@@ -128,7 +155,7 @@ For Spanish descriptions use:
 - "Lista..." for lists
 - "Muestra..." for reports
 
-Describe the document's actual purpose.
+Describe the document's actual purpose. Never include the employer, company, plan, advisor, provider, or carrier name in the description — explain the document, not who sponsors it.
 
 Do not use generic filler in the document's language, such as:
 
@@ -236,6 +263,8 @@ export async function POST(request: NextRequest) {
       originalFileName,
       selectedCategory,
       customCategoryName,
+      companyName,
+      planName,
       availableDocumentTypes,
     } = body;
 
@@ -266,6 +295,12 @@ ${selectedCategory || ""}
 
 custom_category_name:
 ${customCategoryName ?? null}
+
+company_name:
+${companyName || ""}
+
+plan_name:
+${planName || ""}
 
 detected_language:
 ${detectedLanguageHint ?? ""}
@@ -461,7 +496,10 @@ ${JSON.stringify(availableDocumentTypes || {})}`;
 
     // Validate required fields
     const validated = {
-      display_title: result.display_title || "",
+      display_title: standardizeDocumentTitle(result.display_title || "", {
+        companyName: typeof companyName === "string" ? companyName : null,
+        planName: typeof planName === "string" ? planName : null,
+      }),
       description: result.description || "",
       canonical_document_type: result.canonical_document_type ?? null,
       display_document_type: result.display_document_type || "",

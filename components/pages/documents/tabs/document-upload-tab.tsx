@@ -5,6 +5,8 @@ import { ComplianceDocumentsUpload } from "../components/compliance-documents-up
 
 interface DocumentUploadTabProps {
   selectedPlan: string;
+  /** The selected plan's company name — kept out of AI-suggested document titles. */
+  companyName?: string;
   onHasUnsavedChangesChange?: (hasUnsaved: boolean) => void;
   showSaveButton?: boolean;
   onDocumentsSaved?: () => void;
@@ -16,6 +18,7 @@ interface DocumentUploadTabProps {
 
 export function DocumentUploadTab({
   selectedPlan,
+  companyName,
   onHasUnsavedChangesChange,
   showSaveButton = true,
   onDocumentsSaved,
@@ -40,6 +43,7 @@ export function DocumentUploadTab({
   return (
     <ComplianceDocumentsUpload
       clientId={selectedPlan}
+      companyName={companyName}
       showPreview={false}
       showInfoCard={false}
       brandColor="#002B5B"

@@ -776,6 +776,10 @@ export default function DocumentsPage() {
                     </DismissibleAlert>
                     <DocumentUploadTab
                       selectedPlan={selectedPlan}
+                      companyName={
+                        clients.find((c) => c.id === selectedPlan)?.companyName ??
+                        ""
+                      }
                       showSaveButton={false}
                       onHasUnsavedChangesChange={setHasUnsavedUploadChanges}
                       onSaveFunctionReady={handleSaveFunctionReady}

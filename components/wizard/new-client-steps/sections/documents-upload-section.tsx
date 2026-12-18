@@ -63,7 +63,14 @@ import {
 } from "@/lib/zip-image-extract";
 import { ZipFilePickerModal } from "@/components/ui/zip-file-picker-modal";
 import { useProfileLibraryAvailability } from "@/hooks/useProfileLibraryAvailability";
-import { suggestDocumentNamesBatch } from "@/lib/gemini-suggest-doc-name";
+import {
+  suggestDocumentNamesBatch,
+  type SuggestNameInput,
+} from "@/lib/gemini-suggest-doc-name";
+import {
+  DOCUMENT_NAME_MAX_LENGTH,
+  standardizeDocumentTitle,
+} from "@/lib/document-naming";
 import {
   computeBulkCategoryAssignmentHint,
   type BulkCategoryAssignmentHint,
@@ -114,6 +121,8 @@ interface DocumentsUploadSectionProps {
   clientId?: string;
   /** When true, only PDF files are accepted (3b.2 Benefits Hub batch). */
   pdfOnly?: boolean;
+  /** The plan's company name — sent to the AI namer so it can be stripped from titles. */
+  companyName?: string;
   /** 3b.2: after a multi-file batch, emit majority / mixed AI hint for parent modal or banners. */
   onBulkCategoryAssignmentHint?: (hint: BulkCategoryAssignmentHint) => void;
   /** Shorter dropzone (Step 3 Add Contact Details) so upload does not dominate the viewport. */
@@ -137,6 +146,7 @@ export function DocumentsUploadSection({
   hideUploadBackdrop = false,
   clientId,
   pdfOnly = false,
+  companyName,
   onBulkCategoryAssignmentHint,
   compactDropzone = false,
   onUploadingChange,
@@ -542,12 +552,7 @@ export function DocumentsUploadSection({
     });
     const newDocuments: Document[] = [];
     /** Parallel arrays mapping to newDocuments for Gemini name suggestion */
-    const geminiInputs: Array<{
-      pdfText: string;
-      originalFileName: string;
-      category: string;
-      pdfBase64?: string;
-    }> = [];
+    const geminiInputs: SuggestNameInput[] = [];
     try {
       await new Promise((resolve) => setTimeout(resolve, 300));
 
@@ -691,6 +696,10 @@ export function DocumentsUploadSection({
               fixedCategory ||
               "Other Benefits") as string,
             pdfBase64: isPdf ? base64ForAnalysis : undefined,
+            companyName: companyName || null,
+            // The plan's display name is its company name in this app; both
+            // must be kept out of standardized document titles.
+            planName: companyName || null,
           });
 
           setUploadProgress((prev) =>
@@ -771,11 +780,18 @@ export function DocumentsUploadSection({
                   typeof descriptionCandidate === "string"
                     ? descriptionCandidate.trim()
                     : "";
-                if (title) {
+                // Enforce the standardized naming convention (no company/plan
+                // names, no years/codes, `[Document Type] - [Coverage Type]`),
+                // even if an older API response is in play.
+                const standardizedTitle = standardizeDocumentTitle(title, {
+                  companyName,
+                  planName: companyName,
+                });
+                if (standardizedTitle) {
                   newDocuments[i] = {
                     ...newDocuments[i],
-                    // Keep within the 60-char field limit used elsewhere in this form.
-                    name: title.slice(0, 60),
+                    // The Document Name field accepts DOCUMENT_NAME_MAX_LENGTH.
+                    name: standardizedTitle.slice(0, DOCUMENT_NAME_MAX_LENGTH),
                   };
                   applied++;
                 }
@@ -1605,7 +1621,7 @@ export function DocumentsUploadSection({
                             e.target.value,
                           )
                         }
-                        maxLength={60}
+                        maxLength={DOCUMENT_NAME_MAX_LENGTH}
                         className="h-8 text-xs dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600"
                       />
                     </div>
@@ -1950,29 +1966,30 @@ export function DocumentsUploadSection({
                 </Label>
                 <span
                   className={`text-xs ${
-                    currentDocumentName.length > 60
+                    currentDocumentName.length > DOCUMENT_NAME_MAX_LENGTH
                       ? "text-red-500"
-                      : currentDocumentName.length > 50
+                      : currentDocumentName.length >
+                        DOCUMENT_NAME_MAX_LENGTH - 10
                       ? "text-amber-500"
                       : "text-gray-500 dark:text-gray-400"
                   }`}
                 >
-                  {currentDocumentName.length}/60
+                  {currentDocumentName.length}/{DOCUMENT_NAME_MAX_LENGTH}
                 </span>
               </div>
               <Input
                 id="document-name"
                 value={currentDocumentName}
                 onChange={(e) => {
-                  if (e.target.value.length <= 60) {
+                  if (e.target.value.length <= DOCUMENT_NAME_MAX_LENGTH) {
                     setCurrentDocumentName(e.target.value);
                   }
                 }}
                 placeholder="Document name will be pre-filled from PDF"
                 required
-                maxLength={60}
+                maxLength={DOCUMENT_NAME_MAX_LENGTH}
                 className={`dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 ${
-                  currentDocumentName.length > 60
+                  currentDocumentName.length > DOCUMENT_NAME_MAX_LENGTH
                     ? "border-red-500 focus:border-red-500"
                     : ""
                 }`}

@@ -44,6 +44,8 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 interface ComplianceDocumentsUploadProps {
   clientId?: string; // For documents tab - client ID from plan selector
+  /** The plan's company name — kept out of AI-suggested document titles. */
+  companyName?: string;
   brandColor?: string;
   accentColor?: string;
   showPreview?: boolean;
@@ -91,6 +93,7 @@ interface ComplianceDocumentsUploadProps {
 
 export function ComplianceDocumentsUpload({
   clientId,
+  companyName,
   brandColor = "#002B5B",
   accentColor = "#6B7280",
   showPreview = true,
@@ -1315,6 +1318,7 @@ export function ComplianceDocumentsUpload({
             fixedCategory={fixedCategory}
             hideUploadBackdrop={!!onDocumentsChange}
             clientId={clientId}
+            companyName={companyName}
             pdfOnly={strictCategoryEnforcement}
             compactDropzone={compact}
             onBulkCategoryAssignmentHint={
@@ -1345,6 +1349,7 @@ export function ComplianceDocumentsUpload({
           fixedCategory={fixedCategory}
           hideUploadBackdrop={!!onDocumentsChange}
           clientId={clientId}
+          companyName={companyName}
           pdfOnly={strictCategoryEnforcement}
           compactDropzone={compact}
           onBulkCategoryAssignmentHint={

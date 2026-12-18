@@ -33,6 +33,13 @@ export interface SuggestNameResult {
  * which handles both text-based and image-based/scanned PDFs.
  * Returns the full structured analysis result.
  */
+export interface DocumentNamingContext {
+  /** The plan's company / employer name — forbidden in the generated title. */
+  companyName?: string | null;
+  /** Optional plan name — forbidden in the generated title. */
+  planName?: string | null;
+}
+
 export async function suggestDocumentName(
   pdfText: string,
   originalFileName: string,
@@ -43,6 +50,8 @@ export async function suggestDocumentName(
   customCategoryName?: string | null,
   /** Optional per-category document type library JSON */
   availableDocumentTypes?: Record<string, unknown>,
+  /** Names the standardized title must never include (company / plan names). */
+  namingContext?: DocumentNamingContext,
 ): Promise<SuggestNameResult> {
   const defaultResult: SuggestNameResult = {
     display_title: "",
@@ -80,6 +89,13 @@ export async function suggestDocumentName(
 
     if (availableDocumentTypes !== undefined) {
       body.availableDocumentTypes = availableDocumentTypes;
+    }
+
+    if (namingContext?.companyName) {
+      body.companyName = namingContext.companyName;
+    }
+    if (namingContext?.planName) {
+      body.planName = namingContext.planName;
     }
 
     // Always send the extracted text when available (now normalized to readable
@@ -148,6 +164,8 @@ export interface SuggestNameInput {
   pdfBase64?: string;
   customCategoryName?: string | null;
   availableDocumentTypes?: Record<string, unknown>;
+  companyName?: string | null;
+  planName?: string | null;
 }
 
 /**
@@ -168,6 +186,7 @@ export async function suggestDocumentNamesBatch(
       doc.pdfBase64,
       doc.customCategoryName,
       doc.availableDocumentTypes,
+      { companyName: doc.companyName, planName: doc.planName },
     );
     results.push(result);
     // 1.5s delay between requests to avoid rate limiting
