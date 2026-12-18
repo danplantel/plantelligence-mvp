@@ -4,7 +4,6 @@ import { useCallback, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ModalGallery } from "@/components/ui/modalGallery";
 import { SimpleImageEditorModal } from "@/components/ui/simple-image-editor-modal";
-import { KeyContactImageCard } from "@/components/wizard/shared/key-contact-image-card";
 import { BrandImagesSection } from "@/components/wizard/new-client-steps/sections/brand-images-section";
 import { MissionStatementFields } from "@/components/wizard/new-client-steps/sections/mission-statement-fields";
 import { TypographySection } from "@/components/wizard/new-client-steps/sections/typography-section";
@@ -39,14 +38,6 @@ export interface PlanPreviewEditorSectionsProps {
   defaultWelcomeMessage: string;
   useDefaultWelcomeMessage: boolean;
   setUseDefaultWelcomeMessage: (checked: boolean) => void;
-  clientId?: string;
-  /** The plan's key contact headshot — drawn while the advisor has not chosen their own. */
-  keyContactHeadshot?: string;
-  /**
-   * Show the "Key Contact Image" override card. Step 2 and Edit Client's Preview
-   * show it; the portal's Landing page panel does not.
-   */
-  showKeyContactImage?: boolean;
   // Mission statement
   missionHeadline: string;
   missionBody: string;
@@ -93,9 +84,6 @@ export function usePlanPreviewEditorSections({
   defaultWelcomeMessage,
   useDefaultWelcomeMessage,
   setUseDefaultWelcomeMessage,
-  clientId,
-  keyContactHeadshot,
-  showKeyContactImage = true,
   missionHeadline,
   missionBody,
   defaultBodyText,
@@ -431,30 +419,6 @@ export function usePlanPreviewEditorSections({
             </Card>
           </div>
 
-          {/* The welcome banner's circular portrait. Left empty it shows the
-              category's key contact headshot, so this is purely an override.
-              Step 2 / Edit Client show it; the portal Landing panel does not. */}
-          {showKeyContactImage && (
-            <Card className="dark:bg-gray-800">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-sm dark:text-gray-100">
-                  Key Contact Image
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <KeyContactImageCard
-                  value={(companyData as any)?.heroPortraitImage || ""}
-                  defaultImage={keyContactHeadshot}
-                  onChange={(url) =>
-                    onCompanyDataChange("heroPortraitImage", url)
-                  }
-                  clientId={clientId}
-                  // The Card above already says "Key Contact Image".
-                  showTitle={false}
-                />
-              </CardContent>
-            </Card>
-          )}
         </div>
       ),
     },

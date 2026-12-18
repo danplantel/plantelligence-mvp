@@ -24,10 +24,6 @@ import {
   normalizeTypographyThemeId,
   type TypographyThemeId,
 } from "@/lib/typography-themes";
-import {
-  readPortalContacts,
-  resolvePortalPrimaryContact,
-} from "@/lib/portal-primary-contact";
 import { sameDraft } from "@/lib/portal-draft-compare";
 import {
   currentPortalRouteSlug,
@@ -597,11 +593,6 @@ export function PortalHomeEditor() {
     [updateField],
   );
 
-  const keyContacts = readPortalContacts(clientData?.keyContacts);
-  const keyContactHeadshot = String(
-    resolvePortalPrimaryContact(keyContacts)?.headshot || "",
-  );
-
   /**
    * The panel's LAST section: the footer disclosure.
    *
@@ -700,10 +691,6 @@ export function PortalHomeEditor() {
     defaultWelcomeMessage: DEFAULT_WELCOME_MESSAGE,
     useDefaultWelcomeMessage,
     setUseDefaultWelcomeMessage,
-    clientId: clientData?.id,
-    keyContactHeadshot,
-    // The Landing page has no Key Contact Image override card.
-    showKeyContactImage: false,
     missionHeadline,
     missionBody,
     defaultBodyText: DEFAULT_MISSION_BODY,

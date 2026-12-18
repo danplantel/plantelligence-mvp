@@ -221,11 +221,6 @@ interface EditPlanPreviewSectionProps {
   useDefaultWelcomeMessage: boolean;
   setUseDefaultWelcomeMessage: (checked: boolean) => void;
   clientId?: string;
-  /**
-   * The plan's key contact headshot — drawn in the Key Contact Image card while
-   * the advisor has not chosen their own. Preview only; the field stays empty.
-   */
-  keyContactHeadshot?: string;
   // Mission statement props
   missionHeadline: string;
   missionBody: string;
@@ -274,7 +269,6 @@ export function EditPlanPreviewSection({
   useDefaultWelcomeMessage,
   setUseDefaultWelcomeMessage,
   clientId,
-  keyContactHeadshot,
   missionHeadline,
   missionBody,
   defaultBodyText,
@@ -630,8 +624,6 @@ export function EditPlanPreviewSection({
       defaultWelcomeMessage,
       useDefaultWelcomeMessage,
       setUseDefaultWelcomeMessage,
-      clientId,
-      keyContactHeadshot,
       missionHeadline,
       missionBody,
       defaultBodyText,

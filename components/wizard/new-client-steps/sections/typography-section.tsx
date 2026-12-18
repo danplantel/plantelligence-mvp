@@ -53,6 +53,68 @@ interface SuggestionState {
   source: "ai" | "heuristic";
 }
 
+/** A short, human-readable host for the website being analysed. */
+function websiteHostLabel(websiteUrl: string | undefined): string {
+  const raw = (websiteUrl || "").trim();
+  if (!raw) return "that website";
+  const withScheme = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  try {
+    const host = new URL(withScheme).hostname.replace(/^www\./i, "");
+    return host || raw;
+  } catch {
+    return (
+      raw
+        .replace(/^https?:\/\//i, "")
+        .replace(/^www\./i, "")
+        .replace(/\/.*$/, "") || raw
+    );
+  }
+}
+
+/**
+ * Turn a failed suggestion request into a message that tells the advisor what
+ * actually went wrong — a bot wall is not a typo, and a timeout is not a bad
+ * URL. `code` and `status` come from /api/gemini/suggest-typography.
+ */
+function describeSuggestionFailure({
+  code,
+  status,
+  host,
+  serverMessage,
+}: {
+  code?: string;
+  status?: number | null;
+  host: string;
+  serverMessage?: string;
+}): string {
+  switch (code) {
+    case "blocked":
+      return status && status !== 200
+        ? `${host} blocks automated visits (HTTP ${status}), so we couldn’t read its fonts. Pick the style that best matches your brand below.`
+        : `${host} served a bot-protection page instead of the site, so we couldn’t read its fonts. Pick the style that best matches your brand below.`;
+    case "no_fonts":
+      return `We reached ${host}, but couldn’t find its fonts — they may be loaded by a script or an external file we can’t read. Pick the style that best matches your brand below.`;
+    case "not_found":
+      return `We couldn’t find a page at ${host} (HTTP ${status ?? 404}). Check the company website address, or pick your fonts manually below.`;
+    case "timeout":
+      return `${host} took too long to respond. Try again in a moment, or pick your fonts manually below.`;
+    case "not_html":
+      return `${host} returned a file rather than a web page, so there were no fonts to read. Check the company website address, or pick your fonts manually below.`;
+    case "http_error":
+      return `${host} returned an error (HTTP ${status ?? 500}), so its fonts couldn’t be read. Try again or pick your fonts manually below.`;
+    case "unreachable":
+      return `We couldn’t reach ${host}. Check the company website address, or pick your fonts manually below.`;
+    case "invalid_url":
+      return "That website address doesn’t look valid. Enter a public address like company.com, or pick your fonts manually below.";
+    case "server":
+      return `The font suggestion service hit an error. Try again, or pick your fonts manually below.${
+        serverMessage ? ` (${serverMessage})` : ""
+      }`;
+    default:
+      return `We couldn’t analyze ${host}. Check the URL and try again, or pick your fonts manually below.`;
+  }
+}
+
 /**
  * Portal typography theme picker.
  *
@@ -91,8 +153,10 @@ export function TypographySection({
 
   const handleAnalyzeWebsite = async () => {
     if (!canAnalyze || isAnalyzing) return;
+    const host = websiteHostLabel(websiteUrl);
     setIsAnalyzing(true);
     setSuggestionError(null);
+    setSuggestion(null);
     try {
       const res = await fetch("/api/gemini/suggest-typography", {
         method: "POST",
@@ -106,14 +170,21 @@ export function TypographySection({
 
       if (!res.ok) {
         setSuggestionError(
-          "We couldn’t analyze that website. Check the URL and try again, or pick your fonts manually below.",
+          describeSuggestionFailure({
+            code: typeof json?.code === "string" ? json.code : undefined,
+            // `status` is the upstream site's HTTP status (not our API's 4xx).
+            status: typeof json?.status === "number" ? json.status : null,
+            host,
+            serverMessage:
+              typeof json?.error === "string" ? json.error : undefined,
+          }),
         );
         return;
       }
 
       if (!isTypographyThemeId(json?.theme)) {
         setSuggestionError(
-          "We couldn’t find a matching font pairing for that website. Pick your fonts manually below.",
+          `We reached ${host}, but couldn’t match its fonts to one of our styles. Pick the closest style manually below.`,
         );
         return;
       }
@@ -133,7 +204,7 @@ export function TypographySection({
       });
     } catch {
       setSuggestionError(
-        "We couldn’t analyze that website. Check your connection and the URL, then try again, or pick your fonts manually below.",
+        "We couldn’t reach the font suggestion service. Check your internet connection and try again, or pick your fonts manually below.",
       );
     } finally {
       setIsAnalyzing(false);
@@ -180,7 +251,7 @@ export function TypographySection({
                   </p>
                 ) : (
                   <p className="text-[11px] text-muted-foreground dark:text-gray-400">
-                    Add the company website on Step 1 to enable this.
+                    Add the company website address to enable this.
                   </p>
                 )}
               </div>
