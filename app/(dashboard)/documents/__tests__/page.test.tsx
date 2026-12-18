@@ -596,9 +596,20 @@ describe("Documents page shell", () => {
     await user.click(screen.getByRole("button", { name: "Upload Documents" }));
     expect(screen.getByTestId("upload-tab")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "View Documents" }));
+    await user.click(screen.getByRole("button", { name: /View Documents/ }));
     expect(screen.queryByTestId("upload-tab")).not.toBeInTheDocument();
     expect(screen.getByText("SPD 2025")).toBeInTheDocument();
+  });
+
+  it("shows the document count on the View Documents tab", async () => {
+    await renderReady([
+      makeDoc({ id: "doc-1", title: "Doc One" }),
+      makeDoc({ id: "doc-2", title: "Doc Two" }),
+    ]);
+    await screen.findByText("Doc One");
+
+    const viewTab = screen.getByRole("button", { name: /View Documents/ });
+    expect(within(viewTab).getByTestId("tab-count")).toHaveTextContent("2");
   });
 });
 
@@ -1408,7 +1419,7 @@ describe("Upload tab and leave guard", () => {
     await user.click(screen.getByText("mark-unsaved"));
     await waitFor(() => expect(mocks.guardOptions.hasUnsavedChanges).toBe(true));
 
-    await user.click(screen.getByRole("button", { name: "View Documents" }));
+    await user.click(screen.getByRole("button", { name: /View Documents/ }));
     await waitFor(() => expect(mocks.guardOptions.hasUnsavedChanges).toBe(false));
   });
 
