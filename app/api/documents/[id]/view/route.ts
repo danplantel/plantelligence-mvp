@@ -14,19 +14,28 @@ import {
 import { resolvePlanAccess } from "@/lib/teammates/access.server";
 
 /**
- * Fetch a signed R2 object and answer with its bytes.
+ * Fetch a signed R2 object and answer with its bytes, from this app's origin.
  *
- * Keeps a download on the portal's own origin. Two things go wrong when the route
- * redirects instead: from an `http://` page (`next dev` on a LAN address, e.g.
- * http://192.168.0.134:3000) Chrome refuses the file — "The file at
- * 'https://…r2.cloudflarestorage.com/…' was redirected through an insecure
- * connection" — and R2 sends no `Access-Control-Allow-Origin`, so a `fetch` of the
- * redirect target is blocked as a CORS failure. The server has no such limits.
+ * Used for BOTH previews (inline) and downloads (attachment). A redirect to the
+ * presigned R2 URL breaks the browser in two ways:
+ *  - from an `http://` page (`next dev` on a LAN address, e.g.
+ *    http://192.168.0.134:3000) Chrome refuses the file — "The file at
+ *    'https://…r2.cloudflarestorage.com/…' was redirected through an insecure
+ *    connection" — and
+ *  - R2 sends no `Access-Control-Allow-Origin`, so every `fetch()` of the view
+ *    URL (the Documents page's preview and download blobs, Edit Client's
+ *    document preview, the wizard's compliance documents) fails at the redirect
+ *    with "blocked by CORS policy", even though the object loads fine in a
+ *    top-level navigation.
+ *
+ * Streaming the bytes through this route keeps the whole exchange same-origin,
+ * so `fetch()` and direct navigation alike work. The server has no such limits.
  */
-async function streamDocumentDownload(
+async function streamDocumentFromR2(
   signedUrl: string,
   contentType: string,
   fileName: string,
+  disposition: "inline" | "attachment",
 ): Promise<NextResponse> {
   const object = await fetch(signedUrl);
   if (!object.ok || !object.body) {
@@ -39,7 +48,7 @@ async function streamDocumentDownload(
 
   const headers: Record<string, string> = {
     "Content-Type": contentType,
-    "Content-Disposition": `attachment; filename="${encodeURIComponent(fileName)}"`,
+    "Content-Disposition": `${disposition}; filename="${encodeURIComponent(fileName)}"`,
     "Cache-Control": "private, no-store",
     "X-Content-Type-Options": "nosniff",
   };
@@ -148,18 +157,15 @@ export async function GET(
       }
     }
 
-    // `?download=1` asks for the file itself rather than a preview. It is streamed
-    // through this route instead of redirecting (see `streamDocumentDownload`):
-    // a redirect from an `http://` dev page to an `https://` R2 URL makes Chrome
-    // stop the download — "was redirected through an insecure connection" — and a
-    // cross-origin redirect cannot be read by `fetch` either, because R2 answers
-    // without CORS headers.
+    // `?download=1` asks for the file itself rather than an inline preview. Both
+    // are streamed through this route instead of redirecting to R2 — see
+    // `streamDocumentFromR2` for why a redirect breaks `fetch()` and downloads.
     const asAttachment =
       request.nextUrl.searchParams.get("download") === "1";
     const disposition = asAttachment ? "attachment" : "inline";
     const downloadName = document.fileName || document.title || "document.pdf";
 
-    // If file is in R2, redirect (preview) or stream (download) from here.
+    // R2-backed documents: stream the object through this route (same origin).
     const docWithKey = document as { storageKey?: string | null };
     if (docWithKey.storageKey && isR2Configured()) {
       const ext = (document.fileName || "").toLowerCase().replace(/.*\./, "") || "pdf";
@@ -170,20 +176,15 @@ export async function GET(
         "application/pdf";
       const signedUrl = await getPresignedReadUrl({
         key: docWithKey.storageKey,
-        // The preview redirects, so the SIGNED response carries the disposition;
-        // a download answers from this route, which sets its own header.
-        ...(asAttachment
-          ? {}
-          : {
-              responseContentDisposition: `inline; filename="${encodeURIComponent(downloadName)}"`,
-            }),
         responseContentType: contentType,
       });
       if (signedUrl) {
-        if (!asAttachment) {
-          return NextResponse.redirect(signedUrl, 302);
-        }
-        return await streamDocumentDownload(signedUrl, contentType, downloadName);
+        return await streamDocumentFromR2(
+          signedUrl,
+          contentType,
+          downloadName,
+          asAttachment ? "attachment" : "inline",
+        );
       }
     }
 

@@ -534,9 +534,9 @@ export function BenefitDocumentSection({
   // ── Document preview ────────────────────────────────────────────────────────
   /**
    * Open the preview and hold the spinner until the iframe reports the file has
-   * loaded. `/api/documents/{id}/view` answers with a 302 to a signed R2 URL, so a
-   * PDF takes a beat (and a cold object a few seconds) — an empty white pane in
-   * the meantime reads as "the modal is broken".
+   * loaded. `/api/documents/{id}/view` streams the signed R2 object through the
+   * app, so a PDF takes a beat (and a cold object a few seconds) — an empty
+   * white pane in the meantime reads as "the modal is broken".
    */
   const openPreview = (doc: RetirementDocumentItem) => {
     if (isPhone) {
@@ -584,11 +584,8 @@ export function BenefitDocumentSection({
   /**
    * The download is a LINK, not a `fetch`.
    *
-   * `/api/documents/{id}/view` redirects to a signed R2 URL, and R2 answers
-   * without an `Access-Control-Allow-Origin` header — so `fetch` fails at the
-   * redirect ("has been blocked by CORS policy … net::ERR_FAILED") and the file
-   * never arrives. Following a same-origin link is not subject to CORS at all,
-   * and `?download=1` makes the route sign the object with
+   * Following a same-origin link is not subject to CORS at all, and
+   * `?download=1` makes the view route stream the object with
    * `Content-Disposition: attachment`, so the browser saves it instead of
    * opening a tab. `download` on the anchor is the filename hint for browsers
    * that ignore the header.

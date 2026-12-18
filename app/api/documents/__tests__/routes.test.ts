@@ -946,7 +946,10 @@ describe("GET /api/documents/[id]/view", () => {
     );
   });
 
-  it("redirects an R2-backed document to a presigned URL", async () => {
+  it("streams an R2-backed preview through this route instead of redirecting", async () => {
+    // R2 answers without `Access-Control-Allow-Origin`, so a redirect breaks
+    // every `fetch()` of this URL (the Documents page reads a Blob from it).
+    // Streaming the bytes keeps the exchange same-origin.
     mocks.isR2Configured.mockReturnValue(true);
     mocks.getPresignedReadUrl.mockResolvedValue("https://r2.example/signed");
     mocks.prisma.document.findUnique.mockResolvedValue({
@@ -958,20 +961,38 @@ describe("GET /api/documents/[id]/view", () => {
       fileUrl: null,
     });
 
-    const response = await getDocumentView(
-      request(`/api/documents/${DOC_ID}/view`),
-      ctx(),
+    const bytes = new TextEncoder().encode("%PDF-1.4 test");
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(bytes, {
+        status: 200,
+        headers: {
+          "content-type": "application/pdf",
+          "content-length": String(bytes.byteLength),
+        },
+      }),
     );
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-    expect(response.status).toBe(302);
-    expect(response.headers.get("location")).toBe(
-      "https://r2.example/signed",
-    );
-    expect(mocks.getPresignedReadUrl).toHaveBeenCalledWith({
-      key: "org/plans/docs/spd.pdf",
-      responseContentDisposition: `inline; filename="${encodeURIComponent("spd.pdf")}"`,
-      responseContentType: "application/pdf",
-    });
+    try {
+      const response = await getDocumentView(
+        request(`/api/documents/${DOC_ID}/view`),
+        ctx(),
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("application/pdf");
+      expect(response.headers.get("content-disposition")).toBe(
+        `inline; filename="${encodeURIComponent("spd.pdf")}"`,
+      );
+      expect(fetchMock).toHaveBeenCalledWith("https://r2.example/signed");
+      expect(mocks.getPresignedReadUrl).toHaveBeenCalledWith({
+        key: "org/plans/docs/spd.pdf",
+        responseContentType: "application/pdf",
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 
   it("streams a download through this route instead of redirecting", async () => {
