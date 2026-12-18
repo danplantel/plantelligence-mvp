@@ -101,6 +101,19 @@ function isValidDateValue(value?: string | null): boolean {
   return !Number.isNaN(d.getTime());
 }
 
+/**
+ * Label for the review confirm button, adapted to what is staged:
+ * 1 file → "Add document", 2 files → "Add both documents",
+ * 3+ files → "Add all N documents". The counts update live as rows are edited
+ * or removed in the review list.
+ */
+function describeReviewConfirmLabel(count: number): string {
+  if (count <= 0) return "Add documents";
+  if (count === 1) return "Add document";
+  if (count === 2) return "Add both documents";
+  return `Add all ${count} documents`;
+}
+
 interface DocumentsUploadSectionProps {
   documents: Document[];
   onDocumentsChange: (documents: Document[]) => void;
@@ -1556,7 +1569,8 @@ export function DocumentsUploadSection({
             </div>
             <p className="text-xs text-muted-foreground">
               Adjust file names, descriptions, and review dates below. Click
-              &ldquo;Add all documents&rdquo; when ready.
+              &ldquo;{describeReviewConfirmLabel(reviewDocuments.length)}&rdquo;
+              when ready.
             </p>
             <Accordion
               type="multiple"
@@ -1749,8 +1763,7 @@ export function DocumentsUploadSection({
                 }
                 className="flex-1"
               >
-                Add all {reviewDocuments.length} document
-                {reviewDocuments.length !== 1 ? "s" : ""}
+                {describeReviewConfirmLabel(reviewDocuments.length)}
               </Button>
               <Button
                 type="button"
