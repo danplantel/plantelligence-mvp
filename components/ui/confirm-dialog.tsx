@@ -55,6 +55,13 @@ interface ConfirmDialogProps {
    * before/after preview. Supplying it widens the dialog so a pair fits.
    */
   children?: ReactNode;
+  /**
+   * Content width. "sm" keeps the dialog snug so a longer description wraps
+   * close to the right edge instead of leaving a wide empty strip beside the
+   * text (used by the Delete Document confirmation). "lg" is implied when
+   * `children` is supplied.
+   */
+  size?: "sm" | "md" | "lg";
 }
 
 export function ConfirmDialog({
@@ -71,6 +78,7 @@ export function ConfirmDialog({
   confirmDisabled = false,
   extraCancelText,
   children,
+  size,
 }: ConfirmDialogProps) {
   const [isProcessing, setIsProcessing] = useState(false);
   // Synchronous mirror of the busy state so we can block the dialog from
@@ -124,6 +132,16 @@ export function ConfirmDialog({
   };
 
   const variantStyles = getVariantStyles();
+  const widthClass =
+    size === "sm"
+      ? "max-w-sm"
+      : size === "lg"
+      ? "max-w-lg"
+      : size === "md"
+      ? "max-w-md"
+      : children
+      ? "max-w-lg"
+      : "max-w-md";
 
   return (
     <AlertDialog
@@ -134,9 +152,7 @@ export function ConfirmDialog({
         onOpenChange(next);
       }}
     >
-      <AlertDialogContent
-        className={`text-left ${children ? "max-w-lg" : "max-w-md"}`}
-      >
+      <AlertDialogContent className={`text-left ${widthClass}`}>
         <AlertDialogHeader className="text-left">
           <div className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2">
             <div
@@ -147,7 +163,7 @@ export function ConfirmDialog({
             <AlertDialogTitle className="text-lg font-semibold text-gray-900 dark:text-gray-100">
               {title}
             </AlertDialogTitle>
-            <AlertDialogDescription className="col-span-2 text-sm text-gray-600 dark:text-gray-400 text-muted-foreground">
+            <AlertDialogDescription className="col-span-2 text-left text-sm text-gray-600 dark:text-gray-400 text-muted-foreground">
               {description}
             </AlertDialogDescription>
           </div>
