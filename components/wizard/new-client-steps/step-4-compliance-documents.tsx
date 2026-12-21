@@ -813,6 +813,9 @@ export function NewClientStep4({
             hideUploadedTime
             showActionTooltips
             showDirectEditDelete
+            // The tab already frames the list: no "Document List" heading and
+            // no border around it.
+            embedded
             onEdit={(id, title, updates) => {
               if (updates?.category !== undefined) {
                 const docIndex = retirementPlanDocuments.findIndex((d) => d.id === id);

@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { TabCount } from "@/components/ui/tab-count";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { DismissibleAlert } from "@/components/ui/dismissible-alert";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Check, ChevronRight } from "lucide-react";
@@ -229,7 +230,9 @@ export function BenefitsStep4() {
             title: doc.name,
             fileName: doc.originalFileName || doc.name,
             type: "Document",
-            uploadedAt: new Date().toISOString(),
+            // The real upload date when the row carries one — the list shows (and
+            // sorts by) it, the same as the Branding → Documents list.
+            uploadedAt: (doc as any).uploadedAt || new Date().toISOString(),
             client: {
                 id: planId || "current",
                 companyName: companyName
@@ -351,6 +354,21 @@ export function BenefitsStep4() {
             setSortColumn(col);
             setSortDirection("asc");
         }
+    };
+
+    // The list's Preview / Edit actions open that document's inline editor on
+    // the Preview tab — the same hand-off Branding → Documents → List makes.
+    const openDocInPreview = (docId: string) => {
+        const doc = documents.find((d) => d.id === docId);
+        if (doc) {
+            // The Preview tab only draws the language it is showing, so land on
+            // the clicked document's own language before opening its editor.
+            setPreviewLanguage(
+                normalizePortalDocumentLanguage(doc.language, "EN"),
+            );
+        }
+        setEditingDocId(docId);
+        setActiveTab("preview");
     };
 
     const handleSaveEdit = async (
@@ -506,6 +524,21 @@ export function BenefitsStep4() {
                 </TabsList>
 
                 <TabsContent value="list" className="mt-6">
+                    <DismissibleAlert
+                        alertKey="plan-documents-overview-benefits-list"
+                        className="mb-6 border-blue-200 bg-blue-50 dark:border-blue-800 dark:bg-blue-950/30"
+                    >
+                        <AlertTitle className="text-sm font-semibold text-blue-800 dark:text-blue-300">
+                            Plan Documents Overview
+                        </AlertTitle>
+                        <AlertDescription className="text-xs text-blue-700 dark:text-blue-400">
+                            Review all uploaded plan documents, forms, and notices below. Use
+                            the column headers to sort, and expand rows to preview or edit.
+                        </AlertDescription>
+                    </DismissibleAlert>
+                    {/* Same list chrome as Branding → Documents → List: compact rows,
+                        dates without the upload time, tooltip action buttons, and
+                        Edit/Delete as direct buttons. */}
                     <DocumentListTab
                         selectedPlan={planId}
                         isLoading={false}
@@ -513,7 +546,7 @@ export function BenefitsStep4() {
                         sortColumn={sortColumn}
                         sortDirection={sortDirection}
                         onSort={handleSort}
-                        onPreview={() => setActiveTab("preview")}
+                        onPreview={(id) => openDocInPreview(id)}
                         getDocumentType={(doc) => detectDocumentType(doc.fileName)}
                         onDelete={handleDelete}
                         onDownload={(id, name) => {
@@ -526,9 +559,16 @@ export function BenefitsStep4() {
                         // therefore offers no per-document category — no Category column
                         // and no reclassifying — and "Edit" simply opens the inline
                         // editor on the Preview tab.
-                        onEdit={() => setActiveTab("preview")}
+                        onEdit={(id) => openDocInPreview(id)}
                         hideCategoryColumn
                         disableCategoryEdit
+                        // The tab already frames the list: no "Document List"
+                        // heading and no border around it.
+                        embedded
+                        compact
+                        hideUploadedTime
+                        showActionTooltips
+                        showDirectEditDelete
                     />
                 </TabsContent>
 

@@ -350,7 +350,9 @@ vi.mock("@/components/pages/documents/tabs/document-preview-tab", () => ({
   DocumentPreviewTab: () => null,
 }));
 vi.mock("@/components/pages/documents/tabs/document-list-tab", () => ({
-  DocumentListTab: () => null,
+  DocumentListTab: ({ embedded }: any) => (
+    <div data-testid="document-list-tab" data-embedded={String(!!embedded)} />
+  ),
 }));
 vi.mock(
   "@/components/pages/documents/components/document-preview-modal",
@@ -587,6 +589,20 @@ describe("EditClientPage header, title and tabs", () => {
     renderPage();
 
     expect(screen.getByTestId("tab-content-company")).toBeInTheDocument();
+  });
+
+  it("renders the documents list without its own card chrome", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/edit-client/plan-1?tab=documents");
+    renderPage();
+
+    await user.click(screen.getByRole("button", { name: /^List/ }));
+
+    // No "Document List" heading and no border around the list: the tab frames it.
+    expect(await screen.findByTestId("document-list-tab")).toHaveAttribute(
+      "data-embedded",
+      "true",
+    );
   });
 
   it("publishes the plan comment surface", () => {

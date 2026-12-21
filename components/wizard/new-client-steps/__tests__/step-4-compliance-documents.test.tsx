@@ -98,8 +98,14 @@ vi.mock(
 );
 
 vi.mock("@/components/pages/documents/tabs/document-list-tab", () => ({
-  DocumentListTab: ({ documents, onDelete, onEdit, onDownload }: any) => (
-    <ul data-testid="document-list">
+  DocumentListTab: ({
+    documents,
+    onDelete,
+    onEdit,
+    onDownload,
+    embedded,
+  }: any) => (
+    <ul data-testid="document-list" data-embedded={String(!!embedded)}>
       {documents.map((doc: any) => (
         <li key={doc.id}>
           <span>{doc.title}</span>
@@ -254,6 +260,16 @@ describe("NewClientStep4", () => {
     );
     expect(mocks.fetch).not.toHaveBeenCalled();
     expect(screen.getByTestId("uploader-count")).toHaveTextContent("0");
+  });
+
+  it("renders the list without its own card chrome", () => {
+    render(<NewClientStep4 />);
+
+    // No "Document List" heading and no border around the list: the tab frames it.
+    expect(screen.getByTestId("document-list")).toHaveAttribute(
+      "data-embedded",
+      "true",
+    );
   });
 
   it("keeps the List tab's count in step with the uploads", async () => {

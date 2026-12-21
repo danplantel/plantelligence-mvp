@@ -167,6 +167,17 @@ vi.mock("@/components/pages/documents/tabs/document-list-tab", () => ({
   DocumentListTab: (props: any) => (
     <div data-testid="list-tab">
       <span data-testid="sort">{`${props.sortColumn}:${props.sortDirection}`}</span>
+      <span data-testid="list-embedded">{String(!!props.embedded)}</span>
+      <span data-testid="list-compact">{String(!!props.compact)}</span>
+      <span data-testid="list-hide-uploaded-time">
+        {String(!!props.hideUploadedTime)}
+      </span>
+      <span data-testid="list-action-tooltips">
+        {String(!!props.showActionTooltips)}
+      </span>
+      <span data-testid="list-direct-edit-delete">
+        {String(!!props.showDirectEditDelete)}
+      </span>
       <span data-testid="list-hide-category-column">
         {String(!!props.hideCategoryColumn)}
       </span>
@@ -738,6 +749,9 @@ describe("BenefitsStep4", () => {
       renderStep();
       await openListTab();
 
+      // The tab already frames the list: no "Document List" heading and no
+      // border around it.
+      expect(screen.getByTestId("list-embedded")).toHaveTextContent("true");
       // No Category column, no category editing, and no category list to choose from.
       expect(screen.getByTestId("list-hide-category-column")).toHaveTextContent(
         "true",
@@ -756,6 +770,40 @@ describe("BenefitsStep4", () => {
       );
       expect(mocks.toastSuccess).not.toHaveBeenCalledWith("Category updated");
       expect(screen.getByTestId("preview-section")).toBeInTheDocument();
+    });
+
+    it("uses the same list chrome as Branding → Documents → List", async () => {
+      mocks.fetchPlanDocuments.mockResolvedValue([retirementDoc]);
+      renderStep();
+      await openListTab();
+
+      // Compact rows, a date without the upload time, tooltip action buttons
+      // and Edit/Delete as direct buttons beside Preview/Download.
+      expect(screen.getByTestId("list-embedded")).toHaveTextContent("true");
+      expect(screen.getByTestId("list-compact")).toHaveTextContent("true");
+      expect(screen.getByTestId("list-hide-uploaded-time")).toHaveTextContent(
+        "true",
+      );
+      expect(screen.getByTestId("list-action-tooltips")).toHaveTextContent(
+        "true",
+      );
+      expect(screen.getByTestId("list-direct-edit-delete")).toHaveTextContent(
+        "true",
+      );
+    });
+
+    it("opens the clicked document's editor from the list's Edit action", async () => {
+      mocks.fetchPlanDocuments.mockResolvedValue([retirementDoc]);
+      renderStep();
+      await openListTab();
+
+      fireEvent.click(
+        await screen.findByRole("button", { name: "edit-Retirement Summary" }),
+      );
+
+      expect(screen.getByTestId("preview-editing")).toHaveTextContent(
+        REAL_DOC_ID,
+      );
     });
 
     it("opens the preview tab when the list's edit action has no category", async () => {

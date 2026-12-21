@@ -53,7 +53,7 @@ function renderTab(overrides: Partial<React.ComponentProps<typeof DocumentListTa
   const onDelete = vi.fn();
   const onEdit = vi.fn();
   const onGoToUpload = vi.fn();
-  render(
+  const view = render(
     <DocumentListTab
       selectedPlan="plan-1"
       isLoading={false}
@@ -70,7 +70,15 @@ function renderTab(overrides: Partial<React.ComponentProps<typeof DocumentListTa
       {...overrides}
     />,
   );
-  return { onSort, onPreview, onDownload, onDelete, onEdit, onGoToUpload };
+  return {
+    onSort,
+    onPreview,
+    onDownload,
+    onDelete,
+    onEdit,
+    onGoToUpload,
+    container: view.container,
+  };
 }
 
 describe("DocumentListTab", () => {
@@ -134,5 +142,21 @@ describe("DocumentListTab", () => {
     expect(onEdit).toHaveBeenCalledWith("doc-1", "SPD", {
       category: "Retirement",
     });
+  });
+
+  it("heads the list and frames it in its own card by default", () => {
+    const { container } = renderTab();
+
+    expect(screen.getByText("Document List")).toBeInTheDocument();
+    expect(container.querySelector(".rounded-xl.border")).not.toBeNull();
+  });
+
+  it("drops the heading and the card border when embedded", () => {
+    const { container } = renderTab({ embedded: true });
+
+    expect(screen.queryByText("Document List")).not.toBeInTheDocument();
+    expect(container.querySelector(".rounded-xl")).toBeNull();
+    // The table itself is still rendered, straight inside the host surface.
+    expect(screen.getByTestId("table-view")).toBeInTheDocument();
   });
 });

@@ -596,7 +596,9 @@ export function BenefitsDocumentsSection({
           </DismissibleAlert>
           {/* The Category column is dropped rather than shown read-only: this list is
               already scoped to the benefit category being configured, so the badge only
-              repeated what the advisor is editing. */}
+              repeated what the advisor is editing. `embedded` drops the redundant
+              "Document List" heading and the card border: the accordion body already
+              frames this tab. */}
           <DocumentListTab
             selectedPlan={clientId || "current-plan"}
             isLoading={false}
@@ -608,6 +610,7 @@ export function BenefitsDocumentsSection({
             getDocumentType={getDocumentType}
             onDelete={(id, name) => handleDeleteClick(id, name)}
             onDownload={(id, name) => handleDownload(id, name)}
+            embedded
             compact
             hideUploadedTime
             showActionTooltips

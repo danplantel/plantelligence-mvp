@@ -24,6 +24,12 @@ interface DocumentListTabProps {
   availableCategories?: string[];
   /** Switches parent to Upload tab when list is empty */
   onGoToUpload?: () => void;
+  /**
+   * Render the table without its own Card chrome — no "Document List" heading,
+   * no border and no padding. Used where the list already sits inside another
+   * framed surface (the Create/Edit Benefit Branding accordion and Documents tab).
+   */
+  embedded?: boolean;
   /** Compact rows with smaller font sizes (wizard List tab). */
   compact?: boolean;
   /** Hide the upload time, showing only the date. */
@@ -48,6 +54,7 @@ export function DocumentListTab({
   onEdit,
   availableCategories,
   onGoToUpload,
+  embedded = false,
   compact = false,
   hideUploadedTime = false,
   showActionTooltips = false,
@@ -97,31 +104,37 @@ export function DocumentListTab({
     );
   }
 
+  const table = (
+    <DocumentsTableView
+      documents={documents}
+      sortColumn={sortColumn}
+      sortDirection={sortDirection}
+      onSort={onSort}
+      onPreview={onPreview}
+      onDownload={onDownload}
+      onDelete={onDelete}
+      getDocumentType={getDocumentType}
+      onEdit={onEdit}
+      availableCategories={availableCategories}
+      compact={compact}
+      hideUploadedTime={hideUploadedTime}
+      showActionTooltips={showActionTooltips}
+      showDirectEditDelete={showDirectEditDelete}
+      disableCategoryEdit={disableCategoryEdit}
+      hideCategoryColumn={hideCategoryColumn}
+    />
+  );
+
+  // Embedded: the host already frames the list (an accordion body, a tab), so
+  // the redundant heading and the outer card border are dropped.
+  if (embedded) return table;
+
   return (
     <Card className="dark:bg-gray-800 dark:border-gray-700">
       <CardHeader>
         <CardTitle className="dark:text-gray-100">Document List</CardTitle>
       </CardHeader>
-      <CardContent>
-        <DocumentsTableView
-          documents={documents}
-          sortColumn={sortColumn}
-          sortDirection={sortDirection}
-          onSort={onSort}
-          onPreview={onPreview}
-          onDownload={onDownload}
-          onDelete={onDelete}
-          getDocumentType={getDocumentType}
-          onEdit={onEdit}
-          availableCategories={availableCategories}
-          compact={compact}
-          hideUploadedTime={hideUploadedTime}
-          showActionTooltips={showActionTooltips}
-          showDirectEditDelete={showDirectEditDelete}
-          disableCategoryEdit={disableCategoryEdit}
-          hideCategoryColumn={hideCategoryColumn}
-        />
-      </CardContent>
+      <CardContent>{table}</CardContent>
     </Card>
   );
 }
