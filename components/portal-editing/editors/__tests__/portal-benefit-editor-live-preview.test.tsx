@@ -1,4 +1,4 @@
-import { act, render } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -149,5 +149,56 @@ describe("PortalBenefitEditor live preview", () => {
         }),
       }),
     );
+  });
+
+  it("scrolls the live hub page to the section a field lives in", async () => {
+    const section = document.createElement("section");
+    section.id = "have-questions";
+    section.scrollIntoView = vi.fn();
+    document.body.appendChild(section);
+
+    render(<PortalBenefitEditor />);
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("benefitsPreviewScrollTo", {
+          detail: { field: "keyContactCardStyle" },
+        }),
+      );
+    });
+
+    // Queued on the next frame so React has finished the row's re-render.
+    await waitFor(() =>
+      expect(section.scrollIntoView).toHaveBeenCalledWith({
+        behavior: "smooth",
+        block: "start",
+      }),
+    );
+    section.remove();
+  });
+
+  it("scrolls to the video region's own marker on the live page", async () => {
+    const video = document.createElement("div");
+    video.setAttribute("data-preview-field", "planVideo");
+    video.scrollIntoView = vi.fn();
+    document.body.appendChild(video);
+
+    render(<PortalBenefitEditor />);
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("benefitsPreviewScrollTo", {
+          detail: { field: "planVideoThumbnail" },
+        }),
+      );
+    });
+
+    await waitFor(() =>
+      expect(video.scrollIntoView).toHaveBeenCalledWith({
+        behavior: "smooth",
+        block: "start",
+      }),
+    );
+    video.remove();
   });
 });

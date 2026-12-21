@@ -433,3 +433,79 @@ describe("BenefitsEditorPanel header badge", () => {
     expect(screen.getByText("Live")).toBeInTheDocument();
   });
 });
+
+/**
+ * Editing a control asks the preview — or the portal's live hub page — to
+ * scroll to the region the field lives in, through `benefitsPreviewScrollTo`.
+ */
+describe("BenefitsEditorPanel preview scroll hand-off", () => {
+  beforeEach(() => {
+    seed();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve({ ok: true, json: async () => ({}) } as any)),
+    );
+  });
+
+  function captureScrollFields() {
+    const fields: string[] = [];
+    const listener = (event: Event) => {
+      const field = (event as CustomEvent<{ field?: string }>).detail?.field;
+      if (field) fields.push(field);
+    };
+    window.addEventListener("benefitsPreviewScrollTo", listener);
+    return {
+      fields,
+      stop: () =>
+        window.removeEventListener("benefitsPreviewScrollTo", listener),
+    };
+  }
+
+  it("asks for the video section when the video source changes", () => {
+    const capture = captureScrollFields();
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: /Paste URL/ }));
+
+    expect(capture.fields).toContain("planVideo");
+    capture.stop();
+  });
+
+  it("asks for the video section while the thumbnail is edited", () => {
+    // A video is what gives the section its Thumbnail controls.
+    useBenefitsWizardStore.getState().saveStepData(1, {
+      ...(useBenefitsWizardStore.getState().stepData.step1 as any),
+      planVideo: "plan-videos/intro.webm",
+      planVideoFileName: "intro.webm",
+    } as any);
+    const capture = captureScrollFields();
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: /From Video/ }));
+
+    expect(capture.fields).toContain("planVideo");
+    capture.stop();
+  });
+
+  it("asks for Have Questions when the key contact card style changes", () => {
+    const capture = captureScrollFields();
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: /Highlighted/ }));
+
+    expect(capture.fields).toContain("haveQuestions");
+    capture.stop();
+  });
+
+  it("asks for the help section when the card layout is arranged", () => {
+    const capture = captureScrollFields();
+    renderPanel();
+
+    fireEvent.mouseDown(
+      screen.getByTestId("help-card-enabled-account-access"),
+    );
+
+    expect(capture.fields).toContain("helpCards");
+    capture.stop();
+  });
+});

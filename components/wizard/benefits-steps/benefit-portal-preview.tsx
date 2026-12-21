@@ -523,15 +523,25 @@ export function BenefitPortalPreview({
       customSignatureCompany: "messaging",
       companyLogo: "messaging",
       brandImagesHeader: "messaging",
+      keyContactImage: "messaging",
+      heroPortraitImage: "messaging",
       insurancePlanId: ACCOUNT_ACCESS_CARD_ID,
       insuranceLoginUrl: ACCOUNT_ACCESS_CARD_ID,
       providerContact: ACCOUNT_ACCESS_CARD_ID,
       helpCards: "helpCards",
+      quickAnswers: "quickAnswers",
       journeyHeader: "journeyHeader",
       journeySubtitle: "journeySubtitle",
       journeyBodyText: "journeyBodyText",
       planVideo: "planVideo",
       planVideoFileName: "planVideo",
+      // The poster and the no-video image are both drawn in the video slot.
+      planVideoThumbnail: "planVideo",
+      planVideoLabel: "planVideo",
+      planVideoFallbackImage: "planVideo",
+      // The card style is drawn on the closing "Have Questions?" band.
+      keyContactCardStyle: "haveQuestions",
+      haveQuestions: "haveQuestions",
     };
 
     const handlePreviewScroll = (e: Event) => {
@@ -847,13 +857,16 @@ export function BenefitPortalPreview({
         </div>
 
         {/* Quick Answers replaces the FAQ accordion in the preview too, so what the
-            advisor sees is the section participants actually get. */}
-        <QuickAnswersSection
-          groups={quickAnswerGroups}
-          brandColor={brandColor}
-          secondaryColor={secondaryColor}
-          actionHubPanels={previewActionHubPanels}
-        />
+            advisor sees is the section participants actually get. The wrapper gives
+            the panel's Section 7 edits a marker to scroll to. */}
+        <div data-preview-field="quickAnswers">
+          <QuickAnswersSection
+            groups={quickAnswerGroups}
+            brandColor={brandColor}
+            secondaryColor={secondaryColor}
+            actionHubPanels={previewActionHubPanels}
+          />
+        </div>
 
         {/* The account-access band is the Account Access card in "How Can We
             Help You Today?" — there is no separate Access & Materials section. */}

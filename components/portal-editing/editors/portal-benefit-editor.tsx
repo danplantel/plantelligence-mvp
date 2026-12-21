@@ -25,6 +25,12 @@ import {
   normalizePortalHeaderCta,
   portalHeaderCtaNeedsLoginUrl,
 } from "@/lib/portal-header-cta";
+import { ACCOUNT_ACCESS_CARD_ID } from "@/lib/help-card-defaults";
+import {
+  HAVE_QUESTIONS_SECTION_ID,
+  HOW_CAN_WE_HELP_SECTION_ID,
+  QUICK_ANSWERS_SECTION_ID,
+} from "@/lib/portal-section-anchors";
 import {
   useBenefitsWizardStore,
   type BenefitsStep1Data,
@@ -281,6 +287,68 @@ function benefitPatchFromStepData(
   };
 }
 
+/** Fields edited on the Account Access card inside "How Can We Help You Today?". */
+const ACCOUNT_ACCESS_FIELDS = new Set([
+  "insurancePlanId",
+  "insuranceLoginUrl",
+  "providerContact",
+]);
+
+/**
+ * Where an editor field lives on the LIVE hub page beside this panel.
+ *
+ * The wizard and Edit Benefit previews scroll a staged copy of the hub; in the
+ * portal studio the page beside the panel IS the hub, so each field has to
+ * resolve to the real section. Mirrors `BenefitPortalPreview`'s field → marker
+ * map, using the markers the hub sections already carry.
+ */
+function portalFieldScrollSelector(field: string): string | null {
+  switch (field) {
+    // Welcome banner — its copy (Section 4) and the branding printed on it (Section 3).
+    case "messaging":
+    case "benefitTitle":
+    case "shortDescription":
+    case "signatureMode":
+    case "customClosing":
+    case "customSignatureName":
+    case "customSignatureCompany":
+    case "companyLogo":
+    case "brandImagesHeader":
+    case "keyContactImage":
+    case "heroPortraitImage":
+      return "#portal-welcome-banner";
+    // Journey / video section — the shared section renders these markers.
+    case "planVideo":
+    case "planVideoFileName":
+    case "planVideoThumbnail":
+    case "planVideoLabel":
+    case "planVideoFallbackImage":
+      return '[data-preview-field="planVideo"]';
+    case "journeyHeader":
+      return '[data-preview-field="journeyHeader"]';
+    case "journeySubtitle":
+      return '[data-preview-field="journeySubtitle"]';
+    case "journeyBodyText":
+      return '[data-preview-field="journeyBodyText"]';
+    // "How Can We Help You Today?" — the section or the card inside it.
+    case "helpCards":
+      return `#${HOW_CAN_WE_HELP_SECTION_ID}`;
+    case "insurancePlanId":
+    case "insuranceLoginUrl":
+    case "providerContact":
+      return `[data-help-card="${ACCOUNT_ACCESS_CARD_ID}"]`;
+    // Quick Answers.
+    case "quickAnswers":
+      return `#${QUICK_ANSWERS_SECTION_ID}`;
+    // "Have Questions?" — the closing band the key contact card style is drawn on.
+    case "haveQuestions":
+    case "keyContactCardStyle":
+      return `#${HAVE_QUESTIONS_SECTION_ID}`;
+    default:
+      return null;
+  }
+}
+
 /**
  * Portal benefit hub editor.
  *
@@ -495,6 +563,36 @@ export function PortalBenefitEditor() {
     }
     if (Object.keys(planPatch).length) patchClientData(planPatch);
   }, [stepData, hydrated, benefitKey, mutate, patchClientData]);
+
+  // ── Scroll the live hub page to the region being edited ──
+  // The panel dispatches `benefitsPreviewScrollTo` when a control is focused or
+  // changed. In Create/Edit Benefit that scrolls the preview beside the panel;
+  // here the page beside it IS the live hub, so scroll the page itself to the
+  // section the field belongs to.
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleScroll = (event: Event) => {
+      const field = (event as CustomEvent<{ field?: string }>).detail?.field;
+      if (!field) return;
+      const selector = portalFieldScrollSelector(field);
+      if (!selector) return;
+      requestAnimationFrame(() => {
+        // The Account Access card can be hidden from the layout; the section
+        // that holds it is still the right place to land.
+        const target =
+          document.querySelector<HTMLElement>(selector) ??
+          (ACCOUNT_ACCESS_FIELDS.has(field)
+            ? document.querySelector<HTMLElement>(
+                `#${HOW_CAN_WE_HELP_SECTION_ID}`,
+              )
+            : null);
+        target?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      });
+    };
+    window.addEventListener("benefitsPreviewScrollTo", handleScroll);
+    return () =>
+      window.removeEventListener("benefitsPreviewScrollTo", handleScroll);
+  }, [isOpen]);
 
   /**
    * Write the drafted Steps 1/3 through the shared benefit save path.

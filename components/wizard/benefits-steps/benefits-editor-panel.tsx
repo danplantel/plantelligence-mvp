@@ -795,8 +795,10 @@ export function BenefitsEditorPanel({
     string | null
   >(null);
 
-  // When an editor input is focused, ask the preview to scroll to the
-  // corresponding element. Maps editor field keys → preview data-preview-field.
+  // When an editor control is focused or changed, ask the preview to scroll to
+  // the corresponding element. Maps editor field keys → preview data-preview-field
+  // (the portal's own Edit Panel listens for the same event and scrolls the live
+  // hub page to the matching section).
   const focusPreviewField = (field: string) => {
     window.dispatchEvent(
       new CustomEvent("benefitsPreviewScrollTo", { detail: { field } }),
@@ -909,6 +911,7 @@ export function BenefitsEditorPanel({
       return;
     }
 
+    focusPreviewField("planVideo");
     setVideoUploading(true);
     setVideoUploadProgress(0);
 
@@ -967,12 +970,14 @@ export function BenefitsEditorPanel({
   const handleVideoDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsVideoDragOver(false);
+    focusPreviewField("planVideo");
     const file = e.dataTransfer.files?.[0];
     if (file) void uploadPlanVideoFile(file);
   };
 
   /** Pasted URLs save directly as the video source (no upload). */
   const handleApplyVideoUrl = () => {
+    focusPreviewField("planVideo");
     const url = videoUrlDraft.trim();
     if (!url) {
       toast.error("Paste a video link first", {
@@ -1001,6 +1006,7 @@ export function BenefitsEditorPanel({
   };
 
   const handleVideoLabelChange = (label: string) => {
+    focusPreviewField("planVideo");
     saveStepData(1, { ...step1Data, planVideoLabel: label });
   };
 
@@ -1012,11 +1018,15 @@ export function BenefitsEditorPanel({
    * before this toggle existed keep their video.
    */
   const handlePlanVideoVisibilityChange = (visible: boolean) => {
+    focusPreviewField("planVideo");
     saveStepData(1, { ...step1Data, planVideoVisible: visible });
   };
 
   // ── Thumbnail (uploaded image or a captured video frame) ──
   const applyThumbnail = async (dataUrl: string) => {
+    // A thumbnail is the video's poster — keep the preview on the video section
+    // while it changes.
+    focusPreviewField("planVideo");
     try {
       setThumbnailBusy(true);
       const compressed = await compressImage(dataUrl, {
@@ -1042,6 +1052,7 @@ export function BenefitsEditorPanel({
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    focusPreviewField("planVideo");
     if (!file.type.startsWith("image/")) {
       toast.error("Choose an image file", {
         description: "Select a JPG, PNG, or WebP image and try again.",
@@ -1074,6 +1085,7 @@ export function BenefitsEditorPanel({
   };
 
   const captureThumbnailFrame = async () => {
+    focusPreviewField("planVideo");
     const video = thumbnailVideoRef.current;
     if (!video || !video.videoWidth) return;
     const scale = Math.min(1, THUMBNAIL_MAX_EDGE / video.videoWidth);
@@ -1087,10 +1099,12 @@ export function BenefitsEditorPanel({
   };
 
   const handleRemoveThumbnail = () => {
+    focusPreviewField("planVideo");
     saveStepData(1, { ...step1Data, planVideoThumbnail: undefined });
   };
 
   const handleRemovePlanVideo = () => {
+    focusPreviewField("planVideo");
     saveStepData(1, {
       ...step1Data,
       planVideo: undefined,
@@ -1107,6 +1121,7 @@ export function BenefitsEditorPanel({
   // the Benefit row as `planVideoFallbackImage` (a gallery URL or an R2 key —
   // the PUT uploads a data URL and stores the key).
   const handleRemoveFallbackImage = () => {
+    focusPreviewField("planVideo");
     saveStepData(1, { ...step1Data, planVideoFallbackImage: undefined });
   };
 
@@ -1115,6 +1130,7 @@ export function BenefitsEditorPanel({
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    focusPreviewField("planVideo");
     if (!file.type.startsWith("image/")) {
       toast.error("Choose an image file", {
         description: "Select a JPG, PNG, or WebP image and try again.",
@@ -1642,7 +1658,10 @@ export function BenefitsEditorPanel({
               />
             </div>
             {/* Hero Overlay Settings */}
-            <div className="space-y-4">
+            <div
+              className="space-y-4"
+              onMouseDownCapture={() => focusPreviewField("messaging")}
+            >
               <Label className="text-xs font-bold text-foreground">
                 Hero Overlay Settings
               </Label>
@@ -2149,7 +2168,10 @@ export function BenefitsEditorPanel({
                 <button
                   type="button"
                   aria-pressed={videoSourceMode === "upload"}
-                  onClick={() => setVideoSourceMode("upload")}
+                  onClick={() => {
+                    focusPreviewField("planVideo");
+                    setVideoSourceMode("upload");
+                  }}
                   className={cn(
                     "flex h-8 items-center gap-1.5 px-3 text-xs font-medium transition-colors",
                     videoSourceMode === "upload"
@@ -2163,7 +2185,10 @@ export function BenefitsEditorPanel({
                 <button
                   type="button"
                   aria-pressed={videoSourceMode === "url"}
-                  onClick={() => setVideoSourceMode("url")}
+                  onClick={() => {
+                    focusPreviewField("planVideo");
+                    setVideoSourceMode("url");
+                  }}
                   className={cn(
                     "flex h-8 items-center gap-1.5 border-l border-muted px-3 text-xs font-medium transition-colors",
                     videoSourceMode === "url"
@@ -2184,6 +2209,7 @@ export function BenefitsEditorPanel({
                   tabIndex={0}
                   aria-label="Drag a video here or choose a file"
                   onClick={() => videoFileInputRef.current?.click()}
+                  onMouseDown={() => focusPreviewField("planVideo")}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
@@ -2237,6 +2263,7 @@ export function BenefitsEditorPanel({
                 <Input
                   value={videoUrlDraft}
                   onChange={(e) => setVideoUrlDraft(e.target.value)}
+                  onFocus={() => focusPreviewField("planVideo")}
                   placeholder="https://…/video.mp4"
                   className="h-9 flex-1 text-sm"
                 />
@@ -2324,6 +2351,7 @@ export function BenefitsEditorPanel({
                   size="sm"
                   disabled={fallbackImageBusy}
                   onClick={() => fallbackImageInputRef.current?.click()}
+                  onMouseDown={() => focusPreviewField("planVideo")}
                 >
                   <Upload className="mr-1.5 h-3.5 w-3.5" />
                   {fallbackImageBusy ? "Processing…" : "Upload Image"}
@@ -2333,6 +2361,7 @@ export function BenefitsEditorPanel({
                   variant="outline"
                   size="sm"
                   onClick={() => setFallbackGalleryOpen(true)}
+                  onMouseDown={() => focusPreviewField("planVideo")}
                 >
                   <ImagePlus className="mr-1.5 h-3.5 w-3.5" />
                   Add Default Image
@@ -2355,6 +2384,7 @@ export function BenefitsEditorPanel({
                 type="file"
                 accept="image/*"
                 onChange={handleFallbackImageFileChange}
+                onFocus={() => focusPreviewField("planVideo")}
                 className="hidden"
               />
             </div>
@@ -2400,7 +2430,10 @@ export function BenefitsEditorPanel({
                     <button
                       type="button"
                       aria-pressed={thumbnailMode === "upload"}
-                      onClick={() => setThumbnailMode("upload")}
+                      onClick={() => {
+                        focusPreviewField("planVideo");
+                        setThumbnailMode("upload");
+                      }}
                       className={cn(
                         "flex h-8 items-center gap-1.5 px-3 text-xs font-medium transition-colors",
                         thumbnailMode === "upload"
@@ -2420,7 +2453,10 @@ export function BenefitsEditorPanel({
                           ? undefined
                           : "Add a video source first"
                       }
-                      onClick={() => setThumbnailMode("frame")}
+                      onClick={() => {
+                        focusPreviewField("planVideo");
+                        setThumbnailMode("frame");
+                      }}
                       className={cn(
                         "flex h-8 items-center gap-1.5 border-l border-muted px-3 text-xs font-medium transition-colors",
                         thumbnailMode === "frame"
@@ -2442,6 +2478,7 @@ export function BenefitsEditorPanel({
                       type="file"
                       accept="image/*"
                       onChange={handleThumbnailFileChange}
+                      onFocus={() => focusPreviewField("planVideo")}
                       disabled={thumbnailBusy}
                       className="text-sm"
                     />
@@ -2473,6 +2510,7 @@ export function BenefitsEditorPanel({
                       onChange={(e) =>
                         handleThumbnailScrub(Number(e.target.value))
                       }
+                      onFocus={() => focusPreviewField("planVideo")}
                       aria-label="Choose the video frame to use"
                       className="w-full accent-[#23919C]"
                     />
@@ -2614,9 +2652,11 @@ export function BenefitsEditorPanel({
                 id="account-access-visible"
                 data-testid="account-access-visible"
                 checked={accountAccessVisible}
-                onCheckedChange={(checked) =>
-                  setAccountAccessVisible(checked === true)
-                }
+                onCheckedChange={(checked) => {
+                  // The card lives in "How Can We Help You Today?".
+                  focusPreviewField("helpCards");
+                  setAccountAccessVisible(checked === true);
+                }}
                 className="mt-0.5"
               />
               <div className="space-y-0.5">
@@ -2797,7 +2837,12 @@ export function BenefitsEditorPanel({
           {/* Card layout, AFTER the Account Access fields: the fields name what
               the card shows, so the advisor sets them first and arranges the
               cards they belong to underneath. */}
-          <div className="mt-4 rounded-lg border border-muted bg-white p-4 dark:bg-gray-800">
+          <div
+            className="mt-4 rounded-lg border border-muted bg-white p-4 dark:bg-gray-800"
+            // Arranging the cards (order, show/hide, columns) is an edit of the
+            // benefit hub's "How Can We Help You Today?" section.
+            onMouseDownCapture={() => focusPreviewField("helpCards")}
+          >
             <HelpCardLayoutEditor
               value={helpCardLayoutValue}
               // The plan, so "Edit Topic" can upload a document for one card.
@@ -2973,7 +3018,11 @@ export function BenefitsEditorPanel({
               Move one to &ldquo;Featured card&rdquo; to promote it into the card
               grid above, or to &ldquo;Hidden&rdquo; to take it off the page.
             </p>
-            <div className="rounded-lg border border-muted bg-white p-4 dark:bg-gray-800">
+            <div
+              className="rounded-lg border border-muted bg-white p-4 dark:bg-gray-800"
+              // Question edits and moves change the hub's "Get Quick Answers" band.
+              onMouseDownCapture={() => focusPreviewField("quickAnswers")}
+            >
               <QuickAnswersBuilder
                 planId={step1Data.planId}
                 location={quickAnswersLocation}
@@ -3053,12 +3102,14 @@ export function BenefitsEditorPanel({
                     key={choice.value}
                     type="button"
                     aria-pressed={isActive}
-                    onClick={() =>
+                    onClick={() => {
+                      // The style is drawn on the closing "Have Questions?" band.
+                      focusPreviewField("haveQuestions");
                       saveStepData(1, {
                         ...step1Data,
                         keyContactCardStyle: choice.value,
-                      })
-                    }
+                      });
+                    }}
                     className={cn(
                       "rounded-lg border px-3 py-2 text-left transition-colors",
                       isActive
@@ -3096,6 +3147,7 @@ export function BenefitsEditorPanel({
         onSelect={(url) => {
           // Stored as chosen; a gallery entry is already a stable path/URL, so
           // nothing needs uploading. Uploads take the file-input path above.
+          focusPreviewField("planVideo");
           saveStepData(1, { ...step1Data, planVideoFallbackImage: url });
           setFallbackGalleryOpen(false);
         }}
