@@ -47,6 +47,10 @@ import { NavigateAwayWarningDialog } from "@/components/ui/navigate-away-warning
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { PublishingAttestationDialog } from "@/components/wizard/benefits-steps/publishing-attestation-dialog";
 import { useCommentSurface } from "@/components/comments/comment-mode-provider";
+import {
+  normalizePortalHeaderCta,
+  portalHeaderCtaNeedsLoginUrl,
+} from "@/lib/portal-header-cta";
 
 /**
  * Drop the persisted Create Benefits draft from localStorage without touching the
@@ -749,6 +753,14 @@ function NewBenefitsPageInner() {
       // editor paints them red and scrolls to the first one. Prefer the direct
       // handler registered by Step 2; fall back to the editor event.
       const missingFields: string[] = [];
+      // Section 1's Portal Header button: a Login button is required to carry
+      // the URL it sends participants to.
+      const headerCta = normalizePortalHeaderCta(
+        step1Data?.headerCta ??
+          (step1Data as any)?.selectedPlan?.employeePortalPreview?.headerCta,
+      );
+      if (portalHeaderCtaNeedsLoginUrl(headerCta))
+        missingFields.push("headerCtaLoginUrl");
       if (!step1Data?.companyLogo?.url?.trim())
         missingFields.push("companyLogo");
       if (!step1Data?.brandImages?.header?.url?.trim())
@@ -764,15 +776,26 @@ function NewBenefitsPageInner() {
         if (typeof scrollToFields === "function") {
           scrollToFields(missingFields);
         } else {
+          const sectionForField: Record<string, string> = {
+            headerCtaLoginUrl: "headerCta",
+            companyLogo: "branding",
+            "brandImages.header": "branding",
+            benefitTitle: "messaging",
+            shortDescription: "messaging",
+            insuranceLoginUrl: "insurance",
+          };
           window.dispatchEvent(
             new CustomEvent("openBenefitsEditor", {
-              detail: { sectionId: "insurance", fieldId: "insuranceLoginUrl" },
+              detail: {
+                sectionId: sectionForField[missingFields[0]] ?? "insurance",
+                fieldId: missingFields[0],
+              },
             }),
           );
         }
         toast.error("Complete the required fields to continue", {
           description:
-            "Add a Provider Logo, Header Background, Intro Headline, Intro Message, and the Register/Login Button URL.",
+            "Add the Portal Header Login URL (while Login is selected), a Provider Logo, Header Background, Intro Headline, Intro Message, and the Register/Login Button URL.",
         });
         return;
       }

@@ -22,6 +22,10 @@ import type {
 } from "@/lib/portal-disclosures";
 import { useClientPortal } from "@/contexts/client-portal-context";
 import {
+  normalizePortalHeaderCta,
+  portalHeaderCtaNeedsLoginUrl,
+} from "@/lib/portal-header-cta";
+import {
   useBenefitsWizardStore,
   type BenefitsStep1Data,
   type BenefitsStep3Data,
@@ -505,6 +509,20 @@ export function PortalBenefitEditor() {
     if (savingRef.current) return true;
     const snapshot = useBenefitsWizardStore.getState().stepData;
     if (!snapshot.step1?.planId) return true;
+
+    // Section 1's Portal Header button: while Login is selected, its Login URL is
+    // required. Report it through the shared save status rather than persisting an
+    // incomplete header.
+    const headerCta = normalizePortalHeaderCta(
+      snapshot.step1.headerCta ??
+        (snapshot.step1 as any)?.selectedPlan?.employeePortalPreview?.headerCta,
+    );
+    if (portalHeaderCtaNeedsLoginUrl(headerCta)) {
+      failSave(
+        "Add the Portal Header Login URL in Section 1 (or choose None) to save.",
+      );
+      return false;
+    }
 
     // The portal only owns Steps 1 and 3. Drop any Steps 4/5 left by an
     // unrelated dashboard draft so this save can never rewrite another

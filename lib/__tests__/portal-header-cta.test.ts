@@ -4,6 +4,8 @@ import {
   DEFAULT_SCHEDULE_CTA_LABEL,
   normalizePortalHeaderCta,
   portalHeaderCtaLabel,
+  portalHeaderCtaLink,
+  portalHeaderCtaNeedsLoginUrl,
   resolvePortalHeaderCtaHref,
 } from "../portal-header-cta";
 
@@ -61,6 +63,81 @@ describe("normalizePortalHeaderCta", () => {
       mode: "schedule",
     });
     expect(normalizePortalHeaderCta({ mode: "none" })).toEqual({ mode: "none" });
+  });
+
+  it("trims the Login URL and keeps it when the mode changes", () => {
+    expect(
+      normalizePortalHeaderCta({
+        mode: "login",
+        loginUrl: "  https://portal.example.com/auth  ",
+      }),
+    ).toEqual({
+      mode: "login",
+      loginUrl: "https://portal.example.com/auth",
+    });
+    // Switching away and back finds the Login URL where it was left.
+    expect(
+      normalizePortalHeaderCta({
+        mode: "none",
+        loginUrl: "https://portal.example.com/auth",
+      }),
+    ).toEqual({
+      mode: "none",
+      loginUrl: "https://portal.example.com/auth",
+    });
+    // Whitespace is not a Login URL.
+    expect(
+      normalizePortalHeaderCta({ mode: "login", loginUrl: "   " }),
+    ).toEqual({ mode: "login" });
+  });
+});
+
+describe("portalHeaderCtaLink", () => {
+  it("returns the Login URL while Login is selected", () => {
+    expect(
+      portalHeaderCtaLink({
+        mode: "login",
+        loginUrl: "https://portal.example.com/auth",
+      }),
+    ).toBe("https://portal.example.com/auth");
+  });
+
+  it("returns the booking link while Schedule is selected", () => {
+    expect(
+      portalHeaderCtaLink({ mode: "schedule", url: "https://cal.com/team" }),
+    ).toBe("https://cal.com/team");
+  });
+
+  it("returns nothing for None", () => {
+    expect(
+      portalHeaderCtaLink({
+        mode: "none",
+        loginUrl: "https://portal.example.com/auth",
+      }),
+    ).toBe("");
+  });
+});
+
+describe("portalHeaderCtaNeedsLoginUrl", () => {
+  it("requires a Login URL while Login is selected", () => {
+    expect(portalHeaderCtaNeedsLoginUrl({ mode: "login" })).toBe(true);
+    expect(portalHeaderCtaNeedsLoginUrl({ mode: "login", loginUrl: "   " })).toBe(
+      true,
+    );
+  });
+
+  it("is satisfied once the Login URL is filled in", () => {
+    expect(
+      portalHeaderCtaNeedsLoginUrl({
+        mode: "login",
+        loginUrl: "https://portal.example.com/auth",
+      }),
+    ).toBe(false);
+  });
+
+  it("does not ask Schedule or None for a Login URL", () => {
+    expect(portalHeaderCtaNeedsLoginUrl({ mode: "schedule" })).toBe(false);
+    expect(portalHeaderCtaNeedsLoginUrl({ mode: "none" })).toBe(false);
   });
 });
 

@@ -27,12 +27,12 @@ import { BrandingImage } from "@/components/ui/branding-image";
 import { mix, readableColor } from "polished";
 import {
   HAVE_QUESTIONS_SECTION_ID,
-  HOW_CAN_WE_HELP_SECTION_ID,
   scrollToPortalSection,
 } from "@/lib/portal-section-anchors";
 import {
   normalizePortalHeaderCta,
   portalHeaderCtaLabel,
+  portalHeaderCtaLink,
   resolvePortalHeaderCtaHref,
 } from "@/lib/portal-header-cta";
 import {
@@ -138,8 +138,8 @@ interface PortalHeaderProps {
    * The plan's Portal Header button — `employeePortalPreview.headerCta`, chosen in
    * Section 1 of the editing panel (see `lib/portal-header-cta`).
    *
-   *  - `login` (default) — the original Login button, shown on Benefit Hub pages
-   *    only, scrolling to that hub's Account Access card.
+   *  - `login` (default) — the Login button, shown on Benefit Hub pages only,
+   *    opening the configured Login URL (`loginUrl`) in a new tab.
    *  - `schedule` — a booking button, also shown on Benefit Hub pages only.
    *  - `none` — no button.
    *
@@ -236,15 +236,17 @@ export function PortalHeader({
   // `none` renders nothing at all.
   const headerCtaSetting = normalizePortalHeaderCta(headerCta);
   const headerCtaText = portalHeaderCtaLabel(headerCtaSetting);
-  const headerCtaHref = resolvePortalHeaderCtaHref(headerCtaSetting.url);
-  /** Login has a destination (the Account Access card); a booking button without a
-   *  URL falls back to the contact card in "Have Questions?". */
-  const handleHeaderCtaClick = () =>
-    scrollToPortalSection(
-      headerCtaSetting.mode === "login"
-        ? HOW_CAN_WE_HELP_SECTION_ID
-        : HAVE_QUESTIONS_SECTION_ID,
-    );
+  const headerCtaHref = resolvePortalHeaderCtaHref(
+    portalHeaderCtaLink(headerCtaSetting),
+  );
+  /** Login is a destination only — it opens its Login URL in a new tab and never
+   *  scrolls. A booking button without a URL still falls back to the contact card
+   *  in "Have Questions?". */
+  const handleHeaderCtaClick = () => {
+    if (headerCtaSetting.mode === "schedule") {
+      scrollToPortalSection(HAVE_QUESTIONS_SECTION_ID);
+    }
+  };
   // Forced phone chrome keeps the phone's ordering and type size: at `sm`/`md`
   // the window is wide, and those utilities would put the CTA back in its
   // desktop slot beside the navigation.
@@ -436,9 +438,14 @@ export function PortalHeader({
     headerCtaSetting.mode !== "none" &&
     (isBenefitsActive || isPreviewChrome);
   const headerCtaAsLink =
-    headerCtaSetting.mode === "schedule" &&
+    headerCtaSetting.mode !== "none" &&
     Boolean(headerCtaHref.href) &&
     !isPreviewChrome;
+  /** The Login button always leaves the portal for its configured URL, so it
+   *  always opens a new tab; a booking link stays in the tab when it points at a
+   *  portal path. */
+  const headerCtaOpensNewTab =
+    headerCtaSetting.mode === "login" || headerCtaHref.external;
   // Every hub route that owns its own link. A path in this list marks that link
   // instead of Home's — the drawer lists Home beside the hubs, so a hub the list
   // forgets lights up two rows at once. `/employee-resources` was exactly that.
@@ -827,10 +834,10 @@ export function PortalHeader({
                   portal-chatbot.tsx), so it is reachable on every page size. */}
 
               {/* The header CTA, chosen in Section 1 of the editing panel.
-                  `login` keeps the original rule — Benefit Hub pages only, scrolling
-                  to that hub's "How Can We Help You Today?" section, which holds the
-                  Account Access card (plan / group ID, administering provider and the
-                  Register or Login Here button). `schedule` follows the same page rule.
+                  `login` is Benefit Hub pages only and opens its configured Login
+                  URL in a new tab (it no longer scrolls to the Account Access
+                  card). `schedule` follows the same page rule and opens its
+                  booking link, or scrolls to the contact card without one.
                   Ordered before the mobile hamburger so the two sit
                   [CTA][☰] on a phone and [nav][CTA] from `md:` up. */}
               {showHeaderCta &&
@@ -840,11 +847,15 @@ export function PortalHeader({
                   <Button asChild className={headerCtaClass} style={headerCtaStyle}>
                     <a
                       href={headerCtaHref.href}
-                      {...(headerCtaHref.external
+                      {...(headerCtaOpensNewTab
                         ? { target: "_blank", rel: "noopener noreferrer" }
                         : {})}
                     >
-                      <Calendar className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      {headerCtaSetting.mode === "login" ? (
+                        <LogIn className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Calendar className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      )}
                       {headerCtaText}
                     </a>
                   </Button>

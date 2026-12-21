@@ -75,6 +75,7 @@ import {
   PORTAL_HEADER_CTA_OPTIONS,
   normalizePortalHeaderCta,
   portalHeaderCtaLabel,
+  portalHeaderCtaNeedsLoginUrl,
   type PortalHeaderCta,
   type PortalHeaderCtaMode,
 } from "@/lib/portal-header-cta";
@@ -686,13 +687,33 @@ export function BenefitsEditorPanel({
   const brandImagesHeaderRef = useRef<HTMLDivElement>(null);
   const benefitTitleRef = useRef<HTMLDivElement>(null);
   const shortDescriptionRef = useRef<HTMLDivElement>(null);
+  // Section 1's own required field: a Login button needs somewhere to send
+  // participants, so validation scrolls straight to this input too.
+  const headerCtaLoginUrlRef = useRef<HTMLDivElement>(null);
   const fieldRefs: Record<string, React.RefObject<HTMLDivElement>> = {
     companyLogo: companyLogoRef,
     "brandImages.header": brandImagesHeaderRef,
     benefitTitle: benefitTitleRef,
     shortDescription: shortDescriptionRef,
     insuranceLoginUrl: insuranceLoginUrlRef,
+    headerCtaLoginUrl: headerCtaLoginUrlRef,
   };
+
+  // ── Portal Header button (Section 1) ──
+  // The one PLAN-level control in this panel: the single call to action in the
+  // portal header. Stored on the plan, not on this Benefit row.
+  const planHeaderCta = (step1Data as any)?.selectedPlan?.employeePortalPreview
+    ?.headerCta as unknown;
+  // A value the advisor has touched wins; otherwise this shows what the plan
+  // stores — and Login when it stores nothing, which is every existing plan.
+  const headerCtaSetting = normalizePortalHeaderCta(
+    step1Data.headerCta ?? planHeaderCta,
+  );
+  const updateHeaderCta = (patch: Partial<PortalHeaderCta>) =>
+    saveStepData(1, {
+      ...step1Data,
+      headerCta: normalizePortalHeaderCta({ ...headerCtaSetting, ...patch }),
+    });
 
   // Red-border helper: a field is invalid when flagged by validation and its
   // value is still empty (so the border clears as soon as it's filled).
@@ -709,6 +730,8 @@ export function BenefitsEditorPanel({
         return !(step1Data.shortDescription || "").trim();
       case "insuranceLoginUrl":
         return !(step1Data.insuranceLoginUrl || "").trim();
+      case "headerCtaLoginUrl":
+        return portalHeaderCtaNeedsLoginUrl(headerCtaSetting);
       default:
         return false;
     }
@@ -1164,22 +1187,6 @@ export function BenefitsEditorPanel({
     saveStepData(1, updated);
   };
 
-  // ── Portal Header button (Section 1) ──
-  // The one PLAN-level control in this panel: the single call to action in the
-  // portal header. Stored on the plan, not on this Benefit row.
-  const planHeaderCta = (step1Data as any)?.selectedPlan?.employeePortalPreview
-    ?.headerCta as unknown;
-  // A value the advisor has touched wins; otherwise this shows what the plan
-  // stores — and Login when it stores nothing, which is every existing plan.
-  const headerCtaSetting = normalizePortalHeaderCta(
-    step1Data.headerCta ?? planHeaderCta,
-  );
-  const updateHeaderCta = (patch: Partial<PortalHeaderCta>) =>
-    saveStepData(1, {
-      ...step1Data,
-      headerCta: normalizePortalHeaderCta({ ...headerCtaSetting, ...patch }),
-    });
-
   const headerCtaPayloadKey = JSON.stringify(headerCtaSetting);
   /** The value last read from / written to the plan, so no echo PUT fires. */
   const savedHeaderCtaRef = useRef<string | null>(null);
@@ -1203,6 +1210,10 @@ export function BenefitsEditorPanel({
       return;
     }
     if (savedHeaderCtaRef.current === headerCtaPayloadKey) return;
+    // A Login button without its URL is incomplete. Keep the plan on whatever it
+    // last stored until the advisor supplies one, rather than publishing a dead
+    // button to the live portal.
+    if (portalHeaderCtaNeedsLoginUrl(headerCtaSetting)) return;
 
     const timer = setTimeout(async () => {
       try {
@@ -1348,6 +1359,48 @@ export function BenefitsEditorPanel({
                 </label>
               ))}
             </RadioGroup>
+
+            {/* Login URL — where the Login button sends participants. Required
+                while Login is selected, and kept when the advisor switches modes
+                so the link is not lost. This is the element the required-field
+                validation scrolls to. */}
+            {headerCtaSetting.mode === "login" && (
+              <div
+                ref={headerCtaLoginUrlRef}
+                data-field="headerCtaLoginUrl"
+                className="space-y-2 animate-in fade-in slide-in-from-top-1 duration-200"
+              >
+                <Label
+                  htmlFor="panel-header-cta-login-url"
+                  className="text-xs font-bold text-foreground"
+                >
+                  Login URL <span className="text-red-500">*</span>
+                </Label>
+                <Input
+                  id="panel-header-cta-login-url"
+                  value={headerCtaSetting.loginUrl || ""}
+                  onChange={(event) =>
+                    updateHeaderCta({ loginUrl: event.target.value })
+                  }
+                  placeholder="https://portal.empower.com/auth/login"
+                  type="url"
+                  aria-required="true"
+                  destructive={isFieldInvalid("headerCtaLoginUrl")}
+                  className="h-9"
+                />
+                <p
+                  className={cn(
+                    "text-[11px]",
+                    isFieldInvalid("headerCtaLoginUrl")
+                      ? "text-red-500 dark:text-red-400"
+                      : "text-muted-foreground",
+                  )}
+                >
+                  Required while Login is selected. Opens in a new tab when
+                  participants click Login in the header.
+                </p>
+              </div>
+            )}
 
             {/* Booking details are only meaningful for that option, and are kept
                 when the advisor switches away so the link is not lost. */}

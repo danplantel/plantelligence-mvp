@@ -13,8 +13,10 @@ import {
 /**
  * The header's Login button.
  *
- * On a Benefit Hub it scrolls to that hub's "How Can We Help You Today?" section
- * (where the Account Access card lives); everywhere else it is not rendered.
+ * On a Benefit Hub it opens the plan's Login URL in a new tab (Section 1 of the
+ * editing panel); everywhere else it is not rendered. It no longer scrolls to
+ * the "How Can We Help You Today?" section — a plan may keep its login
+ * somewhere else entirely.
  */
 
 const mocks = vi.hoisted(() => ({ pathname: "/plan-1/retirement" }));
@@ -76,17 +78,45 @@ describe("PortalHeader login", () => {
     expect(screen.getByRole("button", { name: /Login/ })).toBeInTheDocument();
   });
 
-  it("scrolls to the How Can We Help section", async () => {
+  it("opens the plan's Login URL in a new tab", () => {
+    render(
+      <PortalHeader
+        clientId="plan-1"
+        headerCta={{
+          mode: "login",
+          loginUrl: "https://portal.example.com/auth",
+        }}
+      />,
+    );
+
+    const link = screen.getByRole("link", { name: /Login/ });
+    expect(link).toHaveAttribute("href", "https://portal.example.com/auth");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("completes a bare Login domain to https", () => {
+    render(
+      <PortalHeader
+        clientId="plan-1"
+        headerCta={{ mode: "login", loginUrl: "portal.example.com/auth" }}
+      />,
+    );
+
+    expect(screen.getByRole("link", { name: /Login/ })).toHaveAttribute(
+      "href",
+      "https://portal.example.com/auth",
+    );
+  });
+
+  it("never scrolls to How Can We Help — even without a Login URL", async () => {
     const user = userEvent.setup();
     const section = mountSection();
     render(<PortalHeader clientId="plan-1" />);
 
     await user.click(screen.getByRole("button", { name: /Login/ }));
 
-    expect(section.scrollIntoView).toHaveBeenCalledWith({
-      behavior: "smooth",
-      block: "start",
-    });
+    expect(section.scrollIntoView).not.toHaveBeenCalled();
   });
 
   it("is absent outside the benefit hubs", () => {

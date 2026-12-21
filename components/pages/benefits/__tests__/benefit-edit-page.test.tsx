@@ -35,6 +35,9 @@ const mocks = vi.hoisted(() => {
           // The Landing Page Card is required, so the base draft carries it.
           landingCardImage: { url: "https://cdn.test/landing.png" },
           landingCardBody: "A short landing card body.",
+          // Section 1's Portal Header Login URL is required while Login is
+          // selected, so the base draft carries one.
+          headerCta: { mode: "login", loginUrl: "https://portal.test/login" },
           selectedPlan: { companyName: "Acme Corp", slug: "acme" },
         },
       },
@@ -554,6 +557,37 @@ describe("BenefitEditPage autosave", () => {
     expect(
       screen.getByRole("button", { name: /Save changes/ }),
     ).toBeInTheDocument();
+  });
+
+  it("pauses the automatic save while the Portal Header Login URL is missing", async () => {
+    mocks.state.stepData.step1.headerCta = { mode: "login" };
+    await renderReady();
+
+    await waitFor(() =>
+      expect(mocks.toastWarning).toHaveBeenCalledWith(
+        "Add the Portal Header Login URL to save",
+        expect.objectContaining({ duration: Infinity }),
+      ),
+    );
+    expect(
+      screen.getByRole("button", { name: /Save changes/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("explains the missing Portal Header Login URL instead of writing", async () => {
+    const user = userEvent.setup();
+    mocks.state.stepData.step1.headerCta = { mode: "login" };
+    await renderReady();
+
+    await user.click(screen.getByRole("button", { name: /Save changes/ }));
+
+    expect(mocks.saveBenefit).not.toHaveBeenCalled();
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "Login URL is required",
+      expect.objectContaining({
+        description: expect.stringContaining("Section 1"),
+      }),
+    );
   });
 
   it("explains what it still needs instead of writing", async () => {

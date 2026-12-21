@@ -31,6 +31,10 @@ import {
   invalidateBenefitRowsCache,
 } from "@/lib/fetch-client";
 import { persistPlanSelection } from "@/lib/plan-selector-storage";
+import {
+  normalizePortalHeaderCta,
+  portalHeaderCtaNeedsLoginUrl,
+} from "@/lib/portal-header-cta";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
 import { useAutosave } from "@/hooks/useAutosave";
 import type { SaveStatus } from "@/components/layout/save-status-badge";
@@ -349,6 +353,22 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
       }
       return false;
     }
+    // Section 1's Portal Header button: while Login is selected the Login URL
+    // is required, because the button opens that address in a new tab.
+    const headerCta = normalizePortalHeaderCta(
+      stepData.step1?.headerCta ??
+        (stepData.step1 as any)?.selectedPlan?.employeePortalPreview
+          ?.headerCta,
+    );
+    if (portalHeaderCtaNeedsLoginUrl(headerCta)) {
+      if (!options.silent) {
+        toast.error("Login URL is required", {
+          description:
+            "Open the Preview tab's Editing Panel and add the Login URL in Section 1 (Portal Header Button) — or choose None for the header button — then save again.",
+        });
+      }
+      return false;
+    }
     setSaving(true);
     try {
       const result = await saveBenefit(stepData);
@@ -445,11 +465,20 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
     setSavedSignature(draftSignature);
   }, [isHydrated, savedSignature, draftSignature]);
 
+  const headerCtaNeedsLoginUrl = portalHeaderCtaNeedsLoginUrl(
+    normalizePortalHeaderCta(
+      stepDataAll?.step1?.headerCta ??
+        (stepDataAll?.step1 as any)?.selectedPlan?.employeePortalPreview
+          ?.headerCta,
+    ),
+  );
   const autosavePauseReason =
     !stepDataAll?.step1?.landingCardImage?.url?.trim() ||
     !(stepDataAll?.step1?.landingCardBody || "").trim()
       ? "Add your Glance Card image and body text to save"
-      : null;
+      : headerCtaNeedsLoginUrl
+        ? "Add the Portal Header Login URL to save"
+        : null;
 
   /** The last automatic write failed. The draft is kept; the toast says so. */
   const [autosaveFailure, setAutosaveFailure] =

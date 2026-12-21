@@ -86,7 +86,15 @@ vi.mock("swr", () => ({
   useSWRConfig: () => ({ mutate: mocks.mutate }),
 }));
 
-const stepData = { step1: { planId: "plan-1" }, step3: {} };
+// Section 1's Portal Header Login URL is required while Login is selected, so
+// the draft carries one — these tests are about the disclosure write.
+const stepData = {
+  step1: {
+    planId: "plan-1",
+    headerCta: { mode: "login", loginUrl: "https://portal.test/login" },
+  },
+  step3: {},
+};
 
 vi.mock("@/lib/benefits-wizard-store", () => {
   const store = (
@@ -224,5 +232,32 @@ describe("PortalBenefitEditor — the hub's own disclosure", () => {
       "Retirement footer.!",
     );
     expect(mocks.finishSave).toHaveBeenCalled();
+  });
+
+  it("refuses to write while the Portal Header Login URL is missing", async () => {
+    const user = userEvent.setup();
+    (stepData.step1 as any).headerCta = { mode: "login" };
+    try {
+      render(<PortalBenefitEditor />);
+
+      await user.click(
+        screen.getByRole("button", { name: /Open footer editor/i }),
+      );
+      await user.type(screen.getByLabelText("Disclosure Text"), "!");
+
+      await waitFor(
+        () =>
+          expect(mocks.failSave).toHaveBeenCalledWith(
+            expect.stringContaining("Portal Header Login URL"),
+          ),
+        { timeout: 3000 },
+      );
+      expect(mocks.saveBenefit).not.toHaveBeenCalled();
+    } finally {
+      (stepData.step1 as any).headerCta = {
+        mode: "login",
+        loginUrl: "https://portal.test/login",
+      };
+    }
   });
 });

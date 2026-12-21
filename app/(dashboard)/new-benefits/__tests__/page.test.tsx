@@ -331,6 +331,9 @@ function completeStep1(overrides: Record<string, any> = {}) {
     landingCardImage: { url: "https://cdn.test/landing.png" },
     landingCardBody: "A short landing card body.",
     contactId: "contact-1",
+    // Section 1's Portal Header button: Login is the default mode and carries
+    // a required Login URL, so the base draft fills it in.
+    headerCta: { mode: "login", loginUrl: "https://portal.test/login" },
     ...overrides,
   };
 }
@@ -786,6 +789,39 @@ describe("NewBenefitsPage step validation", () => {
       }),
     );
     expect(mocks.state.nextStep).not.toHaveBeenCalled();
+  });
+
+  it("blocks Step 2 when the Portal Header Login URL is missing", async () => {
+    const user = userEvent.setup();
+    mocks.state.currentStep = 2;
+    mocks.state.stepData = {
+      step1: completeStep2({ headerCta: { mode: "login" } }),
+    };
+    await renderReady();
+
+    await user.click(screen.getByRole("button", { name: "Wizard Next" }));
+
+    expect(mocks.step2Scroll).toHaveBeenCalledWith(["headerCtaLoginUrl"]);
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "Complete the required fields to continue",
+      expect.objectContaining({
+        description: expect.stringContaining("Portal Header Login URL"),
+      }),
+    );
+    expect(mocks.state.nextStep).not.toHaveBeenCalled();
+  });
+
+  it("does not ask for a Login URL when the header shows None", async () => {
+    const user = userEvent.setup();
+    mocks.state.currentStep = 2;
+    mocks.state.stepData = {
+      step1: completeStep2({ headerCta: { mode: "none" } }),
+    };
+    await renderReady();
+
+    await user.click(screen.getByRole("button", { name: "Wizard Next" }));
+
+    expect(mocks.state.nextStep).toHaveBeenCalled();
   });
 
   it("advances from a complete Step 2", async () => {

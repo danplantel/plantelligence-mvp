@@ -218,6 +218,8 @@ describe("BenefitsEditorPanel account access fields", () => {
 describe("BenefitsEditorPanel portal header button", () => {
   const SCHEDULE_URL_PLACEHOLDER =
     "https://calendly.com/your-team/benefits-review";
+  const LOGIN_URL_PLACEHOLDER =
+    "https://portal.empower.com/auth/login";
 
   beforeEach(() => {
     seed();
@@ -241,6 +243,52 @@ describe("BenefitsEditorPanel portal header button", () => {
     expect(screen.getByRole("radio", { name: /Login/ })).toBeChecked();
     // The live summary pill spells out what the header will show.
     expect(screen.getByText("Header shows")).toBeInTheDocument();
+  });
+
+  it("asks for the Login URL — required — while Login is selected", () => {
+    renderPanel();
+
+    const input = screen.getByLabelText(/Login URL/);
+    expect(input).toHaveAttribute("aria-required", "true");
+    expect(input).toHaveAttribute("placeholder", LOGIN_URL_PLACEHOLDER);
+
+    // The required marker sits in the field's own block, which is the element
+    // the validation scrolls to.
+    const field = input.closest(
+      '[data-field="headerCtaLoginUrl"]',
+    ) as HTMLElement | null;
+    expect(field).not.toBeNull();
+    expect(within(field as HTMLElement).getByText("*")).toBeInTheDocument();
+  });
+
+  it("saves the Login URL into the wizard store", () => {
+    renderPanel();
+
+    fireEvent.change(screen.getByLabelText(/Login URL/), {
+      target: { value: "https://portal.example.com/auth" },
+    });
+
+    expect(step1().headerCta).toMatchObject({
+      mode: "login",
+      loginUrl: "https://portal.example.com/auth",
+    });
+  });
+
+  it("hides the Login URL away from Login but keeps it for the way back", () => {
+    renderPanel();
+
+    fireEvent.change(screen.getByLabelText(/Login URL/), {
+      target: { value: "https://portal.example.com/auth" },
+    });
+    fireEvent.click(screen.getByRole("radio", { name: /None/ }));
+
+    expect(screen.queryByLabelText(/Login URL/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("radio", { name: /Login/ }));
+
+    expect(screen.getByLabelText(/Login URL/)).toHaveValue(
+      "https://portal.example.com/auth",
+    );
   });
 
   it("shows the plan's stored booking choice without touching the store", () => {

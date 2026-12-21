@@ -4,16 +4,18 @@
  * A plan's header used to have exactly one behaviour: a Login button on a Benefit
  * Hub page, which scrolled to that hub's "How Can We Help You Today?" section and
  * the Account Access card inside it. Section 1 of the editing panel now lets the
- * advisor pick between that, a booking button, or nothing — stored as ONE
- * plan-level value in `Client.employeePortalPreview.headerCta`:
+ * advisor pick between a Login button (with its own Login URL), a booking button,
+ * or nothing — stored as ONE plan-level value in
+ * `Client.employeePortalPreview.headerCta`:
  *
- *   { mode: "login" }                    → the original Login button (default)
- *   { mode: "schedule", url, label? }    → "Schedule a Call" (label overridable)
- *   { mode: "none" }                     → no header button at all
+ *   { mode: "login", loginUrl? }          → the Login button (default)
+ *   { mode: "schedule", url, label? }     → "Schedule a Call" (label overridable)
+ *   { mode: "none" }                      → no header button at all
  *
- * An absent or unrecognized value means "login", which keeps every existing plan
- * rendering exactly what it renders today: the migration is a read-time default,
- * not a backfill.
+ * The Login button opens its `loginUrl` in a new tab — it no longer scrolls to the
+ * Account Access card, because a plan may keep its login somewhere else entirely.
+ * An absent or unrecognized value means "login" (with no destination), so existing
+ * plans keep rendering the button they rendered before.
  */
 
 export type PortalHeaderCtaMode = "login" | "schedule" | "none";
@@ -24,6 +26,10 @@ export interface PortalHeaderCta {
   url?: string;
   /** `schedule` only: the button's own label. Defaults to [`DEFAULT_SCHEDULE_CTA_LABEL`]. */
   label?: string;
+  /**
+   * `login` only: where the Login button sends participants. Opens in a new tab.
+   */
+  loginUrl?: string;
 }
 
 /** The wording the booking button carries when the advisor does not override it. */
@@ -48,7 +54,7 @@ export const PORTAL_HEADER_CTA_OPTIONS: {
     value: "login",
     label: "Login",
     description:
-      "A Login button that appears on your benefit pages and scrolls to the Account Access card.",
+      "A Login button on your Benefit Hub pages that opens your login page in a new tab.",
   },
   {
     value: "schedule",
@@ -78,17 +84,41 @@ export function normalizePortalHeaderCta(raw: unknown): PortalHeaderCta {
     ? (rawMode as PortalHeaderCtaMode)
     : "login";
 
-  // `url` / `label` are kept on every mode, not just `schedule`: the header ignores
-  // them unless the mode is `schedule`, and keeping them means an advisor who
-  // switches back to Login and then to Schedule again still finds their booking
-  // link where they left it.
+  // `url` / `label` / `loginUrl` are kept on every mode, not just the one that
+  // uses them: the header ignores the fields that do not apply, and keeping them
+  // means an advisor who switches modes still finds their links where they left
+  // them.
   const url = typeof value.url === "string" ? value.url.trim() : "";
   const label = typeof value.label === "string" ? value.label.trim() : "";
+  const loginUrl =
+    typeof value.loginUrl === "string" ? value.loginUrl.trim() : "";
   return {
     mode,
     ...(url ? { url } : {}),
     ...(label ? { label } : {}),
+    ...(loginUrl ? { loginUrl } : {}),
   };
+}
+
+/**
+ * The destination the button's current mode uses: the Login URL for `login`, the
+ * booking link for `schedule`, nothing for `none`.
+ */
+export function portalHeaderCtaLink(cta: PortalHeaderCta): string {
+  if (cta.mode === "login") return (cta.loginUrl || "").trim();
+  if (cta.mode === "schedule") return (cta.url || "").trim();
+  return "";
+}
+
+/**
+ * Whether the CTA still needs its Login URL.
+ *
+ * A Login button with nowhere to send participants is a dead end, so the Login
+ * URL is required while Login is selected. The editors flag the field and block
+ * the save until it is filled (or the advisor picks another mode).
+ */
+export function portalHeaderCtaNeedsLoginUrl(cta: PortalHeaderCta): boolean {
+  return cta.mode === "login" && !(cta.loginUrl || "").trim();
 }
 
 /** The button's text, or "" when the plan asked for no button. */
