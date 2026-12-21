@@ -73,7 +73,9 @@ import { invalidateClientCache } from "@/lib/fetch-client";
 import {
   DEFAULT_SCHEDULE_CTA_LABEL,
   PORTAL_HEADER_CTA_OPTIONS,
+  PORTAL_HEADER_CTA_SCHEDULE_FIELDS,
   normalizePortalHeaderCta,
+  portalHeaderCtaIncomplete,
   portalHeaderCtaLabel,
   portalHeaderCtaNeedsLoginUrl,
   type PortalHeaderCta,
@@ -687,9 +689,12 @@ export function BenefitsEditorPanel({
   const brandImagesHeaderRef = useRef<HTMLDivElement>(null);
   const benefitTitleRef = useRef<HTMLDivElement>(null);
   const shortDescriptionRef = useRef<HTMLDivElement>(null);
-  // Section 1's own required field: a Login button needs somewhere to send
-  // participants, so validation scrolls straight to this input too.
+  // Section 1's own required fields: a Login button needs somewhere to send
+  // participants, and a booking button needs its link and its label — so
+  // validation scrolls straight to these inputs too.
   const headerCtaLoginUrlRef = useRef<HTMLDivElement>(null);
+  const headerCtaScheduleUrlRef = useRef<HTMLDivElement>(null);
+  const headerCtaScheduleLabelRef = useRef<HTMLDivElement>(null);
   const fieldRefs: Record<string, React.RefObject<HTMLDivElement>> = {
     companyLogo: companyLogoRef,
     "brandImages.header": brandImagesHeaderRef,
@@ -697,6 +702,8 @@ export function BenefitsEditorPanel({
     shortDescription: shortDescriptionRef,
     insuranceLoginUrl: insuranceLoginUrlRef,
     headerCtaLoginUrl: headerCtaLoginUrlRef,
+    [PORTAL_HEADER_CTA_SCHEDULE_FIELDS.url]: headerCtaScheduleUrlRef,
+    [PORTAL_HEADER_CTA_SCHEDULE_FIELDS.label]: headerCtaScheduleLabelRef,
   };
 
   // ── Portal Header button (Section 1) ──
@@ -732,6 +739,16 @@ export function BenefitsEditorPanel({
         return !(step1Data.insuranceLoginUrl || "").trim();
       case "headerCtaLoginUrl":
         return portalHeaderCtaNeedsLoginUrl(headerCtaSetting);
+      case PORTAL_HEADER_CTA_SCHEDULE_FIELDS.url:
+        return (
+          headerCtaSetting.mode === "schedule" &&
+          !(headerCtaSetting.url || "").trim()
+        );
+      case PORTAL_HEADER_CTA_SCHEDULE_FIELDS.label:
+        return (
+          headerCtaSetting.mode === "schedule" &&
+          !(headerCtaSetting.label || "").trim()
+        );
       default:
         return false;
     }
@@ -1226,10 +1243,11 @@ export function BenefitsEditorPanel({
       return;
     }
     if (savedHeaderCtaRef.current === headerCtaPayloadKey) return;
-    // A Login button without its URL is incomplete. Keep the plan on whatever it
-    // last stored until the advisor supplies one, rather than publishing a dead
-    // button to the live portal.
-    if (portalHeaderCtaNeedsLoginUrl(headerCtaSetting)) return;
+    // A Login button without its URL — or a booking button without its link and
+    // label — is incomplete. Keep the plan on whatever it last stored until the
+    // advisor supplies them, rather than publishing a dead button to the live
+    // portal.
+    if (portalHeaderCtaIncomplete(headerCtaSetting)) return;
 
     const timer = setTimeout(async () => {
       try {
@@ -1419,42 +1437,83 @@ export function BenefitsEditorPanel({
             )}
 
             {/* Booking details are only meaningful for that option, and are kept
-                when the advisor switches away so the link is not lost. */}
+                when the advisor switches away so the link is not lost. Both are
+                required while Schedule a Call is selected: a booking button with
+                nowhere to go — or with words nobody chose — is not something to
+                publish to the live portal. */}
             {headerCtaSetting.mode === "schedule" && (
               <div className="space-y-3 animate-in fade-in slide-in-from-top-1 duration-200">
-                <div className="space-y-2">
-                  <Label className="text-xs font-bold text-foreground">
-                    Booking link
+                <div
+                  ref={headerCtaScheduleUrlRef}
+                  data-field={PORTAL_HEADER_CTA_SCHEDULE_FIELDS.url}
+                  className="space-y-2"
+                >
+                  <Label
+                    htmlFor="panel-header-cta-schedule-url"
+                    className="text-xs font-bold text-foreground"
+                  >
+                    Booking link <span className="text-red-500">*</span>
                   </Label>
                   <Input
+                    id="panel-header-cta-schedule-url"
                     value={headerCtaSetting.url || ""}
                     onChange={(event) =>
                       updateHeaderCta({ url: event.target.value })
                     }
                     placeholder="https://calendly.com/your-team/benefits-review"
+                    aria-required="true"
+                    destructive={isFieldInvalid(
+                      PORTAL_HEADER_CTA_SCHEDULE_FIELDS.url,
+                    )}
                     className="h-9"
                   />
-                  <p className="text-[11px] text-muted-foreground">
-                    Opens in a new tab. Leave it empty and the button scrolls to
-                    your team&rsquo;s contact card instead.
+                  <p
+                    className={cn(
+                      "text-[11px]",
+                      isFieldInvalid(PORTAL_HEADER_CTA_SCHEDULE_FIELDS.url)
+                        ? "text-red-500 dark:text-red-400"
+                        : "text-muted-foreground",
+                    )}
+                  >
+                    Required while Schedule a Call is selected. Opens in a new
+                    tab when participants click it.
                   </p>
                 </div>
-                <div className="space-y-2">
-                  <Label className="text-xs font-bold text-foreground">
-                    Button label
+                <div
+                  ref={headerCtaScheduleLabelRef}
+                  data-field={PORTAL_HEADER_CTA_SCHEDULE_FIELDS.label}
+                  className="space-y-2"
+                >
+                  <Label
+                    htmlFor="panel-header-cta-schedule-label"
+                    className="text-xs font-bold text-foreground"
+                  >
+                    Button label <span className="text-red-500">*</span>
                   </Label>
                   <Input
+                    id="panel-header-cta-schedule-label"
                     value={headerCtaSetting.label || ""}
                     onChange={(event) =>
                       updateHeaderCta({ label: event.target.value })
                     }
                     placeholder={DEFAULT_SCHEDULE_CTA_LABEL}
                     maxLength={28}
+                    aria-required="true"
+                    destructive={isFieldInvalid(
+                      PORTAL_HEADER_CTA_SCHEDULE_FIELDS.label,
+                    )}
                     className="h-9"
                   />
-                  <p className="text-[11px] text-muted-foreground">
-                    Defaults to &ldquo;{DEFAULT_SCHEDULE_CTA_LABEL}&rdquo;. Keep
-                    it short — the header has room for about 28 characters.
+                  <p
+                    className={cn(
+                      "text-[11px]",
+                      isFieldInvalid(PORTAL_HEADER_CTA_SCHEDULE_FIELDS.label)
+                        ? "text-red-500 dark:text-red-400"
+                        : "text-muted-foreground",
+                    )}
+                  >
+                    Required while Schedule a Call is selected. Keep it short —
+                    the header has room for about 28 characters.
                   </p>
                 </div>
               </div>

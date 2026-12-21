@@ -49,7 +49,7 @@ import { PublishingAttestationDialog } from "@/components/wizard/benefits-steps/
 import { useCommentSurface } from "@/components/comments/comment-mode-provider";
 import {
   normalizePortalHeaderCta,
-  portalHeaderCtaNeedsLoginUrl,
+  portalHeaderCtaMissingFields,
 } from "@/lib/portal-header-cta";
 
 /**
@@ -754,13 +754,13 @@ function NewBenefitsPageInner() {
       // handler registered by Step 2; fall back to the editor event.
       const missingFields: string[] = [];
       // Section 1's Portal Header button: a Login button is required to carry
-      // the URL it sends participants to.
+      // the URL it sends participants to, and a Schedule a Call button needs its
+      // booking link and its button label.
       const headerCta = normalizePortalHeaderCta(
         step1Data?.headerCta ??
           (step1Data as any)?.selectedPlan?.employeePortalPreview?.headerCta,
       );
-      if (portalHeaderCtaNeedsLoginUrl(headerCta))
-        missingFields.push("headerCtaLoginUrl");
+      missingFields.push(...portalHeaderCtaMissingFields(headerCta));
       if (!step1Data?.companyLogo?.url?.trim())
         missingFields.push("companyLogo");
       if (!step1Data?.brandImages?.header?.url?.trim())
@@ -778,6 +778,8 @@ function NewBenefitsPageInner() {
         } else {
           const sectionForField: Record<string, string> = {
             headerCtaLoginUrl: "headerCta",
+            headerCtaScheduleUrl: "headerCta",
+            headerCtaScheduleLabel: "headerCta",
             companyLogo: "branding",
             "brandImages.header": "branding",
             benefitTitle: "messaging",
@@ -795,7 +797,7 @@ function NewBenefitsPageInner() {
         }
         toast.error("Complete the required fields to continue", {
           description:
-            "Add the Portal Header Login URL (while Login is selected), a Provider Logo, Header Background, Intro Headline, Intro Message, and the Register/Login Button URL.",
+            "Add the Portal Header Login URL (while Login is selected) or the booking link and button label (while Schedule a Call is selected), a Provider Logo, Header Background, Intro Headline, Intro Message, and the Register/Login Button URL.",
         });
         return;
       }

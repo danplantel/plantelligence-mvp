@@ -1070,6 +1070,7 @@ describe("NewClientPage autosave", () => {
         description:
           "This plan name is already in use. Click Save draft to overwrite it or save this plan under a new name.",
         duration: Infinity,
+        action: expect.objectContaining({ label: "Save draft" }),
       }),
     );
     warnSpy.mockRestore();

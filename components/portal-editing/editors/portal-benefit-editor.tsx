@@ -23,7 +23,7 @@ import type {
 import { useClientPortal } from "@/contexts/client-portal-context";
 import {
   normalizePortalHeaderCta,
-  portalHeaderCtaNeedsLoginUrl,
+  portalHeaderCtaMissingFields,
 } from "@/lib/portal-header-cta";
 import { ACCOUNT_ACCESS_CARD_ID } from "@/lib/help-card-defaults";
 import {
@@ -608,16 +608,20 @@ export function PortalBenefitEditor() {
     const snapshot = useBenefitsWizardStore.getState().stepData;
     if (!snapshot.step1?.planId) return true;
 
-    // Section 1's Portal Header button: while Login is selected, its Login URL is
-    // required. Report it through the shared save status rather than persisting an
-    // incomplete header.
+    // Section 1's Portal Header button: while Login is selected its Login URL is
+    // required, and while Schedule a Call is selected the booking link and button
+    // label are. Report it through the shared save status rather than persisting
+    // an incomplete header.
     const headerCta = normalizePortalHeaderCta(
       snapshot.step1.headerCta ??
         (snapshot.step1 as any)?.selectedPlan?.employeePortalPreview?.headerCta,
     );
-    if (portalHeaderCtaNeedsLoginUrl(headerCta)) {
+    const missingHeaderCtaFields = portalHeaderCtaMissingFields(headerCta);
+    if (missingHeaderCtaFields.length > 0) {
       failSave(
-        "Add the Portal Header Login URL in Section 1 (or choose None) to save.",
+        missingHeaderCtaFields[0] === "headerCtaLoginUrl"
+          ? "Add the Portal Header Login URL in Section 1 (or choose None) to save."
+          : "Add the Schedule a Call button's Booking link and Button label in Section 1 (or choose another header button) to save.",
       );
       return false;
     }

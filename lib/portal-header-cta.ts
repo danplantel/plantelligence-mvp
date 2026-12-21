@@ -60,7 +60,7 @@ export const PORTAL_HEADER_CTA_OPTIONS: {
     value: "schedule",
     label: "Schedule a Call",
     description:
-      "A booking button on your Benefit Hub pages. Without a link it scrolls to your team's contact card instead.",
+      "A booking button on your Benefit Hub pages that opens your scheduling link in a new tab.",
   },
   {
     value: "none",
@@ -119,6 +119,67 @@ export function portalHeaderCtaLink(cta: PortalHeaderCta): string {
  */
 export function portalHeaderCtaNeedsLoginUrl(cta: PortalHeaderCta): boolean {
   return cta.mode === "login" && !(cta.loginUrl || "").trim();
+}
+
+/**
+ * The field ids the Schedule a Call option's own required inputs carry.
+ *
+ * Shared with the editors and the validation paths so a missing field is named
+ * the same everywhere (the panel's `data-field`, the scroll-to-field maps and
+ * the red-border helper all key off these).
+ */
+export const PORTAL_HEADER_CTA_SCHEDULE_FIELDS = {
+  /** The booking destination (`url`). */
+  url: "headerCtaScheduleUrl",
+  /** The button's own wording (`label`). */
+  label: "headerCtaScheduleLabel",
+} as const;
+
+/**
+ * The Schedule a Call fields that are still empty, in the order the panel prints
+ * them.
+ *
+ * A booking button is only complete with both halves: the link it opens and the
+ * words on it. An empty label used to fall back to "Schedule a Call", which let a
+ * plan publish a button whose wording nobody chose — so the label is required
+ * alongside the link while that option is selected.
+ */
+export function portalHeaderCtaMissingScheduleFields(
+  cta: PortalHeaderCta,
+): string[] {
+  if (cta.mode !== "schedule") return [];
+  const missing: string[] = [];
+  if (!(cta.url || "").trim()) missing.push(PORTAL_HEADER_CTA_SCHEDULE_FIELDS.url);
+  if (!(cta.label || "").trim())
+    missing.push(PORTAL_HEADER_CTA_SCHEDULE_FIELDS.label);
+  return missing;
+}
+
+/** Whether the booking button still needs its link or its label. */
+export function portalHeaderCtaNeedsScheduleDetails(
+  cta: PortalHeaderCta,
+): boolean {
+  return portalHeaderCtaMissingScheduleFields(cta).length > 0;
+}
+
+/**
+ * Every required field the selected mode is still missing, in panel order.
+ *
+ * `login` needs its Login URL; `schedule` needs the booking link and the button
+ * label; `none` needs nothing. The editors flag these fields and hold the save
+ * until they are filled (or the advisor picks another mode).
+ */
+export function portalHeaderCtaMissingFields(cta: PortalHeaderCta): string[] {
+  if (cta.mode === "login") {
+    return portalHeaderCtaNeedsLoginUrl(cta) ? ["headerCtaLoginUrl"] : [];
+  }
+  if (cta.mode === "schedule") return portalHeaderCtaMissingScheduleFields(cta);
+  return [];
+}
+
+/** True while the selected mode still has a required field left empty. */
+export function portalHeaderCtaIncomplete(cta: PortalHeaderCta): boolean {
+  return portalHeaderCtaMissingFields(cta).length > 0;
 }
 
 /** The button's text, or "" when the plan asked for no button. */

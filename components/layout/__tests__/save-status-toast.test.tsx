@@ -118,6 +118,81 @@ describe("SaveStatusToast", () => {
     );
   });
 
+  it("puts the call-to-action button on a warning and runs the latest handler", () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    const { rerender } = render(
+      <SaveStatusToast
+        status="paused"
+        label="Add the Portal Header Login URL to save"
+        action={{ label: "Open Preview", onClick: first }}
+      />,
+    );
+
+    const options = mocks.warning.mock.calls.at(-1)?.[1];
+    expect(options.action.label).toBe("Open Preview");
+
+    // The effect only re-runs on a status/label change, so the button must call
+    // the latest handler rather than the one captured with the toast.
+    rerender(
+      <SaveStatusToast
+        status="paused"
+        label="Add the Portal Header Login URL to save"
+        action={{ label: "Open Preview", onClick: second }}
+      />,
+    );
+    options.action.onClick();
+
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts the call-to-action button on an error toast too", () => {
+    render(
+      <SaveStatusToast
+        status="error"
+        label="Login URL is required"
+        action={{ label: "Open Preview", onClick: vi.fn() }}
+      />,
+    );
+
+    expect(mocks.error).toHaveBeenCalledWith(
+      "Login URL is required",
+      expect.objectContaining({
+        id: SAVE_STATUS_TOAST_ID,
+        action: expect.objectContaining({ label: "Open Preview" }),
+      }),
+    );
+  });
+
+  it("leaves the action off progress and saved toasts", () => {
+    const { rerender } = render(
+      <SaveStatusToast
+        status="saving"
+        label="Saving…"
+        action={{ label: "Open Preview", onClick: vi.fn() }}
+      />,
+    );
+
+    expect(mocks.loading).toHaveBeenCalledWith("Saving…", {
+      id: SAVE_STATUS_TOAST_ID,
+      duration: Infinity,
+    });
+
+    rerender(
+      <SaveStatusToast
+        status="saved"
+        label="All changes saved"
+        action={{ label: "Open Preview", onClick: vi.fn() }}
+      />,
+    );
+
+    expect(mocks.success).toHaveBeenCalledWith("All changes saved", {
+      id: SAVE_STATUS_TOAST_ID,
+      duration: SAVED_TOAST_DURATION_MS,
+    });
+  });
+
   it("re-arms the confirmation when a new local write lands", () => {
     const { rerender } = render(
       <SaveStatusToast
@@ -141,6 +216,113 @@ describe("SaveStatusToast", () => {
       id: SAVE_STATUS_TOAST_ID,
       duration: SAVED_TOAST_DURATION_MS,
     });
+  });
+
+  it("clears the previous warning's button and description when the toast moves on", () => {
+    const { rerender } = render(
+      <SaveStatusToast
+        status="paused"
+        label="Add the Portal Header Login URL to save"
+        title="Open the Preview tab's Editing Panel and add the Login URL."
+        action={{ label: "Open Preview", onClick: vi.fn() }}
+      />,
+    );
+
+    const pausedOptions = mocks.warning.mock.calls.at(-1)?.[1];
+    expect(pausedOptions.action).toEqual(
+      expect.objectContaining({ label: "Open Preview" }),
+    );
+
+    // The hold resolved. Sonner MERGES options into the toast still on screen
+    // under the same id, so every key has to be written out — otherwise the
+    // "Saving…" / "Saved" toast kept the button wired to a hold that is gone.
+    rerender(
+      <SaveStatusToast
+        status="saving"
+        label="Saving…"
+        action={{ label: "Open Preview", onClick: vi.fn() }}
+      />,
+    );
+
+    const savingOptions = mocks.loading.mock.calls.at(-1)?.[1];
+    expect(savingOptions).toEqual(
+      expect.objectContaining({
+        id: SAVE_STATUS_TOAST_ID,
+        duration: Infinity,
+        description: undefined,
+        action: undefined,
+        className: undefined,
+        style: undefined,
+        classNames: undefined,
+      }),
+    );
+    // The keys must be PRESENT with an undefined value — omitting them is what
+    // lets Sonner keep the old one.
+    expect(Object.keys(savingOptions)).toEqual(
+      expect.arrayContaining([
+        "description",
+        "action",
+        "className",
+        "style",
+        "classNames",
+      ]),
+    );
+  });
+
+  it("keeps an actionable warning on one line with a themed pill button", () => {
+    render(
+      <SaveStatusToast
+        status="paused"
+        label="Add the Portal Header Login URL to save"
+        action={{ label: "Open Preview", onClick: vi.fn() }}
+      />,
+    );
+
+    const options = mocks.warning.mock.calls.at(-1)?.[1];
+    // The title must not wrap, and the toast grows leftward from the toaster's
+    // right edge so the wider card stays on screen.
+    expect(options.className).toContain(
+      "[&_[data-title]]:whitespace-nowrap",
+    );
+    expect(options.style).toEqual(
+      expect.objectContaining({
+        width: "max-content",
+        left: "auto",
+        right: 0,
+      }),
+    );
+    // A quiet amber pill rather than the global primary block.
+    expect(options.classNames.actionButton).toContain("!rounded-full");
+    expect(options.classNames.actionButton).toContain("!text-orange-700");
+    expect(options.classNames.actionButton).not.toContain("bg-primary");
+  });
+
+  it("paints an error toast's button in the error accent", () => {
+    render(
+      <SaveStatusToast
+        status="error"
+        label="Login URL is required"
+        action={{ label: "Open Preview", onClick: vi.fn() }}
+      />,
+    );
+
+    const options = mocks.error.mock.calls.at(-1)?.[1];
+    expect(options.classNames.actionButton).toContain("!rounded-full");
+    expect(options.classNames.actionButton).toContain("!text-red-700");
+  });
+
+  it("leaves the one-line treatment off a warning with no button", () => {
+    render(
+      <SaveStatusToast
+        status="paused"
+        label="Add a company name to save a draft"
+      />,
+    );
+
+    const options = mocks.warning.mock.calls.at(-1)?.[1];
+    expect(options.className).toBeUndefined();
+    expect(options.style).toBeUndefined();
+    expect(options.classNames).toBeUndefined();
   });
 
   it("dismisses its toast when the page unmounts", () => {

@@ -33,7 +33,7 @@ import {
 import { persistPlanSelection } from "@/lib/plan-selector-storage";
 import {
   normalizePortalHeaderCta,
-  portalHeaderCtaNeedsLoginUrl,
+  portalHeaderCtaMissingFields,
 } from "@/lib/portal-header-cta";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
 import { useAutosave } from "@/hooks/useAutosave";
@@ -295,6 +295,27 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
   }, []);
 
   /**
+   * Take the advisor to the Preview tab's Editing Panel, landed on a Portal
+   * Header Button input (`fieldId`) — the field that is holding the save.
+   *
+   * The tab switch is a plain state update, but the panel belongs to the Preview
+   * tab: it only exists once that tab has mounted. So the jump rides the same
+   * `openBenefitsEditor` event the preview's own edit pencils dispatch (which
+   * opens the panel, scrolls the input into view and focuses it), deferred a
+   * tick so the Preview tab — and its listener — is mounted before it fires.
+   */
+  const openPortalHeaderField = (fieldId: string) => {
+    setActiveTab("preview");
+    window.setTimeout(() => {
+      window.dispatchEvent(
+        new CustomEvent("openBenefitsEditor", {
+          detail: { sectionId: "headerCta", fieldId },
+        }),
+      );
+    }, 0);
+  };
+
+  /**
    * Persist every section using the shared `saveBenefit()` helper (identical
    * merge logic to the Create Benefit wizard). Per-field autosave from the step
    * components keeps the draft current in between.
@@ -349,23 +370,45 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
           description: `Add the card ${landingCardMissing.join(
             " and ",
           )} in Branding → Your Benefits at a Glance Card before saving.`,
+          action: {
+            label: "Open Branding",
+            onClick: () => setActiveTab("branding"),
+          },
         });
       }
       return false;
     }
-    // Section 1's Portal Header button: while Login is selected the Login URL
-    // is required, because the button opens that address in a new tab.
+    // Section 1's Portal Header button: while Login is selected the Login URL is
+    // required (the button opens that address in a new tab), and while Schedule
+    // a Call is selected the booking link and button label are both required.
     const headerCta = normalizePortalHeaderCta(
       stepData.step1?.headerCta ??
         (stepData.step1 as any)?.selectedPlan?.employeePortalPreview
           ?.headerCta,
     );
-    if (portalHeaderCtaNeedsLoginUrl(headerCta)) {
+    const missingHeaderCtaFields = portalHeaderCtaMissingFields(headerCta);
+    if (missingHeaderCtaFields.length > 0) {
       if (!options.silent) {
-        toast.error("Login URL is required", {
-          description:
-            "Open the Preview tab's Editing Panel and add the Login URL in Section 1 (Portal Header Button) — or choose None for the header button — then save again.",
-        });
+        const needsLogin = missingHeaderCtaFields[0] === "headerCtaLoginUrl";
+        const scheduleNames = missingHeaderCtaFields.map((field) =>
+          field === "headerCtaScheduleUrl" ? "Booking link" : "Button label",
+        );
+        toast.error(
+          needsLogin
+            ? "Login URL is required"
+            : `${scheduleNames.join(" and ")} ${
+                scheduleNames.length > 1 ? "are" : "is"
+              } required`,
+          {
+            description: needsLogin
+              ? "Open the Preview tab's Editing Panel and add the Login URL in Section 1 (Portal Header Button) — or choose None for the header button — then save again."
+              : "Open the Preview tab's Editing Panel and fill in the Schedule a Call button's Booking link and Button label in Section 1 (Portal Header Button) — or choose another header button — then save again.",
+            action: {
+              label: "Open Preview",
+              onClick: () => openPortalHeaderField(missingHeaderCtaFields[0]),
+            },
+          },
+        );
       }
       return false;
     }
@@ -465,20 +508,46 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
     setSavedSignature(draftSignature);
   }, [isHydrated, savedSignature, draftSignature]);
 
-  const headerCtaNeedsLoginUrl = portalHeaderCtaNeedsLoginUrl(
-    normalizePortalHeaderCta(
-      stepDataAll?.step1?.headerCta ??
-        (stepDataAll?.step1 as any)?.selectedPlan?.employeePortalPreview
-          ?.headerCta,
-    ),
+  const draftHeaderCta = normalizePortalHeaderCta(
+    stepDataAll?.step1?.headerCta ??
+      (stepDataAll?.step1 as any)?.selectedPlan?.employeePortalPreview
+        ?.headerCta,
   );
-  const autosavePauseReason =
+  // Section 1's required fields for the selected mode: the Login URL while
+  // Login is selected, the booking link and button label while Schedule a Call
+  // is selected.
+  const missingHeaderCtaFields =
+    portalHeaderCtaMissingFields(draftHeaderCta);
+  const headerCtaNeedsLoginUrl =
+    missingHeaderCtaFields[0] === "headerCtaLoginUrl";
+  const headerCtaNeedsScheduleDetails =
+    missingHeaderCtaFields.length > 0 && !headerCtaNeedsLoginUrl;
+  const landingCardNeedsWork =
     !stepDataAll?.step1?.landingCardImage?.url?.trim() ||
-    !(stepDataAll?.step1?.landingCardBody || "").trim()
-      ? "Add your Glance Card image and body text to save"
-      : headerCtaNeedsLoginUrl
-        ? "Add the Portal Header Login URL to save"
+    !(stepDataAll?.step1?.landingCardBody || "").trim();
+  const autosavePauseReason = landingCardNeedsWork
+    ? "Add your Glance Card image and body text to save"
+    : headerCtaNeedsLoginUrl
+      ? "Add the Portal Header Login URL to save"
+      : headerCtaNeedsScheduleDetails
+        ? "Add the Portal Header Booking Link and Button Label to save"
         : null;
+
+  /**
+   * Where the advisor clears the hold. The warning toast carries it as a button
+   * so a paused save is one click away from the field that blocked it: the
+   * Glance Card lives on the Branding tab, the Portal Header Button's inputs in
+   * the Preview tab's Editing Panel.
+   */
+  const autosavePauseAction: { label: string; onClick: () => void } | undefined =
+    landingCardNeedsWork
+      ? { label: "Open Branding", onClick: () => setActiveTab("branding") }
+      : missingHeaderCtaFields.length > 0
+        ? {
+            label: "Open Preview",
+            onClick: () => openPortalHeaderField(missingHeaderCtaFields[0]),
+          }
+        : undefined;
 
   /** The last automatic write failed. The draft is kept; the toast says so. */
   const [autosaveFailure, setAutosaveFailure] =
@@ -519,20 +588,28 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
    * whether their edit was kept. Reported as a toast so the header's action
    * cluster keeps its spacing; the footer bar keeps only Cancel/Save actions.
    */
-  const autosaveStatus: { status: SaveStatus; label: string; title?: string } =
-    autosavePauseReason
-      ? { status: "paused", label: autosavePauseReason }
-      : autosaveFailure
-        ? {
-            status: "error",
-            label: autosaveFailure.title,
-            title: autosaveFailure.description,
-          }
-        : saving
-          ? { status: "saving", label: "Saving…" }
-          : hasUnsavedChanges
-            ? { status: "pending", label: "Saving automatically…" }
-            : { status: "saved", label: "All changes saved" };
+  const autosaveStatus: {
+    status: SaveStatus;
+    label: string;
+    title?: string;
+    action?: { label: string; onClick: () => void };
+  } = autosavePauseReason
+    ? {
+        status: "paused",
+        label: autosavePauseReason,
+        action: autosavePauseAction,
+      }
+    : autosaveFailure
+      ? {
+          status: "error",
+          label: autosaveFailure.title,
+          title: autosaveFailure.description,
+        }
+      : saving
+        ? { status: "saving", label: "Saving…" }
+        : hasUnsavedChanges
+          ? { status: "pending", label: "Saving automatically…" }
+          : { status: "saved", label: "All changes saved" };
 
   /**
    * Delete this category's Benefit page, then forget it locally.
@@ -859,6 +936,7 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
             status={autosaveStatus.status}
             label={autosaveStatus.label}
             title={autosaveStatus.title}
+            action={autosaveStatus.action}
           />
           <Button
             variant="outline"

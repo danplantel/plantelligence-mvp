@@ -39,9 +39,14 @@ function step1() {
   return useBenefitsWizardStore.getState().stepData.step1 as any;
 }
 
-function renderPanel() {
+function renderPanel(errorFields?: string[]) {
   return render(
-    <BenefitsEditorPanel isOpen isAnimating={false} onClose={vi.fn()} />,
+    <BenefitsEditorPanel
+      isOpen
+      isAnimating={false}
+      onClose={vi.fn()}
+      errorFields={errorFields}
+    />,
   );
 }
 
@@ -339,6 +344,85 @@ describe("BenefitsEditorPanel portal header button", () => {
     expect(
       screen.getByDisplayValue("https://cal.com/team"),
     ).toBeInTheDocument();
+  });
+
+  it("asks for the Booking link and Button label — both required — while Schedule a Call is selected", () => {
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("radio", { name: /Schedule a Call/ }));
+
+    const url = screen.getByLabelText(/Booking link/);
+    const label = screen.getByLabelText(/Button label/);
+    expect(url).toHaveAttribute("aria-required", "true");
+    expect(label).toHaveAttribute("aria-required", "true");
+
+    // The required marker sits in each field's own block, which is the element
+    // the validation scrolls to.
+    const urlField = url.closest(
+      '[data-field="headerCtaScheduleUrl"]',
+    ) as HTMLElement | null;
+    expect(urlField).not.toBeNull();
+    expect(within(urlField as HTMLElement).getByText("*")).toBeInTheDocument();
+    const labelField = label.closest(
+      '[data-field="headerCtaScheduleLabel"]',
+    ) as HTMLElement | null;
+    expect(labelField).not.toBeNull();
+    expect(
+      within(labelField as HTMLElement).getByText("*"),
+    ).toBeInTheDocument();
+  });
+
+  it("writes the Booking link and Button label into the wizard store", () => {
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("radio", { name: /Schedule a Call/ }));
+    fireEvent.change(screen.getByLabelText(/Booking link/), {
+      target: { value: "https://cal.com/team" },
+    });
+    fireEvent.change(screen.getByLabelText(/Button label/), {
+      target: { value: "Book a review" },
+    });
+
+    expect(step1().headerCta).toMatchObject({
+      mode: "schedule",
+      url: "https://cal.com/team",
+      label: "Book a review",
+    });
+  });
+
+  it("flags the empty Schedule a Call fields red after a failed validation", () => {
+    renderPanel(["headerCtaScheduleUrl", "headerCtaScheduleLabel"]);
+
+    fireEvent.click(screen.getByRole("radio", { name: /Schedule a Call/ }));
+
+    expect(screen.getByLabelText(/Booking link/).className).toContain(
+      "border-red-500",
+    );
+    expect(screen.getByLabelText(/Button label/).className).toContain(
+      "border-red-500",
+    );
+
+    // Filling one clears its own border and leaves the other flagged.
+    fireEvent.change(screen.getByLabelText(/Booking link/), {
+      target: { value: "https://cal.com/team" },
+    });
+
+    expect(screen.getByLabelText(/Booking link/).className).not.toContain(
+      "border-red-500",
+    );
+    expect(screen.getByLabelText(/Button label/).className).toContain(
+      "border-red-500",
+    );
+  });
+
+  it("does not flag Login's own URL for the Schedule a Call fields", () => {
+    renderPanel(["headerCtaScheduleUrl", "headerCtaScheduleLabel"]);
+
+    // Login is the default mode: the Schedule fields are not on screen, and its
+    // own required field is not flagged by the Schedule validation ids.
+    expect(screen.getByLabelText(/Login URL/).className).not.toContain(
+      "border-red-500",
+    );
   });
 });
 

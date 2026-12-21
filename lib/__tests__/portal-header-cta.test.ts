@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   DEFAULT_SCHEDULE_CTA_LABEL,
+  PORTAL_HEADER_CTA_SCHEDULE_FIELDS,
   normalizePortalHeaderCta,
+  portalHeaderCtaIncomplete,
   portalHeaderCtaLabel,
   portalHeaderCtaLink,
+  portalHeaderCtaMissingFields,
+  portalHeaderCtaMissingScheduleFields,
   portalHeaderCtaNeedsLoginUrl,
   resolvePortalHeaderCtaHref,
 } from "../portal-header-cta";
@@ -138,6 +142,87 @@ describe("portalHeaderCtaNeedsLoginUrl", () => {
   it("does not ask Schedule or None for a Login URL", () => {
     expect(portalHeaderCtaNeedsLoginUrl({ mode: "schedule" })).toBe(false);
     expect(portalHeaderCtaNeedsLoginUrl({ mode: "none" })).toBe(false);
+  });
+});
+
+describe("portalHeaderCtaMissingScheduleFields", () => {
+  it("asks Schedule a Call for both the booking link and the button label", () => {
+    expect(portalHeaderCtaMissingScheduleFields({ mode: "schedule" })).toEqual([
+      PORTAL_HEADER_CTA_SCHEDULE_FIELDS.url,
+      PORTAL_HEADER_CTA_SCHEDULE_FIELDS.label,
+    ]);
+  });
+
+  it("flags only the half that is still empty", () => {
+    expect(
+      portalHeaderCtaMissingScheduleFields({
+        mode: "schedule",
+        url: "https://cal.com/team",
+      }),
+    ).toEqual([PORTAL_HEADER_CTA_SCHEDULE_FIELDS.label]);
+    expect(
+      portalHeaderCtaMissingScheduleFields({
+        mode: "schedule",
+        label: "Book a review",
+      }),
+    ).toEqual([PORTAL_HEADER_CTA_SCHEDULE_FIELDS.url]);
+  });
+
+  it("is satisfied once both are filled in", () => {
+    expect(
+      portalHeaderCtaMissingScheduleFields({
+        mode: "schedule",
+        url: "https://cal.com/team",
+        label: "Book a review",
+      }),
+    ).toEqual([]);
+    // Whitespace is not a value.
+    expect(
+      portalHeaderCtaMissingScheduleFields({
+        mode: "schedule",
+        url: "   ",
+        label: "   ",
+      }),
+    ).toHaveLength(2);
+  });
+
+  it("says nothing for Login or None", () => {
+    expect(portalHeaderCtaMissingScheduleFields({ mode: "login" })).toEqual([]);
+    expect(portalHeaderCtaMissingScheduleFields({ mode: "none" })).toEqual([]);
+  });
+});
+
+describe("portalHeaderCtaMissingFields / portalHeaderCtaIncomplete", () => {
+  it("names the Login URL while Login is selected", () => {
+    expect(portalHeaderCtaMissingFields({ mode: "login" })).toEqual([
+      "headerCtaLoginUrl",
+    ]);
+    expect(
+      portalHeaderCtaMissingFields({
+        mode: "login",
+        loginUrl: "https://portal.example.com/auth",
+      }),
+    ).toEqual([]);
+  });
+
+  it("names the Schedule a Call fields while that option is selected", () => {
+    expect(portalHeaderCtaMissingFields({ mode: "schedule" })).toEqual([
+      PORTAL_HEADER_CTA_SCHEDULE_FIELDS.url,
+      PORTAL_HEADER_CTA_SCHEDULE_FIELDS.label,
+    ]);
+    expect(portalHeaderCtaIncomplete({ mode: "schedule" })).toBe(true);
+    expect(
+      portalHeaderCtaIncomplete({
+        mode: "schedule",
+        url: "https://cal.com/team",
+        label: "Book a review",
+      }),
+    ).toBe(false);
+  });
+
+  it("asks None for nothing", () => {
+    expect(portalHeaderCtaMissingFields({ mode: "none" })).toEqual([]);
+    expect(portalHeaderCtaIncomplete({ mode: "none" })).toBe(false);
   });
 });
 

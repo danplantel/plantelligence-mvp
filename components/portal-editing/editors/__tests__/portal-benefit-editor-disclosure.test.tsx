@@ -260,4 +260,34 @@ describe("PortalBenefitEditor — the hub's own disclosure", () => {
       };
     }
   });
+
+  it("refuses to write while the Schedule a Call fields are missing", async () => {
+    const user = userEvent.setup();
+    (stepData.step1 as any).headerCta = {
+      mode: "schedule",
+      url: "https://cal.com/team",
+    };
+    try {
+      render(<PortalBenefitEditor />);
+
+      await user.click(
+        screen.getByRole("button", { name: /Open footer editor/i }),
+      );
+      await user.type(screen.getByLabelText("Disclosure Text"), "!");
+
+      await waitFor(
+        () =>
+          expect(mocks.failSave).toHaveBeenCalledWith(
+            expect.stringContaining("Booking link and Button label"),
+          ),
+        { timeout: 3000 },
+      );
+      expect(mocks.saveBenefit).not.toHaveBeenCalled();
+    } finally {
+      (stepData.step1 as any).headerCta = {
+        mode: "login",
+        loginUrl: "https://portal.test/login",
+      };
+    }
+  });
 });

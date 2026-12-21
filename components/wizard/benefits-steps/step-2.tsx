@@ -586,8 +586,12 @@ export function BenefitsStep2() {
             // Step 2 required fields, in document order, mapped to the editor
             // section + field id they live in.
             const step2Fields = [
-                // Section 1's required Login URL leads the panel.
+                // Section 1's required fields lead the panel: the Login URL while
+                // Login is selected, the booking link and button label while
+                // Schedule a Call is selected.
                 "headerCtaLoginUrl",
+                "headerCtaScheduleUrl",
+                "headerCtaScheduleLabel",
                 "companyLogo",
                 "brandImages.header",
                 "benefitTitle",
@@ -596,6 +600,8 @@ export function BenefitsStep2() {
             ];
             const sectionForField: Record<string, string> = {
                 headerCtaLoginUrl: "headerCta",
+                headerCtaScheduleUrl: "headerCta",
+                headerCtaScheduleLabel: "headerCta",
                 companyLogo: "branding",
                 "brandImages.header": "branding",
                 benefitTitle: "messaging",

@@ -1,6 +1,6 @@
 import React from "react";
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -643,6 +643,33 @@ describe("EditClientPage save bar", () => {
     expect(save).toHaveAttribute("data-status", "Active");
     expect(save).toHaveAttribute("data-valid", "false");
     expect(save).toHaveAttribute("data-saving", "false");
+  });
+
+  it("puts an Open Branding button on the paused incomplete-plan warning", async () => {
+    const user = userEvent.setup();
+    mocks.editClient.clientStatus = "Active";
+    mocks.editClient.isFormValid = vi.fn(() => false);
+
+    renderPage();
+
+    await waitFor(() =>
+      expect(mocks.toastWarning).toHaveBeenCalledWith(
+        "Complete the required fields to save",
+        expect.objectContaining({
+          action: expect.objectContaining({ label: "Open Branding" }),
+        }),
+      ),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Documents" }));
+    expect(screen.getByTestId("tab-content-documents")).toBeInTheDocument();
+
+    const call = mocks.toastWarning.mock.calls.find(
+      ([label]) => label === "Complete the required fields to save",
+    );
+    act(() => call?.[1]?.action?.onClick());
+
+    expect(screen.getByTestId("tab-content-company")).toBeInTheDocument();
   });
 
   it("shows no status at all when the plan can save itself", () => {

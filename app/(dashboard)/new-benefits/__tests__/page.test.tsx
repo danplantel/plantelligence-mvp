@@ -811,6 +811,45 @@ describe("NewBenefitsPage step validation", () => {
     expect(mocks.state.nextStep).not.toHaveBeenCalled();
   });
 
+  it("blocks Step 2 while the Schedule a Call fields are missing", async () => {
+    const user = userEvent.setup();
+    mocks.state.currentStep = 2;
+    mocks.state.stepData = {
+      step1: completeStep2({
+        headerCta: { mode: "schedule", url: "https://cal.com/team" },
+      }),
+    };
+    await renderReady();
+
+    await user.click(screen.getByRole("button", { name: "Wizard Next" }));
+
+    expect(mocks.step2Scroll).toHaveBeenCalledWith(["headerCtaScheduleLabel"]);
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "Complete the required fields to continue",
+      expect.objectContaining({
+        description: expect.stringContaining("booking link"),
+      }),
+    );
+    expect(mocks.state.nextStep).not.toHaveBeenCalled();
+  });
+
+  it("blocks Step 2 when both Schedule a Call fields are empty", async () => {
+    const user = userEvent.setup();
+    mocks.state.currentStep = 2;
+    mocks.state.stepData = {
+      step1: completeStep2({ headerCta: { mode: "schedule" } }),
+    };
+    await renderReady();
+
+    await user.click(screen.getByRole("button", { name: "Wizard Next" }));
+
+    expect(mocks.step2Scroll).toHaveBeenCalledWith([
+      "headerCtaScheduleUrl",
+      "headerCtaScheduleLabel",
+    ]);
+    expect(mocks.state.nextStep).not.toHaveBeenCalled();
+  });
+
   it("does not ask for a Login URL when the header shows None", async () => {
     const user = userEvent.setup();
     mocks.state.currentStep = 2;

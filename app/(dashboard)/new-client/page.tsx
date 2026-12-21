@@ -831,6 +831,21 @@ export default function NewClientPage() {
     </Button>
   ) : null;
 
+  /**
+   * Where the advisor clears an autosave hold. The warning toast carries it as
+   * a button: a name clash asks the wizard to resolve it (the existing "Save
+   * draft" path), and a missing company name goes back to Step 1 where it lives.
+   */
+  const autosavePauseAction: { label: string; onClick: () => void } | undefined =
+    autosaveNameConflict
+      ? { label: "Save draft", onClick: () => void handleResolveNameClash() }
+      : !(
+            stepData.companyBasics?.companyName?.trim() ||
+            stepData.companyBasics?.planType?.trim()
+          ) && currentStep !== 1
+        ? { label: "Go to Step 1", onClick: () => goToStep(1) }
+        : undefined;
+
   // The same status mapping Edit Client uses, so the toast means the same thing
   // in both flows. The paused label stays generic; the specific reason rides in
   // the toast description.
@@ -838,8 +853,14 @@ export default function NewClientPage() {
     status: SaveStatus;
     label: string;
     title?: string;
+    action?: { label: string; onClick: () => void };
   } = autosavePauseReason
-    ? { status: "paused", label: "Not saved yet", title: autosavePauseReason }
+    ? {
+        status: "paused",
+        label: "Not saved yet",
+        title: autosavePauseReason,
+        action: autosavePauseAction,
+      }
     : autosaveFailed
       ? {
           status: "error",
@@ -915,6 +936,7 @@ export default function NewClientPage() {
             status={autosaveStatus.status}
             label={autosaveStatus.label}
             title={autosaveStatus.title}
+            action={autosaveStatus.action}
           />
 
           <NewClientWizard

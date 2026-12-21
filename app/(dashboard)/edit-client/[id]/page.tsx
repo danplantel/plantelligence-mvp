@@ -4067,24 +4067,6 @@ export default function EditClientPage() {
     save: autosavePlan,
   });
 
-  /**
-   * What this page is doing with the draft, so the advisor never has to wonder
-   * whether their edit was kept. Reported as a toast so the header's action
-   * cluster keeps its spacing; the footer bar keeps only Cancel/Save actions.
-   */
-  const autosaveStatus: { status: SaveStatus; label: string } =
-    isUploadingBrandImages
-      ? { status: "saving", label: "Uploading image…" }
-      : autosavePauseReason
-        ? { status: "paused", label: autosavePauseReason }
-        : autosaveFailed
-          ? { status: "error", label: "Couldn’t save — your changes are kept" }
-          : saving
-            ? { status: "saving", label: "Saving…" }
-            : hasUnsavedChanges
-              ? { status: "pending", label: "Saving automatically…" }
-              : { status: "saved", label: "All changes saved" };
-
   const headlineRef = useRef<HTMLInputElement>(null);
   const bodyTextRef = useRef<HTMLTextAreaElement>(null);
 
@@ -4153,6 +4135,54 @@ export default function EditClientPage() {
   const step1ColorFields = step1MissingFields.filter(
     (f) => f === "primaryColor" || f === "secondaryColor",
   );
+
+  /**
+   * Where the advisor clears an autosave hold. The warning toast carries it as
+   * a button so a paused save is one click away from the tab that blocked it.
+   */
+  const autosavePauseAction: { label: string; onClick: () => void } | undefined =
+    pendingDocumentUploads > 0
+      ? { label: "Open Documents", onClick: () => setActiveTab("documents") }
+      : disclaimerEdited
+        ? { label: "Open Disclosures", onClick: () => setActiveTab("disclaimers") }
+        : urlRenamePending
+          ? { label: "Open Branding", onClick: () => setActiveTab("company") }
+          : clientStatus === "Active" && !isFormValid()
+            ? {
+                label: "Open Branding",
+                onClick: () => {
+                  setActiveTab("company");
+                  if (step1MissingFields[0]) {
+                    setStep1ScrollTarget(step1MissingFields[0]);
+                  }
+                },
+              }
+            : undefined;
+
+  /**
+   * What this page is doing with the draft, so the advisor never has to wonder
+   * whether their edit was kept. Reported as a toast so the header's action
+   * cluster keeps its spacing; the footer bar keeps only Cancel/Save actions.
+   */
+  const autosaveStatus: {
+    status: SaveStatus;
+    label: string;
+    action?: { label: string; onClick: () => void };
+  } = isUploadingBrandImages
+    ? { status: "saving", label: "Uploading image…" }
+    : autosavePauseReason
+      ? {
+          status: "paused",
+          label: autosavePauseReason,
+          action: autosavePauseAction,
+        }
+      : autosaveFailed
+        ? { status: "error", label: "Couldn’t save — your changes are kept" }
+        : saving
+          ? { status: "saving", label: "Saving…" }
+          : hasUnsavedChanges
+            ? { status: "pending", label: "Saving automatically…" }
+            : { status: "saved", label: "All changes saved" };
 
   // Scroll the page to the requested Step 1 field (switching to the Company tab
   // first so it is mounted). Uses the nearest scrollable ancestor — the
@@ -4543,6 +4573,10 @@ export default function EditClientPage() {
       toast.error("Confirm your document uploads before saving.", {
         description:
           "Please check the \u201cI confirm these documents are accurate, authorized for use, and ready to publish to this Benefits Hub.\u201d checkbox in the Documents tab, then add the documents before saving.",
+        action: {
+          label: "Open Documents",
+          onClick: () => setActiveTab("documents"),
+        },
       });
       return;
     }
@@ -4597,6 +4631,10 @@ export default function EditClientPage() {
       toast.error("Confirm your document uploads before saving.", {
         description:
           "Please check the \u201cI confirm these documents are accurate, authorized for use, and ready to publish to this Benefits Hub.\u201d checkbox in the Documents tab, then add the documents before saving.",
+        action: {
+          label: "Open Documents",
+          onClick: () => setActiveTab("documents"),
+        },
       });
       return;
     }
@@ -6069,6 +6107,7 @@ export default function EditClientPage() {
           <SaveStatusToast
             status={autosaveStatus.status}
             label={autosaveStatus.label}
+            action={autosaveStatus.action}
           />
           <Button
             variant="outline"

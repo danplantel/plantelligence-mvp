@@ -574,6 +574,62 @@ describe("BenefitEditPage autosave", () => {
     ).toBeInTheDocument();
   });
 
+  it("puts an Open Preview button on the paused Portal Header Login URL warning", async () => {
+    mocks.state.stepData.step1.headerCta = { mode: "login" };
+    await renderReady();
+
+    await waitFor(() =>
+      expect(mocks.toastWarning).toHaveBeenCalledWith(
+        "Add the Portal Header Login URL to save",
+        expect.objectContaining({
+          action: expect.objectContaining({ label: "Open Preview" }),
+        }),
+      ),
+    );
+
+    const openEditor = vi.fn();
+    window.addEventListener("openBenefitsEditor", openEditor);
+
+    // Pressing the toast's button lands on the Preview tab, where the panel is.
+    const call = mocks.toastWarning.mock.calls.find(
+      ([label]) => label === "Add the Portal Header Login URL to save",
+    );
+    act(() => call?.[1]?.action?.onClick());
+
+    expect(screen.getByTestId("preview-section")).toBeInTheDocument();
+    // ...and asks that panel to open at the field that is holding the save, on
+    // the same event the preview's own edit pencils dispatch. Deferred a tick so
+    // the Preview tab (which owns the listener) is mounted first.
+    await waitFor(() =>
+      expect(openEditor).toHaveBeenCalledWith(
+        expect.objectContaining({
+          detail: { sectionId: "headerCta", fieldId: "headerCtaLoginUrl" },
+        }),
+      ),
+    );
+    window.removeEventListener("openBenefitsEditor", openEditor);
+  });
+
+  it("puts an Open Branding button on the paused Glance Card warning", async () => {
+    const user = userEvent.setup();
+    mocks.state.stepData.step1.landingCardBody = "";
+    await renderReady();
+
+    // Leave Branding so the button has somewhere to navigate back to.
+    await user.click(screen.getByRole("tab", { name: "Contacts" }));
+    expect(
+      screen.getByTestId("step1").closest("[aria-hidden='true']"),
+    ).not.toBeNull();
+
+    const call = mocks.toastWarning.mock.calls.find(
+      ([label]) => label === "Add your Glance Card image and body text to save",
+    );
+    expect(call?.[1]?.action?.label).toBe("Open Branding");
+    act(() => call?.[1]?.action?.onClick());
+
+    expect(screen.getByTestId("step1").closest("[aria-hidden='true']")).toBeNull();
+  });
+
   it("explains the missing Portal Header Login URL instead of writing", async () => {
     const user = userEvent.setup();
     mocks.state.stepData.step1.headerCta = { mode: "login" };
@@ -586,6 +642,96 @@ describe("BenefitEditPage autosave", () => {
       "Login URL is required",
       expect.objectContaining({
         description: expect.stringContaining("Section 1"),
+        action: expect.objectContaining({ label: "Open Preview" }),
+      }),
+    );
+  });
+
+  it("pauses the automatic save while the Schedule a Call fields are missing", async () => {
+    mocks.state.stepData.step1.headerCta = { mode: "schedule" };
+    await renderReady();
+
+    await waitFor(() =>
+      expect(mocks.toastWarning).toHaveBeenCalledWith(
+        "Add the Portal Header Booking Link and Button Label to save",
+        expect.objectContaining({ duration: Infinity }),
+      ),
+    );
+    expect(
+      screen.getByRole("button", { name: /Save changes/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("puts an Open Preview button on the paused Schedule a Call warning", async () => {
+    mocks.state.stepData.step1.headerCta = { mode: "schedule" };
+    await renderReady();
+
+    await waitFor(() =>
+      expect(mocks.toastWarning).toHaveBeenCalledWith(
+        "Add the Portal Header Booking Link and Button Label to save",
+        expect.objectContaining({
+          action: expect.objectContaining({ label: "Open Preview" }),
+        }),
+      ),
+    );
+
+    const openEditor = vi.fn();
+    window.addEventListener("openBenefitsEditor", openEditor);
+
+    const call = mocks.toastWarning.mock.calls.find(
+      ([label]) =>
+        label === "Add the Portal Header Booking Link and Button Label to save",
+    );
+    act(() => call?.[1]?.action?.onClick());
+
+    expect(screen.getByTestId("preview-section")).toBeInTheDocument();
+    // The panel is asked for the FIRST field the booking button is missing.
+    await waitFor(() =>
+      expect(openEditor).toHaveBeenCalledWith(
+        expect.objectContaining({
+          detail: {
+            sectionId: "headerCta",
+            fieldId: "headerCtaScheduleUrl",
+          },
+        }),
+      ),
+    );
+    window.removeEventListener("openBenefitsEditor", openEditor);
+  });
+
+  it("asks for the one Schedule a Call field that is still empty", async () => {
+    const user = userEvent.setup();
+    mocks.state.stepData.step1.headerCta = {
+      mode: "schedule",
+      url: "https://cal.com/team",
+    };
+    await renderReady();
+
+    await user.click(screen.getByRole("button", { name: /Save changes/ }));
+
+    expect(mocks.saveBenefit).not.toHaveBeenCalled();
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "Button label is required",
+      expect.objectContaining({
+        description: expect.stringContaining("Section 1"),
+        action: expect.objectContaining({ label: "Open Preview" }),
+      }),
+    );
+  });
+
+  it("explains the missing Schedule a Call fields instead of writing", async () => {
+    const user = userEvent.setup();
+    mocks.state.stepData.step1.headerCta = { mode: "schedule" };
+    await renderReady();
+
+    await user.click(screen.getByRole("button", { name: /Save changes/ }));
+
+    expect(mocks.saveBenefit).not.toHaveBeenCalled();
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "Booking link and Button label are required",
+      expect.objectContaining({
+        description: expect.stringContaining("Section 1"),
+        action: expect.objectContaining({ label: "Open Preview" }),
       }),
     );
   });
@@ -602,6 +748,7 @@ describe("BenefitEditPage autosave", () => {
       "Your Benefits at a Glance Card is required",
       expect.objectContaining({
         description: expect.stringContaining("image"),
+        action: expect.objectContaining({ label: "Open Branding" }),
       }),
     );
   });
