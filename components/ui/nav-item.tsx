@@ -1,6 +1,7 @@
 "use client";
 
 import { usePathname, useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { Icons } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import type { NavItem } from "@/types";
@@ -15,10 +16,6 @@ import {
 interface NavItemProps {
   item: NavItem;
   isOpen: boolean;
-  /** Reserved for future use — always null now that navigation is immediate */
-  pendingHref: string | null;
-  /** Shared navigate function from DashboardNav */
-  onNavigate: (href: string) => void;
   onHover?: () => void;
   onLeave?: () => void;
 }
@@ -43,10 +40,17 @@ function hrefMatches(
   return href === pathname;
 }
 
+/**
+ * A row without a real destination must not jump the page to `#`.
+ * Every catalogue entry carries an href, so this only guards odd data.
+ */
+function realHref(href: string | undefined): string | null {
+  return href && href !== "#" ? href : null;
+}
+
 export function NavItemComponent({
   item,
   isOpen,
-  onNavigate,
   onHover,
   onLeave,
 }: NavItemProps) {
@@ -79,11 +83,6 @@ export function NavItemComponent({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleNavigate = (href: string) => {
-    if (href === "#") return;
-    onNavigate(href);
-  };
-
   return (
     <div className="space-y-1">
       {item.items ? (
@@ -91,6 +90,7 @@ export function NavItemComponent({
         isOpen ? (
           // Expanded sidebar: normal toggle behavior
           <button
+            type="button"
             onMouseEnter={onHover}
             onMouseLeave={onLeave}
             onClick={() => setIsExpanded(!isExpanded)}
@@ -124,6 +124,9 @@ export function NavItemComponent({
           <Popover open={isPopoverOpen} onOpenChange={setIsPopoverOpen}>
             <PopoverTrigger asChild>
               <button
+                type="button"
+                aria-label={item.title}
+                title={item.title}
                 onMouseEnter={onHover}
                 onMouseLeave={onLeave}
                 className={cn(
@@ -150,14 +153,19 @@ export function NavItemComponent({
                     subItem.icon && Icons[subItem.icon]
                       ? Icons[subItem.icon]
                       : null;
-                  const isSubActive = hrefMatches(subItem.href, pathname, search);
+                  const isSubActive = hrefMatches(
+                    subItem.href,
+                    pathname,
+                    search,
+                  );
 
                   return (
-                    <button
-                      key={subIndex}
+                    <Link
+                      key={subItem.href ?? subIndex}
+                      href={subItem.href ?? "#"}
                       data-nav-href={subItem.href}
-                      onClick={() => {
-                        handleNavigate(subItem.href ?? "#");
+                      onClick={(event) => {
+                        if (!realHref(subItem.href)) event.preventDefault();
                         // Close the popup once the user navigates to a child route
                         setIsPopoverOpen(false);
                       }}
@@ -170,7 +178,7 @@ export function NavItemComponent({
                     >
                       {SubIcon && <SubIcon className="w-4 h-4" />}
                       <span className="text-sm">{subItem.title}</span>
-                    </button>
+                    </Link>
                   );
                 })}
               </div>
@@ -178,12 +186,21 @@ export function NavItemComponent({
           </Popover>
         )
       ) : (
-        // Leaf items: navigate immediately via onNavigate
-        <button
+        // Leaf items: a real anchor, not a button with router.push. The browser
+        // follows the href itself, so one click always navigates — even if the
+        // client router is busy (Next falls back to a full page load) — and
+        // middle/ctrl-click keeps working. `data-nav-href` lets the unsaved
+        // changes guard intercept the same click when a form is dirty.
+        <Link
+          href={item.href ?? "#"}
           onMouseEnter={onHover}
           onMouseLeave={onLeave}
           data-nav-href={item.href}
-          onClick={() => handleNavigate(item.href ?? "#")}
+          onClick={(event) => {
+            if (!realHref(item.href)) event.preventDefault();
+          }}
+          aria-label={!isOpen ? item.title : undefined}
+          title={!isOpen ? item.title : undefined}
           className={cn(
             "w-full text-left py-2 rounded-md transition-colors duration-200 xl:py-3",
             isOpen ? "px-2 xl:px-4" : "px-0 flex justify-center",
@@ -194,11 +211,14 @@ export function NavItemComponent({
         >
           <div className={cn("flex items-center", !isOpen && "justify-center")}>
             <Icon
-              className={cn("size-5 shrink-0 xl:size-6", isOpen && "mr-2 xl:mr-3")}
+              className={cn(
+                "size-5 shrink-0 xl:size-6",
+                isOpen && "mr-2 xl:mr-3",
+              )}
             />
             {isOpen && <span className="truncate text-sm">{item.title}</span>}
           </div>
-        </button>
+        </Link>
       )}
 
       {/* Submenu */}
@@ -217,14 +237,19 @@ export function NavItemComponent({
                   subItem.icon && Icons[subItem.icon]
                     ? Icons[subItem.icon]
                     : null;
-                const isSubActive = hrefMatches(subItem.href, pathname, search);
+                const isSubActive = hrefMatches(
+                  subItem.href,
+                  pathname,
+                  search,
+                );
 
                 return (
-                  <button
-                    key={subIndex}
+                  <Link
+                    key={subItem.href ?? subIndex}
+                    href={subItem.href ?? "#"}
                     data-nav-href={subItem.href}
-                    onClick={() => {
-                      handleNavigate(subItem.href ?? "#");
+                    onClick={(event) => {
+                      if (!realHref(subItem.href)) event.preventDefault();
                       // Collapse the expanded submenu once the user navigates to a
                       // child route.
                       setIsExpanded(false);
@@ -242,7 +267,7 @@ export function NavItemComponent({
                       )}
                       <span className="truncate text-sm">{subItem.title}</span>
                     </div>
-                  </button>
+                  </Link>
                 );
               })}
             </div>

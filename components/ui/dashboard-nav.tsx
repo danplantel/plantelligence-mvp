@@ -1,7 +1,6 @@
 "use client";
 
-import { memo, Suspense, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { memo, Suspense } from "react";
 import type { NavItem } from "@/types";
 import { NavItemComponent } from "./nav-item";
 
@@ -10,6 +9,18 @@ interface DashboardNavProps {
   isOpen: boolean;
 }
 
+/**
+ * The sidebar's list of destinations.
+ *
+ * Each row renders a real `<Link>` (see `NavItemComponent`), so navigation is
+ * the browser's own anchor follow with Next's client router layered on top —
+ * not a `router.push()` from an `onClick`. That matters on deployed builds:
+ * a push issued from a button is dropped outright if the client router is
+ * mid-transition or its RSC request fails, while an anchor still navigates
+ * (Next falls back to a hard navigation) so a single click always lands.
+ * There is also no eager `router.prefetch` sweep any more: `<Link>` prefetches
+ * its own destination when it scrolls into view.
+ */
 export const DashboardNav = memo(function DashboardNav({
   items,
   isOpen,
@@ -18,41 +29,14 @@ export const DashboardNav = memo(function DashboardNav({
     return null;
   }
 
-  return <NavList items={items} isOpen={isOpen} />;
-});
-
-function NavList({ items, isOpen }: { items: NavItem[]; isOpen: boolean }) {
-  const router = useRouter();
-
-  // Eagerly prefetch all nav routes on mount — works in both dev and production
-  useEffect(() => {
-    items.forEach((item) => {
-      if (item.href) router.prefetch(item.href);
-      item.items?.forEach((subItem) => {
-        if (subItem.href) router.prefetch(subItem.href);
-      });
-    });
-  }, [items, router]);
-
-  // Navigate immediately — no useTransition so the page changes right away.
-  // The loading.tsx skeleton shows instantly while the new page loads.
-  const navigate = (href: string) => {
-    router.push(href);
-  };
-
   return (
     <nav className="space-y-2">
       {items.map((item, index) => (
         // Suspense required because NavItemComponent uses useSearchParams()
-        <Suspense key={index} fallback={null}>
-          <NavItemComponent
-            item={item}
-            isOpen={isOpen}
-            pendingHref={null}
-            onNavigate={navigate}
-          />
+        <Suspense key={item.href ?? item.title ?? index} fallback={null}>
+          <NavItemComponent item={item} isOpen={isOpen} />
         </Suspense>
       ))}
     </nav>
   );
-}
+});

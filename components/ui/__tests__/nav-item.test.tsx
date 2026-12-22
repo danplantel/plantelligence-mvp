@@ -1,0 +1,95 @@
+import React from "react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  pathname: "/dashboard",
+  search: "",
+}));
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => mocks.pathname,
+  useSearchParams: () => new URLSearchParams(mocks.search),
+}));
+
+vi.mock("next/link", () => ({
+  default: ({ href, children, prefetch: _prefetch, ...rest }: any) => (
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
+import { NavItemComponent } from "../nav-item";
+
+beforeEach(() => {
+  mocks.pathname = "/dashboard";
+  mocks.search = "";
+});
+
+describe("NavItemComponent", () => {
+  it("renders a leaf destination as a real anchor with its href", () => {
+    render(
+      <NavItemComponent item={{ title: "Benefits", href: "/benefits" }} isOpen />,
+    );
+
+    const link = screen.getByRole("link", { name: "Benefits" });
+    expect(link).toHaveAttribute("href", "/benefits");
+    // The unsaved-changes guard keys off data-nav-href for sidebar rows.
+    expect(link).toHaveAttribute("data-nav-href", "/benefits");
+  });
+
+  it("keeps an accessible name on the collapsed rail's icon-only link", () => {
+    render(
+      <NavItemComponent
+        item={{ title: "Benefits", href: "/benefits" }}
+        isOpen={false}
+      />,
+    );
+
+    const link = screen.getByRole("link", { name: "Benefits" });
+    expect(link).toHaveAttribute("href", "/benefits");
+  });
+
+  it("expands a group to reveal its children as links", async () => {
+    const user = userEvent.setup();
+    render(
+      <NavItemComponent
+        item={{
+          title: "Plans",
+          href: "/clients",
+          items: [
+            { title: "View Plans", href: "/clients" },
+            { title: "Create Plan", href: "/new-client" },
+          ],
+        }}
+        isOpen
+      />,
+    );
+
+    // The parent stays a toggle, not a destination.
+    expect(screen.getByRole("button", { name: /Plans/ })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Plans/ }));
+
+    expect(screen.getByRole("link", { name: "View Plans" })).toHaveAttribute(
+      "href",
+      "/clients",
+    );
+    expect(screen.getByRole("link", { name: "Create Plan" })).toHaveAttribute(
+      "href",
+      "/new-client",
+    );
+  });
+
+  it("never navigates a placeholder '#' destination", () => {
+    render(
+      <NavItemComponent item={{ title: "Placeholder", href: "#" }} isOpen />,
+    );
+
+    const link = screen.getByRole("link", { name: "Placeholder" });
+    expect(fireEvent.click(link)).toBe(false);
+  });
+});

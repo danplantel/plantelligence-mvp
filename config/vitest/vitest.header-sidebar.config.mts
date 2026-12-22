@@ -24,6 +24,8 @@ const headerSidebarTests = [
   // The bell's feed, folded by message type (Team / Meetings / Documents)
   "components/layout/__tests__/notifications-menu.test.tsx",
   "components/layout/__tests__/sidebar.test.tsx",
+  // Sidebar destinations are real anchors (not router.push buttons)
+  "components/ui/__tests__/nav-item.test.tsx",
   // Route-level chrome selection and the onboarding → dashboard hook-order fix
   "components/layout/__tests__/layout-client.test.tsx",
 ];
