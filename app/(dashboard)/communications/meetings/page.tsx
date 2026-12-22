@@ -41,6 +41,7 @@ import {
   Edit,
   Copy,
   FileText,
+  FileImage,
   Languages,
   Trash2,
   UserPlus,
@@ -100,6 +101,7 @@ import { resolveRsvpUrl } from "@/lib/meetings/meeting-schedule-shared";
 import { PlanChangeLoadingDialog } from "@/components/ui/plan-change-loading-dialog";
 import { ScaledPreviewFrame } from "@/components/ui/scaled-preview-frame";
 import { ShareMeetingDialog } from "@/components/share/share-meeting-dialog";
+import MarketingAssetModal from "@/components/pages/marketing/marketing-asset-modal";
 
 interface Meeting {
   id: string;
@@ -647,6 +649,14 @@ export default function MeetingsPage() {
   const [postSaveDialogOpen, setPostSaveDialogOpen] = useState(false);
   /** Meeting whose "Share Meeting & Resources" dialog is open, if any. */
   const [shareMeetingId, setShareMeetingId] = useState<string | null>(null);
+  /** True while the Create Flyer modal (the Marketing page's workflow) is open. */
+  const [flyerModalOpen, setFlyerModalOpen] = useState(false);
+  /** Meeting whose card's Flyer button opened the modal, if any. */
+  const [flyerMeeting, setFlyerMeeting] = useState<Meeting | null>(null);
+  /** Existing flyer being previewed from the modal's chooser, if any. */
+  const [flyerPreviewAsset, setFlyerPreviewAsset] = useState<any>(null);
+  /** Existing flyer being edited from the modal's chooser, if any. */
+  const [flyerEditingAsset, setFlyerEditingAsset] = useState<any>(null);
   /** Id of the meeting just created, so the success dialog can offer Share. */
   const [createdMeetingId, setCreatedMeetingId] = useState<string | null>(null);
   /**
@@ -692,6 +702,30 @@ export default function MeetingsPage() {
     );
     return typeof custom?.title === "string" ? custom.title.trim() : "";
   }, [planBenefitsData]);
+  /**
+   * Flyers already made for the selected plan — the card's Flyer button shows
+   * how many exist for that meeting before the advisor starts another one.
+   */
+  const { data: marketingFlyersData, mutate: refreshMarketingFlyers } = useSWR(
+    selectedPlan ? `/api/marketing/assets?clientId=${selectedPlan}&type=flyer` : null,
+    jsonFetcher,
+    { revalidateOnFocus: false },
+  );
+  const flyerCountByMeetingId = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const rows: any[] = Array.isArray(marketingFlyersData?.data)
+      ? marketingFlyersData.data
+      : [];
+    for (const asset of rows) {
+      if (asset?.type && asset.type !== "flyer") continue;
+      const ids = asset?.data?.meetingIds;
+      if (!Array.isArray(ids)) continue;
+      for (const id of new Set(ids)) {
+        if (typeof id === "string" && id) counts[id] = (counts[id] || 0) + 1;
+      }
+    }
+    return counts;
+  }, [marketingFlyersData]);
   // Loading dialog shown while the newly selected plan's data is loading.
   const [isPlanLoading, setIsPlanLoading] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
@@ -1400,9 +1434,9 @@ export default function MeetingsPage() {
    * were missing from it while the calendar showed them all. Both views now
    * resolve the plan the same way.
    */
-  const selectedPlanCompanyName = (
-    clients.find((c) => c.id === selectedPlan)?.companyName || ""
-  ).toLowerCase();
+  const selectedPlanDisplayName =
+    clients.find((c) => c.id === selectedPlan)?.companyName || "";
+  const selectedPlanCompanyName = selectedPlanDisplayName.toLowerCase();
   const matchesClientFilter = (m: Meeting) => {
     if (clientFilter === "all") return true;
     const filterName = clientFilter.toLowerCase();
@@ -1539,7 +1573,7 @@ export default function MeetingsPage() {
                           <Button onClick={() => { resetMeetingForm(); setMeetingModalOpen(true); }} className="gap-2 mt-5"><Plus className="h-4 w-4" />Add Meeting</Button>
                         </div>
                       )
-                    ) : sortedMeetings.map((meeting) => { const FormatIcon = formatIcons[meeting.format as keyof typeof formatIcons]; const meetingDate = formatScheduleDayKey(toScheduleDayKey(meeting.date)); const sc: Record<string, string> = { Upcoming: "bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-200 border-blue-200 dark:border-blue-700/50", Past: "bg-gray-100 dark:bg-gray-800/50 text-gray-700 dark:text-gray-100 border-gray-200 dark:border-gray-700/50", Draft: "bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-200 border-amber-200 dark:border-amber-700/50" }; const ds = meetingStatusLabel(meeting); return (
+                    ) : sortedMeetings.map((meeting) => { const FormatIcon = formatIcons[meeting.format as keyof typeof formatIcons]; const meetingDate = formatScheduleDayKey(toScheduleDayKey(meeting.date)); const sc: Record<string, string> = { Upcoming: "bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-200 border-blue-200 dark:border-blue-700/50", Past: "bg-gray-100 dark:bg-gray-800/50 text-gray-700 dark:text-gray-100 border-gray-200 dark:border-gray-700/50", Draft: "bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-200 border-amber-200 dark:border-amber-700/50" }; const ds = meetingStatusLabel(meeting); const flyerCount = flyerCountByMeetingId[meeting.id] || 0; return (
                       <div
                         key={meeting.id}
                         data-testid={`meeting-card-${meeting.id}`}
@@ -1549,17 +1583,32 @@ export default function MeetingsPage() {
                       >
                         {deletingMeetingId === meeting.id && <div className="absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-background/40"><div className="flex items-center gap-2 rounded-lg border border-border/60 bg-card px-3 py-2 shadow-sm"><RefreshCw className="h-4 w-4 animate-spin text-muted-foreground" /><span className="text-xs font-medium text-muted-foreground">Deleting...</span></div></div>}
                         <div className="mb-3 min-w-0">
-                          <div className="mb-3 flex flex-wrap items-center gap-1.5">
-                            <Badge className={`shrink-0 border px-1.5 py-px text-[10px] leading-tight hover:bg-transparent ${sc[ds] || sc.Upcoming}`}>{ds}</Badge>
-                            {meeting.benefitsCategory && (
-                              <span className="shrink-0 rounded border border-border/40 px-1.5 py-px text-[10px] font-medium leading-tight text-muted-foreground/70">
-                                {meeting.benefitsCategory === "Other" &&
-                                meeting.customBenefitsCategory
-                                  ? meeting.customBenefitsCategory
-                                  : meeting.benefitsCategory}
-                              </span>
-                            )}
-                            {meeting.language && <span className={`shrink-0 rounded border px-1.5 py-px text-[10px] font-semibold leading-tight ${meeting.language === "Spanish" ? "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-700/50 dark:bg-amber-900/30 dark:text-amber-200" : "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-700/50 dark:bg-sky-900/30 dark:text-sky-200"}`}>{meeting.language === "Spanish" ? "ES" : "EN"}</span>}
+                          {/* Status / Benefit / Language labels on the left, Edit on the
+                              right of the same row so it sits at the card's top corner. */}
+                          <div className="mb-2 flex items-start justify-between gap-2">
+                            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                              <Badge className={`shrink-0 border px-1.5 py-px text-[10px] leading-tight hover:bg-transparent ${sc[ds] || sc.Upcoming}`}>{ds}</Badge>
+                              {meeting.benefitsCategory && (
+                                <span className="shrink-0 rounded border border-border/40 px-1.5 py-px text-[10px] font-medium leading-tight text-muted-foreground/70">
+                                  {meeting.benefitsCategory === "Other" &&
+                                  meeting.customBenefitsCategory
+                                    ? meeting.customBenefitsCategory
+                                    : meeting.benefitsCategory}
+                                </span>
+                              )}
+                              {meeting.language && <span className={`shrink-0 rounded border px-1.5 py-px text-[10px] font-semibold leading-tight ${meeting.language === "Spanish" ? "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-700/50 dark:bg-amber-900/30 dark:text-amber-200" : "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-700/50 dark:bg-sky-900/30 dark:text-sky-200"}`}>{meeting.language === "Spanish" ? "ES" : "EN"}</span>}
+                            </div>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              aria-label="Edit"
+                              title="Edit meeting"
+                              onClick={() => handleEditMeeting(meeting)}
+                              className="-mr-2 -mt-1 h-6 shrink-0 gap-1 px-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                            >
+                              <Edit className="h-3.5 w-3.5" />Edit
+                            </Button>
                           </div>
                           <h4 className="truncate text-sm font-semibold leading-tight">{meeting.meeting}</h4>
 
@@ -1609,16 +1658,26 @@ export default function MeetingsPage() {
                           </MeetingFact>
                         </div>
 
-                        {/* The four card actions, always on the card — no kebab menu to
+                        {/* The card actions, always on the card — no kebab menu to
                             open first. Labels stay visible (not icon-only) so the row
                             reads at a glance, and `aria-label` keeps the accessible
-                            name the same as the dropdown items had. */}
+                            name the same as the dropdown items had. Edit lives on the
+                            card's top row; Flyer starts the Marketing page's Create
+                            Flyer workflow without leaving Meetings. */}
                         <div className="mt-3 flex items-center gap-1 border-t border-border/50 pt-2.5">
                           <Button type="button" variant="ghost" size="sm" aria-label="Share" title="Share meeting" onClick={() => setShareMeetingId(meeting.id)} className="h-7 flex-1 gap-1.5 px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground">
                             <Share2 className="h-3.5 w-3.5" />Share
                           </Button>
-                          <Button type="button" variant="ghost" size="sm" aria-label="Edit" title="Edit meeting" onClick={() => handleEditMeeting(meeting)} className="h-7 flex-1 gap-1.5 px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground">
-                            <Edit className="h-3.5 w-3.5" />Edit
+                          <Button type="button" variant="ghost" size="sm" aria-label="Flyer" title={flyerCount > 0 ? `${flyerCount} flyer${flyerCount === 1 ? "" : "s"} already made for this meeting` : "Create flyer"} onClick={() => { setFlyerEditingAsset(null); setFlyerPreviewAsset(null); setFlyerMeeting(meeting); setFlyerModalOpen(true); }} className="h-7 flex-1 gap-1.5 px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground">
+                            <FileImage className="h-3.5 w-3.5" />Flyer
+                            {flyerCount > 0 && (
+                              <span
+                                data-testid={`flyer-count-${meeting.id}`}
+                                className="ml-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-muted px-1 text-[10px] font-semibold leading-none text-muted-foreground"
+                              >
+                                {flyerCount}
+                              </span>
+                            )}
                           </Button>
                           <Button type="button" variant="ghost" size="sm" aria-label="Duplicate" title="Duplicate meeting" onClick={() => handleDuplicateMeeting(meeting)} className="h-7 flex-1 gap-1.5 px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground">
                             <Copy className="h-3.5 w-3.5" />Duplicate
@@ -2510,6 +2569,43 @@ export default function MeetingsPage() {
         }}
         meetingId={shareMeetingId}
       />
+
+      {/* Create Flyer — the same MarketingAssetModal workflow as Communications >
+          Marketing, hosted here so the advisor stays on the Meetings page. The
+          card's meeting pre-fills the Meeting Based picker and the Topical
+          category. */}
+      {selectedPlan && (
+        <MarketingAssetModal
+          open={flyerModalOpen}
+          onOpenChange={(open) => {
+            setFlyerModalOpen(open);
+            if (!open) {
+              setFlyerMeeting(null);
+              setFlyerPreviewAsset(null);
+              setFlyerEditingAsset(null);
+            }
+          }}
+          assetType="flyer"
+          planName={selectedPlanDisplayName}
+          planId={selectedPlan}
+          initialMeeting={flyerMeeting}
+          editingAsset={flyerEditingAsset || flyerPreviewAsset}
+          previewOnly={!!flyerPreviewAsset}
+          onEditFromPreview={() => {
+            setFlyerEditingAsset(flyerPreviewAsset);
+            setFlyerPreviewAsset(null);
+          }}
+          onViewMeetingFlyer={(asset) => {
+            setFlyerEditingAsset(null);
+            setFlyerPreviewAsset(asset);
+          }}
+          onEditMeetingFlyer={(asset) => {
+            setFlyerEditingAsset(asset);
+            setFlyerPreviewAsset(null);
+          }}
+          onSave={() => { void refreshMarketingFlyers(); }}
+        />
+      )}
 
       {/* Loading dialog shown while the selected plan's data is loading */}
       <PlanChangeLoadingDialog open={isPlanLoading} />

@@ -151,6 +151,24 @@ interface MarketingAssetModalProps {
   initialFlyerStep?: number;
   /** When editing an existing portal-notice (top banner), skip the element picker */
   initialPortalElement?: PortalNoticeElement | null;
+  /**
+   * Meeting a Meetings-page card is creating this flyer from.
+   *
+   * Meeting Based flyers start with this meeting ticked on the picker step and
+   * Topical flyers start with its benefit category pre-selected. Ignored while
+   * editing an existing asset.
+   */
+  initialMeeting?: Meeting | null;
+  /**
+   * When a Meetings card's Flyer button asks for a meeting that already has
+   * saved flyers, the modal first offers to open one of them. The host owns
+   * `editingAsset` / `previewOnly`, so these callbacks are how the chooser's
+   * View and Edit actions hand the chosen asset back.
+   */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  onViewMeetingFlyer?: (asset: any) => void;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  onEditMeetingFlyer?: (asset: any) => void;
   /** When editing an existing asset, pass its full data to pre-populate the form */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   editingAsset?: any;
@@ -182,6 +200,7 @@ interface Meeting {
   timezone?: string;
   duration: string;
   format: string;
+  status?: string | null;
   platform?: string;
   meetingLink?: string;
   benefitsCategory?: string | null;
@@ -203,6 +222,26 @@ function formatMeetingTime12h(value: string): string {
   const ampm = h >= 12 ? "PM" : "AM";
   const h12 = h === 0 ? 12 : h > 12 ? h - 12 : h;
   return `${h12}:${m.toString().padStart(2, "0")} ${ampm}`;
+}
+
+/**
+ * The Topical flow's "Select a benefit category" option a meeting maps to.
+ *
+ * The select only offers the standard categories, so the Custom hub (stored as
+ * "Custom" or "Other") lands on "Other" rather than leaving the picker blank.
+ */
+function meetingCategoryOption(meeting: Meeting): string {
+  const raw = (meeting.benefitsCategory || "").trim();
+  if (
+    raw === "Retirement" ||
+    raw === "Group Health" ||
+    raw === "Group Life" ||
+    raw === "Other"
+  ) {
+    return raw;
+  }
+  if (raw === "Custom") return "Other";
+  return "";
 }
 
 /**
@@ -505,6 +544,9 @@ export default function MarketingAssetModal({
   onSave,
   initialFlyerStep,
   initialPortalElement,
+  initialMeeting,
+  onViewMeetingFlyer,
+  onEditMeetingFlyer,
   editingAsset,
   previewOnly,
   onEditFromPreview,
@@ -528,6 +570,30 @@ export default function MarketingAssetModal({
     () => meetings.filter((m) => !isPastMeeting(m)),
     [meetings],
   );
+
+  /**
+   * Saved flyers that already feature the meeting a Meetings card started from.
+   * The entry chooser offers to view or edit one of them instead of always
+   * starting a brand-new flyer.
+   */
+  const { data: meetingFlyersData } = useSWR(
+    assetType === "flyer" && !editingAsset && initialMeeting
+      ? `/api/marketing/assets?clientId=${planId}&type=flyer`
+      : null,
+    jsonFetcher,
+    { revalidateOnFocus: false },
+  );
+  const meetingFlyers: any[] = useMemo(() => {
+    if (!initialMeeting) return [];
+    const rows: any[] = Array.isArray(meetingFlyersData?.data)
+      ? meetingFlyersData.data
+      : [];
+    return rows.filter((asset: any) => {
+      if (asset?.type && asset.type !== "flyer") return false;
+      const ids = asset?.data?.meetingIds;
+      return Array.isArray(ids) && ids.includes(initialMeeting.id);
+    });
+  }, [meetingFlyersData, initialMeeting]);
 
   const { data: planData } = useSWR(
     planId ? `/api/clients/${planId}` : null,
@@ -582,6 +648,30 @@ export default function MarketingAssetModal({
   // Flyer-specific
   const [flyerStep, setFlyerStep] = useState(0);
   const [flyerMode, setFlyerMode] = useState<"meeting" | "topical" | null>(null);
+  /**
+   * A Meetings-card Flyer click first asks whether to open an existing flyer
+   * (when the meeting has any) or start a new one. "pending" waits for the
+   * saved-flyer list; "create" is the normal stepper flow.
+   */
+  const [flyerEntry, setFlyerEntry] = useState<"pending" | "chooser" | "create">("create");
+  const showMeetingFlyerChooser =
+    flyerEntry === "chooser" &&
+    assetType === "flyer" &&
+    !editingAsset &&
+    !previewOnly &&
+    !!initialMeeting;
+  /**
+   * The chooser's "Create a New Flyer" path keeps a way back to the meeting's
+   * saved flyers on the first step, even after stepping back from a later one.
+   */
+  const canReturnToMeetingFlyers =
+    flyerEntry === "create" &&
+    assetType === "flyer" &&
+    !editingAsset &&
+    !previewOnly &&
+    !!initialMeeting &&
+    meetingFlyers.length > 0 &&
+    flyerStep === 0;
   const [flyerTopic, setFlyerTopic] = useState("");
   const [flyerSubtitle, setFlyerSubtitle] = useState("");
   const [meetingTime, setMeetingTime] = useState("");
@@ -639,6 +729,11 @@ export default function MarketingAssetModal({
   const [flyerBodyColor, setFlyerBodyColor] = useState(false);
   /** Last template whose defaults were seeded, so Color only resets on a template change. */
   const seedHeadlineColorRef = useRef<string | null>(null);
+  /**
+   * Meeting id handed over by a Meetings-page card, selected once the advisor
+   * picks the Meeting Based flow (null once applied or abandoned).
+   */
+  const pendingInitialMeetingRef = useRef<string | null>(null);
   /**
    * Prints "Ayuda en español" in the footer (`QRFooter`) without switching
    * the flyer's own copy — `flyerLanguage` does that. Offered only for the
@@ -1148,6 +1243,8 @@ export default function MarketingAssetModal({
       setBgColor(assetType === "flyer" ? "#111111" : (planBrandColor || "#23919c"));
       setFlyerStep(0);
       setFlyerMode(null);
+      // A Meetings-card Flyer click checks for saved flyers of that meeting first.
+      setFlyerEntry(initialMeeting ? "pending" : "create");
       setFlyerTopic("");
       setFlyerSubtitle("");
       setMeetingTime("");
@@ -1382,7 +1479,47 @@ export default function MarketingAssetModal({
     if (initialPortalElement !== undefined && assetType === "portal-notice") {
       setPortalElement(initialPortalElement);
     }
+    // A Meetings-page card hands over the meeting it was clicked on: Meeting
+    // Based flyers start with it ticked, and the Topical flow opens with the
+    // meeting's benefit category already chosen.
+    if (assetType === "flyer" && !editingAsset && initialMeeting) {
+      pendingInitialMeetingRef.current = initialMeeting.id;
+      const category = meetingCategoryOption(initialMeeting);
+      if (category) {
+        setFlyerCategory(category);
+        setDisclaimerText(getFlyerCategoryDisclaimer(category) || DEFAULT_DISCLAIMER);
+      }
+    } else {
+      pendingInitialMeetingRef.current = null;
+    }
   }, [open]); // only when modal opens, not on every re-render
+
+  /**
+   * Decide between the saved-flyer chooser and the creation flow once the
+   * meeting's flyer list is known. The advisor's own first click wins: if they
+   * already entered the flow, the chooser is skipped.
+   */
+  useEffect(() => {
+    if (!open || assetType !== "flyer" || editingAsset || previewOnly) return;
+    if (!initialMeeting || flyerEntry !== "pending") return;
+    if (flyerMode !== null || flyerStep > 0) {
+      setFlyerEntry("create");
+      return;
+    }
+    if (meetingFlyersData === undefined) return;
+    setFlyerEntry(meetingFlyers.length > 0 ? "chooser" : "create");
+  }, [
+    open,
+    assetType,
+    editingAsset,
+    previewOnly,
+    initialMeeting,
+    flyerEntry,
+    flyerMode,
+    flyerStep,
+    meetingFlyersData,
+    meetingFlyers.length,
+  ]);
 
   /** Fill the primary meeting fields (content, date, location, category). */
   const applyMeetingFields = useCallback(
@@ -1439,6 +1576,42 @@ export default function MarketingAssetModal({
     },
     [DEFAULT_DISCLAIMER, flyerLanguage],
   );
+
+  /**
+   * Pre-select the meeting a Meetings-page card started this flyer from as soon
+   * as the advisor picks the Meeting Based flow. The card's meeting is used
+   * directly so the picker is right even before the modal's own meeting list
+   * loads (or when a legacy row only matches the plan by name), and a past
+   * meeting still cannot seed a new flyer.
+   */
+  useEffect(() => {
+    if (!open || assetType !== "flyer" || editingAsset) return;
+    if (flyerMode !== "meeting") return;
+    const pending = pendingInitialMeetingRef.current;
+    if (!pending) return;
+    // The advisor already picked (or cleared) a meeting: never fight their choice.
+    if (selectedMeetingIds.length > 0) {
+      pendingInitialMeetingRef.current = null;
+      return;
+    }
+    const source =
+      initialMeeting?.id === pending
+        ? initialMeeting
+        : meetings.find((m) => m.id === pending) ?? null;
+    if (!source) return; // the meeting list is still loading
+    pendingInitialMeetingRef.current = null;
+    if (isPastMeeting(source)) return;
+    applyMeetingFields(source, [pending]);
+  }, [
+    open,
+    assetType,
+    editingAsset,
+    flyerMode,
+    selectedMeetingIds.length,
+    initialMeeting,
+    meetings,
+    applyMeetingFields,
+  ]);
 
   /** Toggle one meeting in the multi-select list; the first stays the primary. */
   const toggleMeeting = (meetingId: string) => {
@@ -2032,6 +2205,24 @@ export default function MarketingAssetModal({
                 </div>
               ))}
             </div>
+            {/* Back to the meeting's saved flyers when this flow was started
+                from the chooser's Create a New Flyer. */}
+            {canReturnToMeetingFlyers && (
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setFlyerStep(0);
+                    setFlyerMode(null);
+                    setFlyerEntry("chooser");
+                  }}
+                >
+                  Back
+                </Button>
+              </div>
+            )}
             {/* Meeting template picker: Back/Next share the stepper row. */}
             {atMeetingTemplateStep && (
               <div className="flex items-center gap-2 shrink-0">
@@ -3525,7 +3716,9 @@ export default function MarketingAssetModal({
         overlayClassName={dialogZClass}
         className={cn(
           "max-w-6xl p-0 flex flex-col max-h-[95vh] [&>button.absolute]:hidden",
-          previewOnly && "max-w-3xl",
+          // A flyer preview stands alone at Full-view size, so it keeps the
+          // wider dialog instead of the narrow notice/pop-up card.
+          previewOnly && resolvedType !== "flyer" && "max-w-3xl",
           // A widened preview takes the whole viewport — the card is drawn at the
           // portal's real width, so a wider dialog means a bigger, truer preview.
           previewExpanded && "max-w-[96vw]",
@@ -3687,8 +3880,10 @@ export default function MarketingAssetModal({
               ) : (
                 <>
                   {/* Flyers pin the stepper row above the form pane, so it never
-                      scrolls out of view and no content slides above it. */}
-                  {resolvedType === "flyer" && (
+                      scrolls out of view and no content slides above it. The
+                      saved-flyer chooser for a Meetings card sits before the
+                      stepper entirely. */}
+                  {resolvedType === "flyer" && !showMeetingFlyerChooser && (
                     <div className="shrink-0">{flyerStepperRow}</div>
                   )}
                   <div
@@ -3697,7 +3892,78 @@ export default function MarketingAssetModal({
                       resolvedType === "flyer" ? "min-h-0 flex-1 px-6 pb-6 pt-6" : "p-6",
                     )}
                   >
-                    {formSections}
+                    {showMeetingFlyerChooser ? (
+                      <div data-testid="meeting-flyer-chooser" className="space-y-4">
+                        <div>
+                          <Label className="text-base font-semibold">Flyers for this meeting</Label>
+                          <p className="text-xs text-muted-foreground mt-1">
+                            View or edit a flyer already made for &ldquo;{initialMeeting?.meeting}&rdquo;, or create a new one.
+                          </p>
+                        </div>
+                        <div className="space-y-2">
+                          {meetingFlyers.map((asset: any) => {
+                            const title = stripColorMarkers(asset.headline || "Untitled Flyer");
+                            const meta = [
+                              asset.status,
+                              asset.createdAt
+                                ? new Date(asset.createdAt).toLocaleDateString("en-US", {
+                                    month: "short",
+                                    day: "numeric",
+                                    year: "numeric",
+                                  })
+                                : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" · ");
+                            return (
+                              <div
+                                key={asset.id}
+                                data-testid={`meeting-flyer-row-${asset.id}`}
+                                className="flex items-center gap-2 rounded-xl border border-border/60 bg-white p-3 shadow-sm dark:border-gray-700 dark:bg-gray-900"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate text-sm font-semibold text-gray-900 dark:text-gray-100">
+                                    {title}
+                                  </p>
+                                  {meta && (
+                                    <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                                      {meta}
+                                    </p>
+                                  )}
+                                </div>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  className="shrink-0"
+                                  onClick={() => onViewMeetingFlyer?.(asset)}
+                                >
+                                  View
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  className="shrink-0"
+                                  onClick={() => onEditMeetingFlyer?.(asset)}
+                                >
+                                  Edit
+                                </Button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          className="w-full"
+                          onClick={() => setFlyerEntry("create")}
+                        >
+                          Create a New Flyer
+                        </Button>
+                      </div>
+                    ) : (
+                      formSections
+                    )}
                   </div>
                 </>
               )}
@@ -3948,7 +4214,7 @@ export default function MarketingAssetModal({
                   bgImage={resolvedType === "news-post" ? selectedBgImage : undefined}
                   postCategory={postCategory}
                   previewMode={previewMode}
-                  expanded={previewExpanded}
+                  expanded={previewExpanded || (previewOnly && resolvedType === "flyer")}
                   onFlyerFieldClick={previewOnly ? undefined : focusFlyerField}
                 />
               )}

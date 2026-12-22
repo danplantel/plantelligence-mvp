@@ -32,6 +32,9 @@ const mocks = vi.hoisted(() => ({
   calendarProps: null as any,
   drawerProps: null as any,
   webinarsProps: null as any,
+  marketingModalProps: null as any,
+  marketingFlyersData: undefined as any,
+  refreshMarketingFlyers: vi.fn(),
   customMeetings: [
     {
       value: "Open Enrollment",
@@ -79,6 +82,13 @@ vi.mock("swr", () => ({
         data: mocks.planBenefitsData,
         isLoading: false,
         mutate: vi.fn(),
+      };
+    }
+    if (key && key.startsWith("/api/marketing/assets")) {
+      return {
+        data: mocks.marketingFlyersData,
+        isLoading: false,
+        mutate: mocks.refreshMarketingFlyers,
       };
     }
     return { data: undefined, isLoading: false, mutate: vi.fn() };
@@ -167,6 +177,23 @@ vi.mock("@/components/pages/client-portal/sections/videos-card-section", () => (
         data-secondary-color={props.secondaryColor}
       />
     );
+  },
+}));
+
+vi.mock("@/components/pages/marketing/marketing-asset-modal", () => ({
+  default: (props: any) => {
+    mocks.marketingModalProps = props;
+    return props.open ? (
+      <div
+        data-testid="marketing-asset-modal"
+        data-asset-type={props.assetType}
+        data-plan-id={props.planId}
+        data-plan-name={props.planName}
+        data-initial-meeting-id={props.initialMeeting?.id ?? ""}
+        data-editing-asset-id={props.editingAsset?.id ?? ""}
+        data-preview-only={props.previewOnly ? "true" : "false"}
+      />
+    ) : null;
   },
 }));
 
@@ -515,6 +542,8 @@ beforeEach(() => {
   mocks.calendarProps = null;
   mocks.drawerProps = null;
   mocks.webinarsProps = null;
+  mocks.marketingModalProps = null;
+  mocks.marketingFlyersData = { data: [] };
   mocks.getLastPlanId.mockReturnValue("plan-1");
   mocks.resolveStickyPlanId.mockReturnValue("plan-1");
   mocks.getRecentPlanIds.mockReturnValue([]);
@@ -758,6 +787,169 @@ describe("Meetings list", () => {
     expect(within(second).getByText("EN")).toBeInTheDocument();
     // Scheduled is presented as Upcoming.
     expect(within(second).getByText("Upcoming")).toBeInTheDocument();
+  });
+
+  it("puts the card Edit button on the label row and offers Flyer in the action bar instead", async () => {
+    renderPage();
+    await screen.findByText("Open Enrollment Session");
+
+    const card = cardFor("Open Enrollment Session");
+    const edit = within(card).getByRole("button", { name: "Edit" });
+    // Edit shares its row with the Status / Benefit / Language labels.
+    const labelRow = edit.parentElement as HTMLElement;
+    expect(within(labelRow).getByText("Upcoming")).toBeInTheDocument();
+    expect(within(labelRow).getByText("Retirement")).toBeInTheDocument();
+    expect(within(labelRow).getByText("ES")).toBeInTheDocument();
+
+    // The bottom action bar no longer holds Edit; Flyer takes its place.
+    const share = within(card).getByRole("button", { name: "Share" });
+    const actionBar = share.parentElement as HTMLElement;
+    expect(
+      within(actionBar).queryByRole("button", { name: "Edit" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(actionBar).getByRole("button", { name: "Flyer" }),
+    ).toBeInTheDocument();
+    expect(
+      within(actionBar).getByRole("button", { name: "Duplicate" }),
+    ).toBeInTheDocument();
+    expect(
+      within(actionBar).getByRole("button", { name: "Delete" }),
+    ).toBeInTheDocument();
+  });
+
+  it("starts the Create Flyer workflow from a card's Flyer button without leaving Meetings", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Open Enrollment Session");
+
+    expect(screen.queryByTestId("marketing-asset-modal")).not.toBeInTheDocument();
+
+    await user.click(
+      within(cardFor("Open Enrollment Session")).getByRole("button", {
+        name: "Flyer",
+      }),
+    );
+
+    const modal = await screen.findByTestId("marketing-asset-modal");
+    expect(modal).toHaveAttribute("data-asset-type", "flyer");
+    expect(modal).toHaveAttribute("data-plan-id", "plan-1");
+    expect(modal).toHaveAttribute("data-plan-name", "Acme Corp");
+    // The meeting whose card was clicked rides along to pre-fill the flow.
+    expect(modal).toHaveAttribute("data-initial-meeting-id", "m-1");
+    expect(mocks.marketingModalProps.open).toBe(true);
+    expect(mocks.marketingModalProps.editingAsset).toBeNull();
+    expect(mocks.marketingModalProps.initialMeeting?.meeting).toBe(
+      "Open Enrollment Session",
+    );
+    expect(mocks.push).not.toHaveBeenCalled();
+
+    // Saving a flyer refreshes the per-meeting counts on the cards.
+    act(() => mocks.marketingModalProps.onSave({ id: "flyer-1" }));
+    expect(mocks.refreshMarketingFlyers).toHaveBeenCalled();
+
+    act(() => mocks.marketingModalProps.onOpenChange(false));
+    expect(screen.queryByTestId("marketing-asset-modal")).not.toBeInTheDocument();
+  });
+
+  it("shows a counter on the Flyer button for each meeting that already has flyers", async () => {
+    mocks.marketingFlyersData = {
+      data: [
+        { id: "flyer-1", type: "flyer", data: { meetingIds: ["m-1"] } },
+        { id: "flyer-2", type: "flyer", data: { meetingIds: ["m-1"] } },
+        { id: "flyer-3", type: "flyer", data: { meetingIds: ["m-2"] } },
+        // A non-flyer asset never counts, even if it names the meeting.
+        { id: "post-1", type: "news-post", data: { meetingIds: ["m-1"] } },
+        // A flyer with no meeting (Topical) counts for nobody.
+        { id: "flyer-4", type: "flyer", data: {} },
+      ],
+    };
+
+    renderPage();
+    await screen.findByText("Open Enrollment Session");
+
+    expect(mocks.swrKeys).toContain(
+      "/api/marketing/assets?clientId=plan-1&type=flyer",
+    );
+    expect(
+      within(cardFor("Open Enrollment Session")).getByTestId("flyer-count-m-1"),
+    ).toHaveTextContent("2");
+    expect(
+      within(cardFor("Benefits Overview")).getByTestId("flyer-count-m-2"),
+    ).toHaveTextContent("1");
+    // No flyers: no counter, and the accessible name stays "Flyer".
+    expect(
+      within(cardFor("Open Enrollment Session")).queryByTestId("flyer-count-m-3"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(cardFor("Open Enrollment Session")).getByRole("button", {
+        name: "Flyer",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("previews an existing flyer from the modal chooser, then switches it to edit", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Open Enrollment Session");
+
+    await user.click(
+      within(cardFor("Open Enrollment Session")).getByRole("button", {
+        name: "Flyer",
+      }),
+    );
+    const modal = await screen.findByTestId("marketing-asset-modal");
+
+    act(() =>
+      mocks.marketingModalProps.onViewMeetingFlyer({
+        id: "flyer-9",
+        type: "flyer",
+        headline: "Saved Flyer",
+      }),
+    );
+    expect(modal).toHaveAttribute("data-preview-only", "true");
+    expect(modal).toHaveAttribute("data-editing-asset-id", "flyer-9");
+
+    act(() => mocks.marketingModalProps.onEditFromPreview());
+    expect(modal).toHaveAttribute("data-preview-only", "false");
+    expect(modal).toHaveAttribute("data-editing-asset-id", "flyer-9");
+
+    act(() =>
+      mocks.marketingModalProps.onEditMeetingFlyer({
+        id: "flyer-7",
+        type: "flyer",
+      }),
+    );
+    expect(modal).toHaveAttribute("data-editing-asset-id", "flyer-7");
+    expect(modal).toHaveAttribute("data-preview-only", "false");
+
+    // Closing clears the chosen flyer, so the next card opens a fresh flow.
+    act(() => mocks.marketingModalProps.onOpenChange(false));
+    expect(
+      screen.queryByTestId("marketing-asset-modal"),
+    ).not.toBeInTheDocument();
+    await user.click(
+      within(cardFor("Open Enrollment Session")).getByRole("button", {
+        name: "Flyer",
+      }),
+    );
+    expect(mocks.marketingModalProps.editingAsset).toBeNull();
+    expect(mocks.marketingModalProps.previewOnly).toBe(false);
+  });
+
+  it("leaves the Flyer button uncounted when no flyer names the meeting", async () => {
+    mocks.marketingFlyersData = {
+      data: [{ id: "flyer-1", type: "flyer", data: { meetingIds: ["m-2"] } }],
+    };
+
+    renderPage();
+    await screen.findByText("Open Enrollment Session");
+
+    const card = cardFor("Open Enrollment Session");
+    expect(card.querySelector("[data-testid^='flyer-count-']")).toBeNull();
+    expect(
+      within(card).getByRole("button", { name: "Flyer" }),
+    ).not.toHaveTextContent(/\d/);
   });
 
   it("shows the whole description in flow, drops the client footer and lifts the card", async () => {

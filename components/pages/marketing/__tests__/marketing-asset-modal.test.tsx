@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   downloadFlyerPdf: vi.fn(),
   meetings: [] as any[],
+  flyers: [] as any[],
 }));
 
 vi.mock("next/navigation", () => ({
@@ -30,6 +31,9 @@ vi.mock("swr", () => ({
     }
     if (key === "/api/profile") {
       return { data: { advisorLogoUrl: null, advisorLogo: null } };
+    }
+    if (key.startsWith("/api/marketing/assets")) {
+      return { data: { data: mocks.flyers } };
     }
     return { data: undefined };
   },
@@ -307,6 +311,7 @@ function renderModal(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.meetings = [];
+  mocks.flyers = [];
   mocks.fetch.mockResolvedValue({
     ok: true,
     json: async () => ({ success: true }),
@@ -341,6 +346,266 @@ describe("MarketingAssetModal", () => {
     // Meeting flyers skip the benefit-category step: step 2 is meetings.
     expect(screen.getByText("Select meeting(s)")).toBeInTheDocument();
     expect(screen.queryByText("Select a benefit category")).not.toBeInTheDocument();
+  });
+
+  it("pre-selects the meeting a Meetings card started the flyer from", async () => {
+    const cardMeeting = {
+      id: "m-1",
+      meeting: "Open Enrollment Session",
+      meetingType: "Open Enrollment",
+      client: "Acme",
+      clientId: "plan-1",
+      date: "2999-01-01",
+      time: "10:00",
+      duration: "1 hour",
+      format: "Virtual",
+      attendees: 0,
+      status: "Upcoming",
+      benefitsCategory: "Retirement",
+    };
+    mocks.meetings = [cardMeeting];
+    const user = userEvent.setup();
+    renderModal({ initialMeeting: cardMeeting });
+
+    await user.click(screen.getByText("Meeting Based"));
+
+    const meetingButton = screen
+      .getByText("Open Enrollment Session")
+      .closest("button") as HTMLElement;
+    expect(meetingButton).toHaveTextContent("✓");
+    // A pre-selected meeting unlocks the next step straight away.
+    expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
+  });
+
+  it("pre-selects the meeting's benefit category for a Topical flyer", async () => {
+    const cardMeeting = {
+      id: "m-2",
+      meeting: "Group Health Session",
+      meetingType: "Understanding Your Benefits",
+      client: "Acme",
+      clientId: "plan-1",
+      date: "2999-02-01",
+      time: "14:00",
+      duration: "1 hour",
+      format: "In-Person",
+      attendees: 0,
+      status: "Upcoming",
+      benefitsCategory: "Group Health",
+    };
+    mocks.meetings = [cardMeeting];
+    const user = userEvent.setup();
+    renderModal({ initialMeeting: cardMeeting });
+
+    await user.click(screen.getByText("Topical Flyer"));
+
+    expect(screen.getByText("Select a benefit category")).toBeInTheDocument();
+    expect(screen.getByRole("combobox")).toHaveValue("Group Health");
+  });
+
+  it("maps a Custom-hub meeting category to Other for a Topical flyer", async () => {
+    const cardMeeting = {
+      id: "m-3",
+      meeting: "Custom Benefit Session",
+      meetingType: "Understanding Your Benefits",
+      client: "Acme",
+      clientId: "plan-1",
+      date: "2999-03-01",
+      time: "09:00",
+      duration: "1 hour",
+      format: "Virtual",
+      attendees: 0,
+      status: "Upcoming",
+      benefitsCategory: "Custom",
+    };
+    mocks.meetings = [cardMeeting];
+    const user = userEvent.setup();
+    renderModal({ initialMeeting: cardMeeting });
+
+    await user.click(screen.getByText("Topical Flyer"));
+
+    expect(screen.getByRole("combobox")).toHaveValue("Other");
+  });
+
+  it("does not pre-select a past meeting a Meetings card handed over", async () => {
+    const pastMeeting = {
+      id: "m-past",
+      meeting: "Past Session",
+      meetingType: "Open Enrollment",
+      client: "Acme",
+      clientId: "plan-1",
+      date: "2000-01-01",
+      time: "10:00",
+      duration: "1 hour",
+      format: "Virtual",
+      attendees: 0,
+      status: "Completed",
+      benefitsCategory: "Retirement",
+    };
+    mocks.meetings = [pastMeeting];
+    const user = userEvent.setup();
+    renderModal({ initialMeeting: pastMeeting });
+
+    await user.click(screen.getByText("Meeting Based"));
+
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+  });
+
+  it("offers the meeting's existing flyers before the stepper flow", async () => {
+    const cardMeeting = {
+      id: "m-1",
+      meeting: "Open Enrollment Session",
+      meetingType: "Open Enrollment",
+      client: "Acme",
+      clientId: "plan-1",
+      date: "2999-01-01",
+      time: "10:00",
+      duration: "1 hour",
+      format: "Virtual",
+      attendees: 0,
+      status: "Upcoming",
+      benefitsCategory: "Retirement",
+    };
+    mocks.meetings = [cardMeeting];
+    mocks.flyers = [
+      {
+        id: "flyer-1",
+        type: "flyer",
+        status: "Draft",
+        headline: "Existing Flyer",
+        createdAt: "2026-01-02T00:00:00Z",
+        data: { meetingIds: ["m-1"] },
+      },
+      {
+        id: "flyer-other",
+        type: "flyer",
+        status: "Draft",
+        headline: "Other Meeting Flyer",
+        data: { meetingIds: ["m-2"] },
+      },
+    ];
+    const onViewMeetingFlyer = vi.fn();
+    const onEditMeetingFlyer = vi.fn();
+    const user = userEvent.setup();
+    renderModal({
+      initialMeeting: cardMeeting,
+      onViewMeetingFlyer,
+      onEditMeetingFlyer,
+    });
+
+    expect(
+      await screen.findByTestId("meeting-flyer-chooser"),
+    ).toBeInTheDocument();
+    // Before the flow: no stepper row and no "What kind of flyer?" choice yet.
+    expect(screen.queryByTestId("flyer-stepper-row")).not.toBeInTheDocument();
+    expect(screen.queryByText("What kind of flyer?")).not.toBeInTheDocument();
+    // Only flyers that feature this meeting are listed.
+    expect(screen.getByText("Existing Flyer")).toBeInTheDocument();
+    expect(screen.queryByText("Other Meeting Flyer")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "View" }));
+    expect(onViewMeetingFlyer).toHaveBeenCalledWith(mocks.flyers[0]);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(onEditMeetingFlyer).toHaveBeenCalledWith(mocks.flyers[0]);
+  });
+
+  it("starts a new flyer from the chooser with the meeting still pre-selected", async () => {
+    const cardMeeting = {
+      id: "m-1",
+      meeting: "Open Enrollment Session",
+      meetingType: "Open Enrollment",
+      client: "Acme",
+      clientId: "plan-1",
+      date: "2999-01-01",
+      time: "10:00",
+      duration: "1 hour",
+      format: "Virtual",
+      attendees: 0,
+      status: "Upcoming",
+      benefitsCategory: "Retirement",
+    };
+    mocks.meetings = [cardMeeting];
+    mocks.flyers = [
+      {
+        id: "flyer-1",
+        type: "flyer",
+        status: "Draft",
+        headline: "Existing Flyer",
+        data: { meetingIds: ["m-1"] },
+      },
+    ];
+    const user = userEvent.setup();
+    renderModal({
+      initialMeeting: cardMeeting,
+      onViewMeetingFlyer: vi.fn(),
+      onEditMeetingFlyer: vi.fn(),
+    });
+    await screen.findByTestId("meeting-flyer-chooser");
+
+    await user.click(
+      screen.getByRole("button", { name: "Create a New Flyer" }),
+    );
+
+    expect(
+      screen.queryByTestId("meeting-flyer-chooser"),
+    ).not.toBeInTheDocument();
+    const stepper = screen.getByTestId("flyer-stepper-row");
+    expect(stepper).toBeInTheDocument();
+    expect(screen.getByText("What kind of flyer?")).toBeInTheDocument();
+
+    // Step 1 keeps a Back button to the meeting's saved flyers.
+    await user.click(within(stepper).getByRole("button", { name: "Back" }));
+    expect(
+      await screen.findByTestId("meeting-flyer-chooser"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("flyer-stepper-row")).not.toBeInTheDocument();
+
+    // Creating again still pre-selects the meeting once Meeting Based is picked.
+    await user.click(
+      screen.getByRole("button", { name: "Create a New Flyer" }),
+    );
+    await user.click(screen.getByText("Meeting Based"));
+    expect(
+      screen.getByText("Open Enrollment Session").closest("button"),
+    ).toHaveTextContent("✓");
+  });
+
+  it("skips the chooser when the meeting has no saved flyers", () => {
+    const cardMeeting = {
+      id: "m-1",
+      meeting: "Open Enrollment Session",
+      meetingType: "Open Enrollment",
+      client: "Acme",
+      clientId: "plan-1",
+      date: "2999-01-01",
+      time: "10:00",
+      duration: "1 hour",
+      format: "Virtual",
+      attendees: 0,
+      status: "Upcoming",
+      benefitsCategory: "Retirement",
+    };
+    mocks.meetings = [cardMeeting];
+    // A flyer for another meeting must not trigger the chooser.
+    mocks.flyers = [
+      {
+        id: "flyer-other",
+        type: "flyer",
+        status: "Draft",
+        headline: "Other Meeting Flyer",
+        data: { meetingIds: ["m-2"] },
+      },
+    ];
+    renderModal({
+      initialMeeting: cardMeeting,
+      onViewMeetingFlyer: vi.fn(),
+      onEditMeetingFlyer: vi.fn(),
+    });
+
+    expect(screen.getByText("What kind of flyer?")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("meeting-flyer-chooser"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("flyer-stepper-row")).toBeInTheDocument();
   });
 
   it("only offers meetings that have not happened yet", async () => {
@@ -2201,6 +2466,33 @@ describe("MarketingAssetModal", () => {
     expect(
       screen.queryByRole("button", { name: "Full view" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("centres and enlarges a preview-only flyer like the Full view", async () => {
+    renderModal({
+      previewOnly: true,
+      editingAsset: {
+        id: "flyer-10",
+        type: "flyer",
+        status: "Published",
+        createdAt: "2026-01-01T00:00:00Z",
+        headline: "Open Enrollment",
+        body: "Body",
+        data: {
+          flyerTemplate: "MeetingTemplate2",
+          flyerCategory: "Retirement",
+          disclaimerText: "Disclosure",
+        },
+      },
+    });
+
+    const frame = await screen.findByTestId("flyer-preview-frame");
+    expect(frame.className).toContain("mx-auto");
+    expect(frame.className).toContain("w-[92vw]");
+    expect(frame.className).toContain("max-w-[860px]");
+    const preview = screen.getByTestId("flyer-preview");
+    expect(preview.className).toContain("block");
+    expect(preview.className).toContain("w-full");
   });
 
   it("shows bold, italic and bullet formatting in the body editor", async () => {
