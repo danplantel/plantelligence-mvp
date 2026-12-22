@@ -447,6 +447,14 @@ const DEFAULT_CONTACT_PHONE = "8777573263";
 const FLYER_SCAN_TEXT_DEFAULT = "Scan to save your seat";
 const FLYER_SCAN_TEXT_DEFAULT_ES = "Escanee para reservar su lugar";
 const FLYER_SCAN_TEXT_MAX = 80;
+/**
+ * Longest footer email the QR footer's contact line can print legibly.
+ *
+ * The band shares its width with the help-line badge, so a longer address would
+ * shrink below the readable floor or ellipsize mid-domain; cap the field at
+ * what the footer is designed to hold.
+ */
+const FLYER_CONTACT_EMAIL_MAX = 40;
 const defaultFlyerScanText = (language: string): string =>
   language === "es" ? FLYER_SCAN_TEXT_DEFAULT_ES : FLYER_SCAN_TEXT_DEFAULT;
 
@@ -1226,7 +1234,9 @@ export default function MarketingAssetModal({
             : DEFAULT_CONTACT_PHONE,
         );
         setContactEmail(
-          typeof d.contactEmail === "string" ? d.contactEmail.trim() : "",
+          typeof d.contactEmail === "string"
+            ? d.contactEmail.trim().slice(0, FLYER_CONTACT_EMAIL_MAX)
+            : "",
         );
         setDisclaimerText(
           (d.disclaimerText as string) ||
@@ -2049,7 +2059,7 @@ export default function MarketingAssetModal({
       // "" is meaningful here: it removes that channel from the footer's
       // contact block (which needs a phone, an email, both, or neither).
       data.contactPhone = contactPhone.trim();
-      data.contactEmail = contactEmail.trim();
+      data.contactEmail = contactEmail.trim().slice(0, FLYER_CONTACT_EMAIL_MAX);
       data.flyerQrSource = resolvedQrResult?.source || null;
       data.flyerQrIoId = resolvedQrResult?.qrIoId || null;
       data.flyerCategory = flyerCategory || null;
@@ -3245,12 +3255,17 @@ export default function MarketingAssetModal({
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="flyerContactEmail">
-              Footer email address
-              <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
-                (printed under the phone, or alone after &ldquo;Questions?&rdquo;)
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="flyerContactEmail">
+                Footer email address
+                <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
+                  (printed under the phone, or alone after &ldquo;Questions?&rdquo;)
+                </span>
+              </Label>
+              <span className="text-[11px] text-muted-foreground tabular-nums">
+                {contactEmail.length}/{FLYER_CONTACT_EMAIL_MAX}
               </span>
-            </Label>
+            </div>
             <Input
               id="flyerContactEmail"
               type="email"
@@ -3258,8 +3273,12 @@ export default function MarketingAssetModal({
               autoComplete="email"
               placeholder="contact@example.com"
               value={contactEmail}
-              onChange={(e) => setContactEmail(e.target.value)}
-              maxLength={80}
+              onChange={(e) =>
+                setContactEmail(
+                  e.target.value.slice(0, FLYER_CONTACT_EMAIL_MAX),
+                )
+              }
+              maxLength={FLYER_CONTACT_EMAIL_MAX}
             />
           </div>
           <p className="text-[11px] text-muted-foreground">

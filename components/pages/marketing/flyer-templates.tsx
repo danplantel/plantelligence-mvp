@@ -1094,10 +1094,24 @@ function QRFooter({
     : 0;
   const pillBlockH = pillLabel ? 30 : 0;
 
+  // The help-line badge offers the language the flyer is NOT in, so a reader of
+  // the other language still knows help is available. A coloured capsule with a
+  // chat bubble reads as an offer of help rather than another footer line. Its
+  // width is measured before the stack is laid out: with a contact block the
+  // badge shares the contact row, and without one it gets a row of its own so
+  // it can never sit on top of the scan text or QR URL.
+  const helpLabel = isSpanish ? "Listen in English" : "Ayuda en español";
+  const helpTextW = Math.round(helpLabel.length * 6.1);
+  const helpPillW = helpTextW + 46;
+  const helpPillH = 22;
+  const helpPillRightX = 592 - helpPillW;
+  const helpRowH = showHelpLine && contactBlockH === 0 ? helpPillH : 0;
+
   let fixedH = 0;
   if (urlBlockH) fixedH += gapScanUrl + urlBlockH;
   if (ruleBlockH) fixedH += gapUrlRule + ruleBlockH;
   if (contactBlockH) fixedH += gapToContact + contactBlockH;
+  if (helpRowH) fixedH += gapToContact + helpRowH;
   if (pillBlockH) fixedH += gapToPill + pillBlockH;
   if (hasLine2) fixedH += gapLine2;
 
@@ -1143,6 +1157,12 @@ function QRFooter({
     contactBlockTop = stackCursor;
     stackCursor += contactBlockH;
   }
+  let helpRowTop = stackCursor;
+  if (helpRowH) {
+    stackCursor += gapToContact;
+    helpRowTop = stackCursor;
+    stackCursor += helpRowH;
+  }
   let pillBlockTop = stackCursor;
   if (pillBlockH) {
     stackCursor += gapToPill;
@@ -1163,23 +1183,26 @@ function QRFooter({
   const pillRowY = stackTop + pillBlockTop;
   const pillW = pillLabel ? 42 + pillLabel.length * 7.6 + 14 : 0;
 
-  // The help-line badge offers the language the flyer is NOT in, so a reader of
-  // the other language still knows help is available. A coloured capsule with a
-  // chat bubble reads as an offer of help rather than another footer line.
-  const helpLabel = isSpanish ? "Listen in English" : "Ayuda en español";
-  const helpTextW = Math.round(helpLabel.length * 6.1);
-  const helpPillW = helpTextW + 46;
-  const helpPillX = 592 - helpPillW;
-  const helpPillY = contactRowY - 15;
+  // On a contact row the badge hugs the right edge; on its own row it lines up
+  // with the copy block's left edge, clear of every line above it.
+  const helpPillX = helpRowH ? copyX : helpPillRightX;
+  const helpPillY = helpRowH ? stackTop + helpRowTop : contactRowY - 15;
   // Navy on gold in both footers: the light band's own fill is too pale to read.
   const helpInk = "#05091f";
   // A long email must never run into the help badge or past the band edge:
-  // step the size down first, then ellipsize what still does not fit.
-  const contactWidth = showHelpLine ? helpPillX - copyX - 8 : 592 - copyX;
+  // reserve a clear gap for the badge, step the size down, then ellipsize what
+  // still does not fit. 0.58em per glyph is deliberately pessimistic — an
+  // address like "Questions? name@gmail.com" measures wider than the old 0.52em
+  // estimate, which is why the email used to graze the badge's edge.
+  const contactWidth = showHelpLine ? helpPillRightX - copyX - 16 : 592 - copyX;
+  const CONTACT_GLYPH_W = 0.58;
   const fitContactLine = (line: string, preferredFont: number) => {
     let font = preferredFont;
-    while (font > 9 && line.length * font * 0.52 > contactWidth) font -= 1;
-    const maxChars = Math.max(6, Math.floor(contactWidth / (font * 0.52)));
+    while (font > 9 && line.length * font * CONTACT_GLYPH_W > contactWidth) font -= 1;
+    const maxChars = Math.max(
+      6,
+      Math.floor(contactWidth / (font * CONTACT_GLYPH_W)),
+    );
     return {
       text: line.length > maxChars ? truncateText(line, maxChars) : line,
       font,

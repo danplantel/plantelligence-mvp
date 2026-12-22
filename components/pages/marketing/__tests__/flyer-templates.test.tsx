@@ -482,6 +482,74 @@ describe("help-line badge", () => {
     expect(container.querySelectorAll("g").length).toBeGreaterThan(0);
   });
 
+  it("gives the help badge its own row below the scan copy when no contact line is printed", () => {
+    const scan80 =
+      "Scan to save your seat and explore all of the benefits available in your plan today!".slice(
+        0,
+        80,
+      );
+    const { container } = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        contactPhone=""
+        contactEmail=""
+        flyerQrUrl="https://hub.example/rsvp"
+        showQrLink={false}
+        scanText={scan80}
+        showHelpLine
+      />,
+    );
+
+    const label = screen.getByText("Ayuda en español");
+    const pill = label.parentElement!.querySelector("rect") as SVGRectElement;
+    const pillY = Number(pill.getAttribute("y"));
+
+    const scanLines = Array.from(
+      container.querySelectorAll('[data-flyer-field="scanText"] text'),
+    );
+    const scanBottom = Math.max(
+      ...scanLines.map((node) => {
+        const y = Number(node.getAttribute("y"));
+        const font = Number(node.getAttribute("font-size"));
+        return y + font * 0.2;
+      }),
+    );
+
+    // The badge sits below the scan copy instead of sharing its baseline.
+    expect(pillY).toBeGreaterThanOrEqual(scanBottom);
+    expect(Number(pill.getAttribute("height"))).toBe(22);
+  });
+
+  it("keeps an email-only contact line clear of the help badge", () => {
+    const { container } = render(
+      <TopicalTemplate1
+        {...baseProps}
+        flyerTemplate="TopicalTemplate1"
+        contactPhone=""
+        contactEmail="eddielacrosse2@gmail.com"
+        flyerQrUrl="https://hub.example/rsvp"
+        showHelpLine
+      />,
+    );
+
+    const emailLine = container.querySelector(
+      '[data-flyer-field="contactEmail"]',
+    )!;
+    const text = (emailLine.textContent ?? "").trim();
+    const font = Number(emailLine.getAttribute("font-size"));
+    const x = Number(emailLine.getAttribute("x"));
+    // 0.58em per glyph is the QRFooter's conservative contact-width estimate.
+    const estimatedRight = x + text.length * font * 0.58;
+
+    const badge = screen.getByText("Ayuda en español").parentElement!;
+    const pill = badge.querySelector("rect")!;
+    const pillX = Number(pill.getAttribute("x"));
+
+    expect(text).toContain("eddielacrosse2@gmail.com");
+    expect(estimatedRight).toBeLessThanOrEqual(pillX);
+  });
+
   it("prints the help badge, contact block and QR on the converted QRFooter footers", () => {
     const converted = [
       ["TopicalTemplate2", TopicalTemplate2],

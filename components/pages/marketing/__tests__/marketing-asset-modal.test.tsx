@@ -978,6 +978,23 @@ describe("MarketingAssetModal", () => {
     );
   });
 
+  it("caps the footer email at the footer's maximum length", () => {
+    renderModal({ initialFlyerStep: 3 });
+
+    const email = document.querySelector(
+      "#flyerContactEmail",
+    ) as HTMLInputElement;
+    expect(email).not.toBeNull();
+    expect(email).toHaveAttribute("maxlength", "40");
+
+    fireEvent.change(email, {
+      target: { value: `${"a".repeat(60)}@example.com` },
+    });
+
+    expect(email.value).toHaveLength(40);
+    expect(screen.getByText("40/40")).toBeInTheDocument();
+  });
+
   it("lets the advisor hide the QR code link from the footer", async () => {
     renderModal({ initialFlyerStep: 3 });
 
