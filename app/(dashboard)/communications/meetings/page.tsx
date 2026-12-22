@@ -43,7 +43,6 @@ import {
   FileText,
   Languages,
   Trash2,
-  AlertTriangle,
   UserPlus,
   Globe,
   Link,
@@ -636,8 +635,6 @@ export default function MeetingsPage() {
   const [startTimeText, setStartTimeText] = useState("");
   const [endTimeText, setEndTimeText] = useState("");
   const [errors, setErrors] = useState<Record<string, boolean>>({});
-  const [timeConflictWarning, setTimeConflictWarning] = useState<string>("");
-  const [hasConfirmedConflict, setHasConfirmedConflict] = useState(false);
   const [editingMeetingId, setEditingMeetingId] = useState<string | null>(null);
   const [openDeleteModel, setOpenDeleteModel] = useState<boolean>(false);
   const [typeId, setTypeId] = useState<string>("");
@@ -939,34 +936,6 @@ export default function MeetingsPage() {
       if (errors.time) setErrors((prev) => ({ ...prev, time: false }));
     });
   }, [errors.time]);
-  const getOccupiedTimes = useCallback((date: string, address: string, format: string) => {
-    if (!date) return [];
-    // Compare scheduling days, never instants: the viewer's timezone must not
-    // decide which day a meeting occupies.
-    const formDateNormalized = toScheduleDayKey(date);
-    return meetings.filter((meeting) => { const mdn = toScheduleDayKey(meeting.date); const dm = mdn === formDateNormalized; if (format === "In-Person" && meeting.format === "In-Person" && address) return dm && meeting.address === address; return dm; }).map((m) => m.time);
-  }, [meetings]);
-  const isTimeOccupied = useCallback((hour: string, minute: string, ampm: string) => {
-    if (!formData.date) return false;
-    const hour24 = ampm === "AM" ? (hour === "12" ? "00" : hour.padStart(2, "0")) : hour === "12" ? "12" : (parseInt(hour) + 12).toString();
-    return getOccupiedTimes(formData.date, formData.address || "", formData.format).includes(`${hour24}:${minute.padStart(2, "0")}`);
-  }, [formData.date, formData.address, formData.format, getOccupiedTimes]);
-  const checkTimeConflict = useCallback((date: string, time: string, address: string, format: string, excludeMeetingId?: string) => {
-    if (!date || !time) { setTimeConflictWarning(""); return false; }
-    if (meetings.length === 0) { setTimeConflictWarning(""); return false; }
-    const fdn = toScheduleDayKey(date);
-    const conflict = meetings.filter((m) => {
-      if (excludeMeetingId && m.id === excludeMeetingId) return false;
-      const mdn = toScheduleDayKey(m.date);
-      const dm = mdn === fdn;
-      const tm = m.time === time;
-      let ic = dm && tm;
-      if (format === "In-Person" && m.format === "In-Person" && address) ic = dm && tm && m.address === address;
-      return ic;
-    });
-    if (conflict.length > 0) { setTimeConflictWarning("Duplicate time selected. Please change the time or confirm if this is intentional."); return true; }
-    setTimeConflictWarning(""); return false;
-  }, [meetings]);
   const handleDeleteCusromTypeMeeting = async (meetingId: string) => {
     try { const userRes = await fetch("/api/auth/session"); const userData = await userRes.json(); const userId = userData.user.id; if (!userId) return; const res = await fetch(`/api/user/${userId}/custom-meetings`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ meetingId }) }); const data = await res.json(); if (data.success) setAllMeetingTypes((prev) => prev.filter((m) => m.id && m.id !== meetingId)); else console.error("Failed to delete meeting:", data.error); } catch (err) { console.error("Delete meeting error:", err); }
   };
@@ -1095,8 +1064,6 @@ export default function MeetingsPage() {
     setStartTimeText("");
     setEndTimeText("");
     setErrors({});
-    setTimeConflictWarning("");
-    setHasConfirmedConflict(false);
     setEditingMeetingId(null);
   }, [clients, selectedPlan]);
   const handleSubmit = async (e: React.FormEvent) => {
@@ -1111,7 +1078,7 @@ export default function MeetingsPage() {
       const result = await response.json();
       if (response.ok) {
         toast.success(isEditing ? "Meeting updated successfully!" : "Meeting created successfully!");
-        if (isEditing) { setFormData({ ...DEFAULT_MEETING_FORM_DATA, meetingType: formData.meetingType, client: formData.client, clientId: formData.clientId }); setStartTimeText(""); setEndTimeText(""); setErrors({}); setTimeConflictWarning(""); setHasConfirmedConflict(false); setEditingMeetingId(null); setMeetingModalOpen(false); }
+        if (isEditing) { setFormData({ ...DEFAULT_MEETING_FORM_DATA, meetingType: formData.meetingType, client: formData.client, clientId: formData.clientId }); setStartTimeText(""); setEndTimeText(""); setErrors({}); setEditingMeetingId(null); setMeetingModalOpen(false); }
         else { createdMeetingData.current = { ...formData }; setCreatedMeetingId(result?.data?.id ?? null); resetMeetingForm(); setMeetingModalOpen(false); setPostSaveView("created"); setPostSaveDialogOpen(true); }
         await fetchMeetings();
       } else {
@@ -1208,8 +1175,6 @@ export default function MeetingsPage() {
     setStartTimeText(snap?.time ? formatTimeAbbrev(snap.time) : "");
     setEndTimeText(snap?.endTime ? formatTimeAbbrev(snap.endTime) : "");
     setErrors({});
-    setTimeConflictWarning("");
-    setHasConfirmedConflict(false);
     resetDuplicateChanges();
     setPostSaveView("choose");
   };
@@ -1253,13 +1218,8 @@ export default function MeetingsPage() {
     if (!formData.endTime) { toast.error("Please choose an end time for the duplicated meeting"); return; }
     // Only the sections the advisor chose to change can be incomplete.
     if (!validateDuplicateChanges()) { toast.error("Please complete the changes you selected before duplicating"); return; }
-    // A duplicate has to move to a FREE slot. Only now — when the advisor has
-    // actually asked for it — is a taken date AND time refused; opening the prompt
-    // says nothing, because the same time on another date is perfectly valid.
-    if (checkTimeConflict(formData.date, formData.time, formData.address || "", formData.format)) {
-      toast.error("That date and time is already taken. Choose a different date or time for the duplicate.");
-      return;
-    }
+    // No slot check: a duplicate is allowed to keep the date and time of the
+    // meeting it was copied from (and of any other meeting).
     setIsSubmitting(true);
     try {
       const response = await fetch("/api/meetings", {
@@ -1337,7 +1297,7 @@ export default function MeetingsPage() {
     setFormData(form);
     setStartTimeText(formatTimeAbbrev(form.time));
     setEndTimeText(formatTimeAbbrev(form.endTime));
-    setEditingMeetingId(meeting.id); setHasConfirmedConflict(false); setMeetingModalOpen(true);
+    setEditingMeetingId(meeting.id); setMeetingModalOpen(true);
     toast.success("Meeting data loaded for editing. Make your changes and submit to update.");
   };
   /**
@@ -1354,16 +1314,13 @@ export default function MeetingsPage() {
     setEndTimeText(form.endTime ? formatTimeAbbrev(form.endTime) : "");
     setEditingMeetingId(null);
     setErrors({});
-    setHasConfirmedConflict(false);
     resetDuplicateChanges();
     setPostSaveView("choose");
     setPostSaveDialogOpen(true);
-    // No conflict warning on OPEN: a copy may legitimately keep the time and move
-    // to another date, so a clash is only refused when Create Duplicate is pressed.
   };
   const handleCancelEdit = () => {
     setFormData({ meetingType: "", customMeetingType: "", client: "", clientId: "", date: "", time: "", hour: "", minute: "", ampm: "", endTime: "", endHour: "", endMinute: "", endAmpm: "", timezone: "America/New_York", duration: "", customDuration: "", format: "", platform: "", customPlatform: "", meetingUrl: "", meetingLink: "", maxAttendees: "", description: "", address: "", city: "", state: "", zip: "", language: "English", benefitsCategory: "", customBenefitsCategory: "" });
-    setStartTimeText(""); setEndTimeText(""); setErrors({}); setTimeConflictWarning(""); setHasConfirmedConflict(false); setEditingMeetingId(null); setMeetingModalOpen(false);
+    setStartTimeText(""); setEndTimeText(""); setErrors({}); setEditingMeetingId(null); setMeetingModalOpen(false);
     toast.info("Edit cancelled. Form reset to create new meeting.");
   };
   // Open the Schedule-a-Meeting modal pre-filled with a chosen day (Calendar quick-add / drawer).
@@ -1379,8 +1336,6 @@ export default function MeetingsPage() {
       setStartTimeText("");
       setEndTimeText("");
       setErrors({});
-      setTimeConflictWarning("");
-      setHasConfirmedConflict(false);
       setEditingMeetingId(null);
       setMeetingModalOpen(true);
     },
@@ -2016,17 +1971,6 @@ export default function MeetingsPage() {
               </div>
             </div>
 
-            {/* Time Conflict Warning */}
-            {timeConflictWarning && (
-              <div className="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-700/50 rounded-md">
-                <AlertTriangle className="h-4 w-4 text-amber-600 mt-0.5 shrink-0" />
-                <div className="text-xs text-amber-700 dark:text-amber-200">
-                  <p className="font-medium mb-1">Time Conflict</p>
-                  <p>{timeConflictWarning}</p>
-                </div>
-              </div>
-            )}
-
             {/* Pinned to the bottom of the scrolling dialog: the form is long
                 enough to scroll, and the Save/Cancel pair used to travel out of
                 view. `-mx-6` is the horizontal half of the dialog's padding (the
@@ -2211,6 +2155,8 @@ export default function MeetingsPage() {
                         ? `${formatTime12h(formData.time)}${formData.endTime ? ` – ${formatTime12h(formData.endTime)}` : ""}`
                         : "—"}
                     </span>
+                    <span className="text-muted-foreground">Language:</span>
+                    <span className="font-medium">{formData.language || "—"}</span>
                     <span className="text-muted-foreground">Benefit Category:</span>
                     <span className="font-medium truncate">
                       {formData.benefitsCategory === "Other" &&
@@ -2220,16 +2166,6 @@ export default function MeetingsPage() {
                     </span>
                   </div>
                 </div>
-
-                {/* The slot the copy would land in is taken — said here so the
-                    refusal outlives the toast that announced it, whichever
-                    sections the advisor chose to change. */}
-                {timeConflictWarning && (
-                  <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 dark:border-amber-700/50 dark:bg-amber-900/30">
-                    <AlertTriangle className="h-4 w-4 text-amber-600 mt-0.5 shrink-0" />
-                    <p className="text-xs text-amber-700 dark:text-amber-200">{timeConflictWarning}</p>
-                  </div>
-                )}
 
                 {/* Meeting topic — the meeting type, plus the description that
                     explains it. */}

@@ -1299,13 +1299,12 @@ describe("Schedule meeting dialog", () => {
       "aria-disabled",
       "true",
     );
-    // Opening the prompt says NOTHING about the slot: the same time on another
-    // date is a perfectly good duplicate, so there is no warning to give yet.
+    // Opening the prompt says NOTHING about the slot.
     expect(mocks.toastWarning).not.toHaveBeenCalled();
     expect(mocks.toastError).not.toHaveBeenCalled();
   });
 
-  it("refuses a duplicate in the slot the original already takes", async () => {
+  it("duplicates a meeting in the same date and time as the original", async () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByText("Benefits Overview");
@@ -1326,14 +1325,29 @@ describe("Schedule meeting dialog", () => {
     expect(within(dialog).getByText("2 hours")).toBeInTheDocument();
     expect(within(dialog).getByText("2:00 PM – 4:00 PM")).toBeInTheDocument();
 
-    // …so asking to create it is refused, and nothing is sent.
+    // …and that same slot is allowed: the copy keeps the original's date and
+    // time, with no "Duplicate time selected" warning in the way.
     await user.click(screen.getByRole("button", { name: "Create Duplicate" }));
 
-    expect(mocks.toastError).toHaveBeenCalledWith(
-      "That date and time is already taken. Choose a different date or time for the duplicate.",
+    await waitFor(() => expect(postCalls()).toHaveLength(1));
+    const [, init] = postCalls()[0];
+    expect(JSON.parse(init.body)).toMatchObject({
+      meetingType: "Understanding Your Benefits",
+      clientId: "plan-1",
+      date: "2027-06-15",
+      time: "14:00",
+      endTime: "16:00",
+      duration: "2 hours",
+      language: "Spanish",
+      status: "Upcoming",
+    });
+    expect(
+      screen.queryByText(/Duplicate time selected/),
+    ).not.toBeInTheDocument();
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(
+      "Meeting duplicated successfully!",
     );
-    expect(postCalls()).toHaveLength(0);
-    expect(screen.getByTestId("duplicate-step")).toHaveTextContent("Step 2 of 2");
   });
 
   it("duplicates a card into a new date, keeping the same time", async () => {
@@ -1781,9 +1795,15 @@ describe("Post-save duplicate flow", () => {
     await user.click(within(dialog).getByTestId("duplicate-change-language"));
     await user.click(within(dialog).getByTestId("duplicate-continue"));
 
-    // The duplicate is already complete — the receipt shows what is copied.
-    expect(within(dialog).getByText("1.5 hours")).toBeInTheDocument();
-    expect(within(dialog).getByText("Acme Corp")).toBeInTheDocument();
+    // The duplicate is already complete — the receipt shows what is copied,
+    // including the meeting's language.
+    const receipt = within(dialog).getByText("Meeting Type:").closest(
+      "div",
+    ) as HTMLElement;
+    expect(within(receipt).getByText("1.5 hours")).toBeInTheDocument();
+    expect(within(receipt).getByText("Acme Corp")).toBeInTheDocument();
+    expect(within(receipt).getByText("Language:")).toBeInTheDocument();
+    expect(within(receipt).getByText("English")).toBeInTheDocument();
     // And the counter moves on to the second (last) step.
     expect(screen.getByTestId("duplicate-step")).toHaveTextContent(
       "Step 2 of 2",
@@ -2163,8 +2183,7 @@ describe("Meetings page edge cases", () => {
 
     expect(screen.queryByText("Schedule a Meeting")).not.toBeInTheDocument();
     expect(screen.getByTestId("duplicate-step")).toHaveTextContent("Step 1 of 2");
-    // No slot warning on open — the same time on another date is fine, so the
-    // clash is only refused when the duplicate is actually created.
+    // No slot warning on open (nor when the duplicate is created).
     expect(mocks.toastWarning).not.toHaveBeenCalled();
   });
 
