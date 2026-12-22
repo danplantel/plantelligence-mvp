@@ -695,7 +695,14 @@ export function PortalEmployeeResourcesEditor() {
   }, [refetchPortal, resetSave, reseedFromPlan]);
 
   return (
-    <PortalEditorShell footer={<PortalEditorActionBar />}>
+    <PortalEditorShell
+      footer={<PortalEditorActionBar />}
+      // The dashboard's Employee Resources panel wears the same chrome surface
+      // as the Create/Edit Client and Benefit panels: light grey tool surface in
+      // light mode, and the app background token (#18181a) in dark mode instead
+      // of the gray-900 slab the other portal panels still use.
+      surfaceClassName="bg-gray-100 dark:bg-background"
+    >
       <div className="space-y-8">
         {/* Section 1 — can employees reach this page at all? The hub is opt-in per
             plan, so its state belongs at the top: an advisor who sets up questions on

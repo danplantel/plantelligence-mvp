@@ -228,6 +228,20 @@ describe("PortalEmployeeResourcesEditor hero background", () => {
     expect(builders.map((node) => node.dataset.plan)).toEqual(["plan-1"]);
   });
 
+  it("paints the panel on the app background in dark mode, like Create/Edit Client", () => {
+    const { container } = render(<PortalEmployeeResourcesEditor />);
+
+    const panel = container.querySelector(
+      "[data-editor-panel-header]",
+    )?.parentElement as HTMLElement | null;
+    expect(panel).not.toBeNull();
+    // Light mode keeps the portal's grey tool surface…
+    expect(panel?.className).toContain("bg-gray-100");
+    // …while dark mode uses the app background token (#18181a), not gray-900.
+    expect(panel?.className).toContain("dark:bg-background");
+    expect(panel?.className).not.toContain("dark:bg-gray-900");
+  });
+
   it("previews the band through employeePortalPreview without writing", async () => {
     const user = userEvent.setup();
     render(<PortalEmployeeResourcesEditor />);

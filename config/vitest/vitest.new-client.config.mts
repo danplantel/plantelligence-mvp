@@ -29,6 +29,8 @@ const newClientTests = [
   "components/wizard/__tests__/new-client-wizard.test.tsx",
   // Hero Banner / brand image crop editor (preview stability across canvas measurement)
   "components/ui/__tests__/simple-image-editor-modal.test.tsx",
+  // Brand Images slots (including the Employee Resources Header's 8:3 crop guide)
+  "components/wizard/steps/__tests__/brand-images-section.test.tsx",
   // Brand-image utilities (hero/thumbnail crops, URL resolution)
   "components/wizard/new-client-steps/sections/utils/__tests__/utils.test.ts",
   // The theme picker's example cards carry their own theme's shape and fonts

@@ -24,6 +24,13 @@ interface PortalEditorShellProps {
    * autosave toast rather than a header chip.
    */
   headerBadge?: React.ReactNode;
+  /**
+   * Panel surface override. Defaults to the portal's light-grey tool surface
+   * (so the panel reads as distinct from the white page); a host may pass the
+   * app's own surface instead, e.g. the Employee Resources admin panel paints
+   * dark mode on the app background token like Create/Edit Client and Benefit.
+   */
+  surfaceClassName?: string;
 }
 
 /**
@@ -40,6 +47,7 @@ export function PortalEditorShell({
   title,
   eyebrow,
   headerBadge,
+  surfaceClassName,
 }: PortalEditorShellProps) {
   const {
     isOpen,
@@ -58,8 +66,10 @@ export function PortalEditorShell({
       onClose={closePanel}
       eyebrow={eyebrow ?? "Portal Editing"}
       title={title ?? target.label}
-      // A light grey tool surface makes the panel distinct from the white portal.
-      surfaceClassName="bg-gray-100 dark:bg-gray-900"
+      // A light grey tool surface makes the panel distinct from the white portal
+      // (dark mode uses the app background token, like Create/Edit Client and
+      // Benefit, unless a host overrides the surface).
+      surfaceClassName={surfaceClassName ?? "bg-gray-100 dark:bg-gray-900"}
       // Red, not neutral: the Live badge says the panel is editing the LIVE page,
       // and every portal panel wears it — alongside any page-specific badge.
       headerBadge={

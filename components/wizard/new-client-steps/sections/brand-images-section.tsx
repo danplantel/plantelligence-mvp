@@ -102,8 +102,10 @@ const BRAND_IMAGE_SLOTS = [
     accept: ".png,.jpg,.jpeg,.webp",
     // Same upload / Choose Default Image / crop flow as the other slots.
     defaultPhoteButton: true,
-    previewAspectRatio: 16 / 9,
-    previewLabel: "Header preview (16:9)",
+    // The band is 1600 × 600 (8:3), so both the card preview and the crop
+    // guide use that ratio instead of a 16:9 photo frame or the square default.
+    previewAspectRatio: 1600 / 600,
+    previewLabel: "Header preview (8:3)",
   },
 ];
 
@@ -116,6 +118,20 @@ const BRAND_IMAGE_SLOTS = [
  */
 const SECONDARY_BANNER_GUIDE_WIDTH = 580;
 const SECONDARY_BANNER_GUIDE_HEIGHT = 161;
+
+/**
+ * The Employee Resources Header's crop guide.
+ *
+ * 600 × 225 is 8:3 — the 1600 × 600 band the slot recommends and the Employee
+ * Resources page renders — so the rectangle the advisor drags matches that
+ * band. Without a branch of its own this slot fell through to the square
+ * 300 × 300 / 500 × 500 defaults, which is why its canvas opened square.
+ * Exporting at 1600 / 600 restores the saved crop to the slot's full 1600 × 600.
+ */
+const EMPLOYEE_RESOURCES_HERO_GUIDE_WIDTH = 600;
+const EMPLOYEE_RESOURCES_HERO_GUIDE_HEIGHT = 225;
+const EMPLOYEE_RESOURCES_HERO_EXPORT_SCALE =
+  1600 / EMPLOYEE_RESOURCES_HERO_GUIDE_WIDTH;
 
 export function BrandImagesSection({
   brandImages,
@@ -621,6 +637,8 @@ export function BrandImagesSection({
               ? "Featured Image"
               : pendingImageData.slotKey === "secondaryBanner"
               ? "Page Image Header"
+              : pendingImageData.slotKey === "employeeResourcesHero"
+              ? "Employee Resources Header"
               : pendingImageData.slotKey === "favicon"
               ? "Favicon"
               : "Image"
@@ -632,6 +650,8 @@ export function BrandImagesSection({
               ? "This image appears beside the company introduction on your Benefits Hub homepage and in card and preview placements. Upload a centered image with space around the edges."
               : pendingImageData.slotKey === "secondaryBanner"
               ? "Used as the header background on interior Benefits Hub pages, such as News & Events. If none is uploaded, the Hero Banner Image is used."
+              : pendingImageData.slotKey === "employeeResourcesHero"
+              ? "The header band on the Employee Resources page, and only that page. Upload a 1600 × 600 image for best results; if none is uploaded, the page uses its own bundled default."
               : "Upload and edit your image."
           }
           value={pendingImageData.data.url || ""}
@@ -649,13 +669,16 @@ export function BrandImagesSection({
               ? "Save Featured Image"
               : pendingImageData.slotKey === "secondaryBanner"
               ? "Save Page Image Header"
+              : pendingImageData.slotKey === "employeeResourcesHero"
+              ? "Save Employee Resources Header"
               : pendingImageData.slotKey === "favicon"
               ? "Save Icon"
               : "Save Image"
           }
           canvasWidth={
             pendingImageData.slotKey === "header" ||
-            pendingImageData.slotKey === "secondaryBanner"
+            pendingImageData.slotKey === "secondaryBanner" ||
+            pendingImageData.slotKey === "employeeResourcesHero"
               ? 640
               : pendingImageData.slotKey === "thumbnail"
               ? 600
@@ -663,7 +686,8 @@ export function BrandImagesSection({
           }
           canvasHeight={
             pendingImageData.slotKey === "header" ||
-            pendingImageData.slotKey === "secondaryBanner"
+            pendingImageData.slotKey === "secondaryBanner" ||
+            pendingImageData.slotKey === "employeeResourcesHero"
               ? 600
               : pendingImageData.slotKey === "thumbnail"
               ? 600
@@ -682,6 +706,8 @@ export function BrandImagesSection({
             pendingImageData.slotKey === "header" ||
             pendingImageData.slotKey === "secondaryBanner"
               ? 3.5
+              : pendingImageData.slotKey === "employeeResourcesHero"
+              ? EMPLOYEE_RESOURCES_HERO_EXPORT_SCALE
               : pendingImageData.slotKey === "thumbnail"
               ? THUMBNAIL_EXPORT_SCALE
               : 1
@@ -695,18 +721,22 @@ export function BrandImagesSection({
               ? THUMBNAIL_GUIDE_WIDTH
               : pendingImageData.slotKey === "secondaryBanner"
                 ? SECONDARY_BANNER_GUIDE_WIDTH
-                : pendingImageData.slotKey === "header"
-                  ? 580
-                  : 300
+                : pendingImageData.slotKey === "employeeResourcesHero"
+                  ? EMPLOYEE_RESOURCES_HERO_GUIDE_WIDTH
+                  : pendingImageData.slotKey === "header"
+                    ? 580
+                    : 300
           }
           guidelineHeight={
             pendingImageData.slotKey === "thumbnail"
               ? THUMBNAIL_GUIDE_HEIGHT
               : pendingImageData.slotKey === "secondaryBanner"
                 ? SECONDARY_BANNER_GUIDE_HEIGHT
-                : pendingImageData.slotKey === "header"
-                  ? 240
-                  : 300
+                : pendingImageData.slotKey === "employeeResourcesHero"
+                  ? EMPLOYEE_RESOURCES_HERO_GUIDE_HEIGHT
+                  : pendingImageData.slotKey === "header"
+                    ? 240
+                    : 300
           }
           guidelinePadding={20}
           canvasOverlay={
