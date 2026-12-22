@@ -20,7 +20,10 @@ import {
   type HeroSegmentMode,
 } from "@/components/wizard/new-client-steps/sections/components/hero-background-card";
 import { WelcomeStatementCard } from "@/components/wizard/new-client-steps/sections/components/welcome-statement-card";
-import type { EditorSection } from "@/components/wizard/new-client-steps/sections/components/editor-panel-wrapper";
+import {
+  PANEL_SECTION_SURFACE,
+  type EditorSection,
+} from "@/components/wizard/new-client-steps/sections/components/editor-panel-wrapper";
 import { portalEditAnchor } from "@/lib/portal-editor-sections";
 import type {
   BrandImageData,
@@ -358,6 +361,8 @@ export function usePlanPreviewEditorSections({
             onCompanyDataChange("typographyTheme", id)
           }
           compact
+          // Same card surface the Employee Resources panel uses for its sections.
+          className={PANEL_SECTION_SURFACE}
           // Same AI suggestion as Create Plan, using this plan's saved website.
           enableAiSuggestion
           websiteUrl={companyData?.companyWebsite}
@@ -369,7 +374,7 @@ export function usePlanPreviewEditorSections({
       title: "Images",
       content: (
         <div className="space-y-4">
-          <Card className="dark:bg-gray-800">
+          <Card className={PANEL_SECTION_SURFACE}>
             <CardHeader className="pb-2">
               <CardTitle className="text-sm dark:text-gray-100">
                 Company Logo <span className="text-red-500">*</span>
@@ -393,7 +398,7 @@ export function usePlanPreviewEditorSections({
               background" affordance scrolls here. An anchor, not a section: the
               "Images" section also holds the Company Logo card above. */}
           <div data-edit-anchor={portalEditAnchor.heroBackground}>
-            <Card className="dark:bg-gray-800">
+            <Card className={PANEL_SECTION_SURFACE}>
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm dark:text-gray-100">
                   Hero Banner Image <span className="text-red-500">*</span>
@@ -426,7 +431,7 @@ export function usePlanPreviewEditorSections({
       title: "Hero Content",
       content: (
         <div className="space-y-4">
-          <Card className="dark:bg-gray-800">
+          <Card className={PANEL_SECTION_SURFACE}>
             <CardHeader className="pb-2">
               <CardTitle className="text-sm dark:text-gray-100">
                 Welcome Message
@@ -448,7 +453,7 @@ export function usePlanPreviewEditorSections({
           </Card>
 
           <Card
-            className="dark:bg-gray-800"
+            className={PANEL_SECTION_SURFACE}
             onMouseDown={() => onFieldFocus?.("banner")}
           >
             <CardHeader className="pb-2">
@@ -485,7 +490,7 @@ export function usePlanPreviewEditorSections({
               onBrandImagesChange={handleBrandImagesChange}
             />
           </div>
-          <Card className="dark:bg-gray-800">
+          <Card className={PANEL_SECTION_SURFACE}>
             <CardHeader className="pb-2">
               <CardTitle className="text-sm dark:text-gray-100">
                 Mission Statement

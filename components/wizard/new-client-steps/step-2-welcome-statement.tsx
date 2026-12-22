@@ -12,7 +12,10 @@ import type {
   CompanyLogoData,
   WelcomeStatementData,
 } from "@/types/new-client-wizard";
-import { EditorPanelWrapper } from "./sections/components/editor-panel-wrapper";
+import {
+  EditorPanelWrapper,
+  PANEL_SECTION_SURFACE,
+} from "./sections/components/editor-panel-wrapper";
 import { BannerSectionEditor } from "./sections/components/banner-section-editor";
 import { ThumbnailSectionEditor } from "./sections/components/thumbnail-section-editor";
 import { WelcomeStatementCard } from "./sections/components/welcome-statement-card";
@@ -1246,6 +1249,7 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
                 value={typographyTheme}
                 onChange={handleTypographyChange}
                 compact
+                className={PANEL_SECTION_SURFACE}
                 enableAiSuggestion
                 websiteUrl={stepData.companyBasics?.companyWebsite}
                 companyName={stepData.companyBasics?.companyName}
@@ -1290,7 +1294,7 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
                   onFieldFocus={() => focusPreviewField("banner")}
                 />
                 <div ref={heroContentRef} className="mt-4">
-                  <Card className="dark:bg-gray-800">
+                  <Card className={PANEL_SECTION_SURFACE}>
                     <CardHeader className="pb-2">
                       <CardTitle className="text-sm dark:text-gray-100">Hero Content</CardTitle>
                     </CardHeader>

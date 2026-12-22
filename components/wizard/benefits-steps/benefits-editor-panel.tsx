@@ -30,7 +30,11 @@ import {
   setHelpCardEnabled,
 } from "@/lib/help-card-layout";
 import { topicLocationForCategory } from "@/lib/topic-locations";
-import { EditorPanelWrapper } from "@/components/wizard/new-client-steps/sections/components/editor-panel-wrapper";
+import {
+  EditorPanelWrapper,
+  PANEL_SECTION_CARD,
+  PANEL_SECTION_SURFACE,
+} from "@/components/wizard/new-client-steps/sections/components/editor-panel-wrapper";
 import {
   benefitEditAnchor,
   portalSectionId,
@@ -1339,7 +1343,10 @@ export function BenefitsEditorPanel({
         ) : undefined
       }
     >
-      <div className="flex flex-col gap-12 p-6 pb-20">
+      {/* No horizontal padding here: EditorPanelWrapper already insets the body
+          by `px-4`, which is the spacing the Edit Client and Employee Resources
+          panels use. The old `p-6` added 24px on each side on top of that. */}
+      <div className="flex flex-col gap-12 pb-20">
         {/* Visibility — only the portal panel passes this, and it leads: whether the
             hub is published frames everything set below it. The description matches
             the Employee Resources panel's Section 1 word for word, adapted to a
@@ -1361,13 +1368,12 @@ export function BenefitsEditorPanel({
             number={sectionNumber(1)}
             title="Portal Header Button"
           />
-          <div className="space-y-4">
-            <p className="text-[13px] text-muted-foreground leading-relaxed">
-              Every portal page carries one call to action in its header. This
-              is a plan-wide setting, so it applies to every benefit in this
-              plan.
-            </p>
-
+          <p className="mb-4 text-[13px] text-muted-foreground leading-relaxed">
+            Every portal page carries one call to action in its header. This
+            is a plan-wide setting, so it applies to every benefit in this
+            plan.
+          </p>
+          <div className={cn(PANEL_SECTION_CARD, "space-y-4")}>
             <RadioGroup
               value={headerCtaSetting.mode}
               onValueChange={(value) =>
@@ -1563,7 +1569,7 @@ export function BenefitsEditorPanel({
             }
             title="Typography"
             compact
-            className="border-none shadow-none bg-transparent dark:bg-transparent"
+            className={PANEL_SECTION_SURFACE}
             // Same AI suggestion as Create Plan, using the selected
             // plan's company website.
             enableAiSuggestion
@@ -1583,7 +1589,7 @@ export function BenefitsEditorPanel({
           )}
         >
           <SectionHeader number={sectionNumber(3)} title="Branding" />
-          <div className="space-y-8">
+          <div className={cn(PANEL_SECTION_CARD, "space-y-8")}>
             <div
               className={cn(
                 "space-y-4 rounded-xl transition-all duration-300",
@@ -1759,7 +1765,7 @@ export function BenefitsEditorPanel({
           )}
         >
           <SectionHeader number={sectionNumber(4)} title="Benefit Messaging" />
-          <div className="space-y-6">
+          <div className={cn(PANEL_SECTION_CARD, "space-y-6")}>
             <div
               className="space-y-2"
               data-field="benefitTitle"

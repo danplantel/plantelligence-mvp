@@ -629,3 +629,43 @@ describe("BenefitsEditorPanel preview scroll hand-off", () => {
     capture.stop();
   });
 });
+
+describe("BenefitsEditorPanel section surfaces", () => {
+  beforeEach(() => {
+    seed();
+  });
+
+  it("paints every section's controls on the Employee Resources card surface", () => {
+    renderPanel();
+
+    const headings = screen.getAllByText(/^Section \d+:/);
+    expect(headings.length).toBeGreaterThanOrEqual(6);
+
+    for (const heading of headings) {
+      const section = heading.closest(".rounded-xl") as HTMLElement | null;
+      expect(section, heading.textContent ?? "").not.toBeNull();
+      const card = section?.querySelector(
+        ".rounded-lg.border-muted.bg-white",
+      ) as HTMLElement | null;
+      expect(card, heading.textContent ?? "").not.toBeNull();
+      expect(card?.className, heading.textContent ?? "").toContain(
+        "dark:bg-gray-800",
+      );
+    }
+  });
+
+  it("uses the same side spacing inside the panel as Client and Employee Resources", () => {
+    renderPanel();
+
+    const body = document.querySelector("[data-lenis-wrapper]") as HTMLElement;
+    const content = body.querySelector(
+      "[data-lenis-content] > div",
+    ) as HTMLElement | null;
+    expect(body.className).toContain("px-4");
+    expect(content).not.toBeNull();
+    // The wrapper's px-4 is the only horizontal inset — no extra p-6 on the
+    // content column like the benefits panel used to add.
+    expect(content?.className).toContain("pb-20");
+    expect(content?.className).not.toMatch(/\bp[xy]?-(4|6)\b/);
+  });
+});

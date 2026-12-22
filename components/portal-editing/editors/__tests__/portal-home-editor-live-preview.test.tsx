@@ -99,6 +99,27 @@ describe("PortalHomeEditor live preview", () => {
     );
   });
 
+  it("paints each section's controls on the Employee Resources card surface", () => {
+    const { container } = render(<PortalHomeEditor />);
+
+    for (const id of [
+      "typography",
+      "images",
+      "hero-content",
+      "mission-statement",
+    ]) {
+      const section = container.querySelector(
+        `[data-section-id="${id}"]`,
+      ) as HTMLElement | null;
+      expect(section, id).not.toBeNull();
+      const surface = section?.querySelector(
+        ".rounded-lg.border-muted.bg-white",
+      ) as HTMLElement | null;
+      expect(surface, id).not.toBeNull();
+      expect(surface?.className, id).toContain("dark:bg-gray-800");
+    }
+  });
+
   it("carries the footer disclosure as the panel's own last section, opened at full width", async () => {
     const user = userEvent.setup();
     render(<PortalHomeEditor />);

@@ -2,6 +2,7 @@
 
 import { CardTitle } from "@/components/ui/card";
 import { BrandImageUpload } from "@/components/ui/brand-image-upload";
+import { PANEL_SECTION_SURFACE } from "./editor-panel-wrapper";
 import { FEATURED_IMAGE_HELPER_TEXT } from "../../constants/brand-image-guides";
 import type { BrandImageData } from "@/types/new-client-wizard";
 
@@ -31,7 +32,7 @@ export function ThumbnailSectionEditor({
   isUploading = false,
 }: ThumbnailSectionEditorProps) {
   return (
-    <div className="rounded-xl border border-[#efefef] dark:border-[#1c1c1c] bg-card dark:bg-gray-800 text-card-foreground p-6">
+    <div className={`${PANEL_SECTION_SURFACE} text-card-foreground p-6`}>
       <CardTitle className="flex items-center gap-2 text-base font-semibold dark:text-gray-100">
         Featured Image
       </CardTitle>

@@ -26,6 +26,21 @@ export interface EditorSection {
   content: React.ReactNode;
 }
 
+/**
+ * The surface a section's controls sit on inside an Editing Panel.
+ *
+ * Established by the Employee Resources panel: a white card on the panel's
+ * tool surface in light mode, and gray-800 (≈ #202938) on the #18181a panel in
+ * dark mode, so each section reads as its own block.
+ *
+ * `PANEL_SECTION_SURFACE` is the card for components that bring their own
+ * padding (the shared `Card` and plain cards); `PANEL_SECTION_CARD` adds the
+ * padding for raw section content.
+ */
+export const PANEL_SECTION_SURFACE =
+  "rounded-lg border border-muted bg-white dark:border-muted dark:bg-gray-800";
+export const PANEL_SECTION_CARD = cn(PANEL_SECTION_SURFACE, "p-4");
+
 interface EditorPanelWrapperProps {
   isOpen: boolean;
   isAnimating: boolean;

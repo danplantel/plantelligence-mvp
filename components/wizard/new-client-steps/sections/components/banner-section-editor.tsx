@@ -8,6 +8,7 @@ import { ImageIcon, Settings, Image as ImageIcon2, Loader2 } from "lucide-react"
 import { useNewClientWizardStore } from "@/lib/new-client-wizard-store";
 import { deleteFromR2 } from "@/lib/upload-to-r2";
 import { BannerOverlaySettingsCard } from "./banner-overlay-settings-card";
+import { PANEL_SECTION_SURFACE } from "./editor-panel-wrapper";
 import { HeroBackgroundCard, type HeroSegmentMode } from "./hero-background-card";
 import { ModalGallery } from "@/components/ui/modalGallery";
 import { useHeroOverlaySettings } from "../hooks/use-hero-overlay-settings";
@@ -362,7 +363,7 @@ export function BannerSectionEditor({
       {/* Company Logo Editor at the very top — self-contained
           UniversalImageEditorModal matching Step 1. */}
       <Card
-        className="dark:bg-gray-800 relative overflow-hidden"
+        className={`${PANEL_SECTION_SURFACE} relative overflow-hidden`}
         onMouseDown={() => onFieldFocus?.()}
       >
         <CardHeader>
@@ -440,7 +441,7 @@ export function BannerSectionEditor({
 
       {/* Hero Background Image */}
       <Card
-        className="dark:bg-gray-800"
+        className={PANEL_SECTION_SURFACE}
         ref={heroBackgroundCardRef}
         data-field="brandImages.header"
       >
@@ -483,7 +484,10 @@ export function BannerSectionEditor({
       </Card>
 
       {/* Hero Overlay Settings */}
-      <Card className="dark:bg-gray-800" onMouseDown={() => onFieldFocus?.()}>
+      <Card
+        className={PANEL_SECTION_SURFACE}
+        onMouseDown={() => onFieldFocus?.()}
+      >
         <CardHeader>
           <CardTitle className="flex items-center gap-2 dark:text-gray-100">
             <Settings className="w-5 h-5 text-accent-blue" />
