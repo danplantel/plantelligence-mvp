@@ -1,6 +1,7 @@
 import React from "react";
 
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -904,6 +905,63 @@ describe("BenefitsStep1", () => {
 
       expect(screen.getByText("Key Contact")).toBeInTheDocument();
       expect(screen.queryByText("Messaging")).not.toBeInTheDocument();
+    });
+  });
+
+  /**
+   * Step 1 fills the draft from the plan and the Benefit row as it loads. That
+   * is the server's own data arriving, not an advisor edit, so it must not PUT
+   * the draft straight back — the "Saving…" toast that used to appear on open.
+   */
+  describe("draft auto-save", () => {
+    const draftWrites = (fetchMock: ReturnType<typeof installFetch>) =>
+      fetchMock.mock.calls.filter((call) => {
+        const [input, init] = call as unknown as [
+          RequestInfo | URL,
+          RequestInit | undefined,
+        ];
+        const url = String(input);
+        return (
+          url.includes("/api/clients/plan-1/benefits/") &&
+          url.includes("updateOnly=1") &&
+          init?.method === "PUT"
+        );
+      });
+
+    async function settle(ms = 900) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, ms));
+      });
+    }
+
+    it("does not PUT the draft the category pre-fill loads", async () => {
+      const fetchMock = installFetch();
+
+      await renderReady({ sections: ["messaging"] });
+      // The pre-fill lands, then the debounce gets its chance to fire.
+      await settle();
+
+      expect(draftWrites(fetchMock)).toHaveLength(0);
+    });
+
+    it("PUTs the draft once the advisor edits a field after the pre-fill", async () => {
+      const fetchMock = installFetch();
+
+      await renderReady({ sections: ["messaging"] });
+      await settle(700);
+
+      // The intro message is a field the draft auto-save writes.
+      fireEvent.change(
+        screen.getByPlaceholderText(
+          "Provide a high-level overview of this benefit for employees...",
+        ),
+        { target: { value: "A great retirement benefit." } },
+      );
+
+      await waitFor(
+        () => expect(draftWrites(fetchMock).length).toBeGreaterThan(0),
+        { timeout: 3000 },
+      );
     });
   });
 });

@@ -49,6 +49,8 @@ const editBenefitTests = [
   "components/wizard/shared/__tests__/key-contact-image-card.test.tsx",
   // Step 1 → Messaging's seed copy: the plan sponsor's headline, per-category message
   "lib/__tests__/benefit-messaging-defaults.test.ts",
+  // The draft signature the autosave compares (ignores load-time bookkeeping)
+  "lib/__tests__/benefits-wizard-dirty.test.ts",
   // Contacts-tab invite surface
   "components/pages/benefits/__tests__/invite-collaborator-dialog.test.tsx",
   // GET/PUT/DELETE /api/clients/[id]/benefits/[category]

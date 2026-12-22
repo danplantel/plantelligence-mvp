@@ -24,6 +24,7 @@ import {
   HEADER_TABS_LIST_CLASS,
 } from "@/lib/header-tabs";
 import { useBenefitsWizardStore } from "@/lib/benefits-wizard-store";
+import { benefitsDraftSignature } from "@/lib/benefits-wizard-dirty";
 import { saveBenefit } from "@/lib/save-benefit";
 import {
   BenefitsActionError,
@@ -116,6 +117,24 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
   const router = useRouter();
   const { setTitle, setSubtitle } = usePageTitleContext();
   const [activeTab, setActiveTab] = useState<EditTabId>("branding");
+  /**
+   * True while the draft may still be re-seeded by the page itself: on entry, and
+   * right after a tab switch, the steps that mount fill the shared draft from the
+   * server (Step 1's plan + Benefit-row pre-fill, Step 4's documents, Step 5's
+   * disclaimers). Those writes are the app loading, not the advisor editing, so
+   * the autosave baseline follows them until the advisor's first pointer or key
+   * event — see the subscription in the autosave section below.
+   */
+  const absorbingSeedsRef = useRef(true);
+
+  /**
+   * Open a tab, re-arming that absorption: the tab being opened mounts a step
+   * that re-seeds the draft from the server before the advisor can touch it.
+   */
+  const selectTab = (tab: EditTabId) => {
+    absorbingSeedsRef.current = true;
+    setActiveTab(tab);
+  };
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [isHydrated, setIsHydrated] = useState(false);
@@ -313,7 +332,7 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
    * tick so the Preview tab — and its listener — is mounted before it fires.
    */
   const openPortalHeaderField = (fieldId: string) => {
-    setActiveTab("preview");
+    selectTab("preview");
     window.setTimeout(() => {
       window.dispatchEvent(
         new CustomEvent("openBenefitsEditor", {
@@ -495,22 +514,17 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
   // silently failing save.
   const stepDataAll = useBenefitsWizardStore((s) => s.stepData);
 
-  /** One string that changes whenever anything `saveBenefit` writes changes. */
+  /**
+   * One string that changes whenever an ADVISOR EDIT changes what `saveBenefit`
+   * would write.
+   *
+   * The projection drops the load-time bookkeeping the pre-fill writes (the
+   * plan snapshot, the Benefit-row snapshot, the loaded-category markers) — see
+   * [`benefitsDraftSignature`](../../../lib/benefits-wizard-dirty.ts:1) — so
+   * Step 1 re-running its pre-fill (a tab remount, say) is not an edit.
+   */
   const draftSignature = useMemo(
-    () =>
-      JSON.stringify(stepDataAll, (_key, value) => {
-        if (typeof File !== "undefined" && value instanceof File) {
-          return `file:${value.name}:${value.size}:${value.lastModified}`;
-        }
-        if (
-          typeof value === "string" &&
-          value.length > 512 &&
-          value.startsWith("data:")
-        ) {
-          return `data:${value.length}:${value.slice(0, 512)}`;
-        }
-        return value;
-      }),
+    () => benefitsDraftSignature(stepDataAll),
     [stepDataAll],
   );
 
@@ -523,6 +537,50 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
     if (!isHydrated || savedSignature !== null) return;
     setSavedSignature(draftSignature);
   }, [isHydrated, savedSignature, draftSignature]);
+
+  /**
+   * Let the baseline follow the loading writes until the advisor does something.
+   *
+   * The steps share this draft with the page and they fill it from the server as
+   * they load: Step 1 fetches the plan and the Benefit rows and pre-fills the
+   * branding/messaging fields, Step 4 loads the documents, Step 5 seeds the
+   * disclaimers — and all of that again whenever a tab mounts its step. Those
+   * writes are the app's own loading, not work the advisor did, but every one of
+   * them moved the signature, so the page reported "Saving…" and wrote the
+   * server's own data straight back on open and on every tab switch.
+   *
+   * So while the advisor has not touched anything since the page opened or the
+   * tab changed, the baseline follows the store and the draft stays clean. The
+   * first pointer or key event freezes it, and from then on a changed draft is
+   * an edit the autosave writes. A write only ever moves the baseline while the
+   * draft was clean before it, so an edit still waiting to be saved can never be
+   * swallowed by a later seed write.
+   */
+  useEffect(() => {
+    const freezeBaseline = () => {
+      absorbingSeedsRef.current = false;
+    };
+    window.addEventListener("pointerdown", freezeBaseline, true);
+    window.addEventListener("keydown", freezeBaseline, true);
+
+    const unsubscribe = useBenefitsWizardStore.subscribe((state, previous) => {
+      if (!absorbingSeedsRef.current) return;
+      const previousSignature = benefitsDraftSignature(previous.stepData);
+      const nextSignature = benefitsDraftSignature(state.stepData);
+      if (previousSignature === nextSignature) return;
+      setSavedSignature((current) =>
+        current !== null && current === previousSignature
+          ? nextSignature
+          : current,
+      );
+    });
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener("pointerdown", freezeBaseline, true);
+      window.removeEventListener("keydown", freezeBaseline, true);
+    };
+  }, []);
 
   const draftHeaderCta = normalizePortalHeaderCta(
     stepDataAll?.step1?.headerCta ??
@@ -576,7 +634,7 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
    */
   const autosavePauseAction: { label: string; onClick: () => void } | undefined =
     landingCardNeedsWork
-      ? { label: "Open Branding", onClick: () => setActiveTab("branding") }
+      ? { label: "Open Branding", onClick: () => selectTab("branding") }
       : missingHeaderCtaFields.length > 0
         ? openPreviewAction(missingHeaderCtaFields[0])
         : undefined;
@@ -827,7 +885,7 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
         ) : (
           <Tabs
             value={activeTab}
-            onValueChange={(value) => setActiveTab(value as EditTabId)}
+            onValueChange={(value) => selectTab(value as EditTabId)}
           >
             {/* Tab bar renders inside the fixed header via portal; falls back to
                 an inline bar if the header portal isn't mounted. */}

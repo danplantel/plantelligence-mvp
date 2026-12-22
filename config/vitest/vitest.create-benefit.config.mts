@@ -26,6 +26,8 @@ const createBenefitTests = [
   "components/pages/benefits/__tests__/invite-collaborator-dialog.test.tsx",
   // Step 1 → Messaging's seed copy: the plan sponsor's headline, per-category message
   "lib/__tests__/benefit-messaging-defaults.test.ts",
+  // The draft signature the leave guard and autosave compare
+  "lib/__tests__/benefits-wizard-dirty.test.ts",
   // The step writes' shared status that drives the header pill
   "lib/__tests__/benefits-save-status.test.ts",
   // The shared actionable error copy for save/publish/action failures

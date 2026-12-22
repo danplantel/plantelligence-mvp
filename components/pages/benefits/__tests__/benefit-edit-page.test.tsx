@@ -23,8 +23,31 @@ import { BenefitEditPage } from "@/components/pages/benefits/benefit-edit-page";
 
 const mocks = vi.hoisted(() => {
   const state: any = {};
+  /** Stand-ins for the store's zustand subscribers. */
+  const listeners = new Set<(state: any, previous: any) => void>();
+  /** The snapshot React compares — replaced whenever the store is written. */
+  let cached: any = null;
+
+  /** Notify every subscriber with the new state and the previous step slice. */
+  const emit = (previousStepData: unknown) => {
+    const previous = { ...state, stepData: previousStepData };
+    cached = { ...state };
+    listeners.forEach((listener) => listener(cached, previous));
+  };
+
+  /**
+   * A step's own `saveStepData`: replaces that step's slice and notifies the
+   * subscribers the way zustand does. Used to simulate the load-time pre-fill
+   * the steps write while they fetch.
+   */
+  const writeStep = (step: number, data: any) => {
+    const previousStepData = state.stepData;
+    state.stepData = { ...previousStepData, [`step${step}`]: data };
+    emit(previousStepData);
+  };
 
   const resetState = (overrides: Record<string, unknown> = {}) => {
+    listeners.clear();
     for (const key of Object.keys(state)) delete state[key];
     Object.assign(state, {
       stepData: {
@@ -41,17 +64,19 @@ const mocks = vi.hoisted(() => {
           selectedPlan: { companyName: "Acme Corp", slug: "acme" },
         },
       },
-      saveStepData: vi.fn((step: number, data: any) => {
-        state.stepData = { ...state.stepData, [`step${step}`]: data };
-      }),
+      saveStepData: vi.fn((step: number, data: any) => writeStep(step, data)),
       goToStep: vi.fn(),
       ...overrides,
     });
+    cached = { ...state };
     return state;
   };
 
   return {
     state,
+    listeners,
+    writeStep,
+    getSnapshot: () => cached,
     resetState,
     rehydrate: vi.fn(async () => {}),
     setTitle: vi.fn(),
@@ -104,16 +129,32 @@ vi.mock("@/hooks/usePageTitleContext", () => ({
   }),
 }));
 
-vi.mock("@/lib/benefits-wizard-store", () => {
-  const store = Object.assign(
-    (selector?: (value: any) => unknown) =>
-      selector ? selector(mocks.state) : mocks.state,
-    {
+vi.mock("@/lib/benefits-wizard-store", async () => {
+  const React = await import("react");
+  // A stable subscribe/getSnapshot pair, so the component's selector hooks
+  // re-render when the page (or a step) writes to the store.
+  const subscribe = (listener: (state: any, previous: any) => void) => {
+    mocks.listeners.add(listener);
+    return () => {
+      mocks.listeners.delete(listener);
+    };
+  };
+  const getSnapshot = () => mocks.getSnapshot();
+  const useStore = (selector?: (value: any) => unknown) => {
+    const snapshot = React.useSyncExternalStore(
+      subscribe,
+      getSnapshot,
+      getSnapshot,
+    );
+    return selector ? selector(snapshot) : snapshot;
+  };
+  return {
+    useBenefitsWizardStore: Object.assign(useStore, {
       getState: () => mocks.state,
       persist: { rehydrate: () => mocks.rehydrate() },
-    },
-  );
-  return { useBenefitsWizardStore: store };
+      subscribe,
+    }),
+  };
 });
 
 vi.mock("@/lib/save-benefit", () => ({
@@ -566,6 +607,56 @@ describe("BenefitEditPage autosave", () => {
     expect(
       screen.queryByRole("button", { name: /Save changes/ }),
     ).not.toBeInTheDocument();
+  });
+
+  it("does not autosave the pre-fill that lands after the page opens", async () => {
+    await renderReady();
+
+    // Step 1's load-time pre-fill fills the draft from the plan/Benefit row: the
+    // logo, the plan snapshot and the loaded-category markers. None of it is the
+    // advisor's work, so opening the page must not start a save.
+    act(() => {
+      mocks.writeStep(1, {
+        ...mocks.state.stepData.step1,
+        companyLogo: { url: "https://cdn.test/logo.png" },
+        selectedPlan: { id: "plan-1", companyName: "Acme Corp" },
+        benefitFieldsLoadedCategories: ["Retirement"],
+      });
+    });
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 900));
+    });
+
+    expect(mocks.saveBenefit).not.toHaveBeenCalled();
+  });
+
+  it("absorbs the seeding write of a tab that just opened, then saves an edit made there", async () => {
+    const user = userEvent.setup();
+    await renderReady();
+
+    // Switching tabs mounts a step, which re-seeds the draft from the server.
+    await user.click(screen.getByRole("tab", { name: "Documents" }));
+    act(() => {
+      mocks.writeStep(4, { documents: [{ id: "doc-1", name: "Notice.pdf" }] });
+    });
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 900));
+    });
+    expect(mocks.saveBenefit).not.toHaveBeenCalled();
+
+    // A change the advisor makes on that tab is still written.
+    await user.click(screen.getByTestId("step4"));
+    act(() => {
+      mocks.writeStep(4, {
+        documents: [{ id: "doc-1", name: "Notice (v2).pdf" }],
+      });
+    });
+
+    await waitFor(() => expect(mocks.saveBenefit).toHaveBeenCalledTimes(1), {
+      timeout: 3000,
+    });
   });
 
   it("keeps an explicit Save only while the Glance Card is missing", async () => {

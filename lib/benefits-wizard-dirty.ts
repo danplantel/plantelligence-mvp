@@ -16,6 +16,12 @@ const STEP1_TRANSIENT_FIELDS = [
   "selectedPlan",
   "categoryBenefitByApi",
   "benefitFieldsLoadedCategories",
+  // Tracking markers the pre-fill writes beside the fields it fills. The fields
+  // themselves (companyLogo, brandImages, …) carry the real change, so a marker
+  // moving on its own is never an edit — and excluding it here means re-running
+  // the pre-fill (a tab remount, say) cannot read as one.
+  "benefitLogoEditedCategories",
+  "orgLogoSnapshot",
 ] as const;
 
 const STEP3_TRANSIENT_FIELDS = [
@@ -47,14 +53,35 @@ function stripTransientFields(
   return out;
 }
 
-function safeStringify(value: unknown): string {
+function safeStringify(
+  value: unknown,
+  replacer?: (key: string, value: unknown) => unknown,
+): string {
   try {
-    return JSON.stringify(value);
+    return JSON.stringify(value, replacer);
   } catch {
     // Non-serializable transient value (e.g. a live File/Blob). Fall back to a
     // stable marker so a single unserializable write doesn't crash the guard.
     return "__unserializable__";
   }
+}
+
+/**
+ * Reduce the two values that are never worth serialising in full: a live File,
+ * and an inline data URL image (which can be megabytes long).
+ */
+function reduceDraftValue(_key: string, value: unknown): unknown {
+  if (typeof File !== "undefined" && value instanceof File) {
+    return `file:${value.name}:${value.size}:${value.lastModified}`;
+  }
+  if (
+    typeof value === "string" &&
+    value.length > 512 &&
+    value.startsWith("data:")
+  ) {
+    return `data:${value.length}:${value.slice(0, 512)}`;
+  }
+  return value;
 }
 
 /** Serialize the wizard state, ignoring transient/prefill-only fields, for
@@ -66,6 +93,24 @@ export function serializeBenefitsSnapshot(
     currentStep: snapshot.currentStep,
     stepData: stripTransientFields(snapshot.stepData),
   });
+}
+
+/**
+ * One string that changes whenever an ADVISOR EDIT changes the draft the pages
+ * write — the same projection `serializeBenefitsSnapshot` compares, with files
+ * and inline data URLs reduced so a multi-megabyte image is not serialised on
+ * every keystroke.
+ *
+ * The Edit Benefit page autosaves whenever this moves, so it has to ignore what
+ * the load-time pre-fill writes (the plan snapshot, the Benefit-row snapshot,
+ * the loaded-category markers) — those are the server's own data arriving, not
+ * work the advisor did. `draftSignature` on that page used to serialise the raw
+ * `stepData`, which made opening the page or switching tabs start a write.
+ */
+export function benefitsDraftSignature(
+  stepData: BenefitsWizardState["stepData"],
+): string {
+  return safeStringify(stripTransientFields(stepData), reduceDraftValue);
 }
 
 /**

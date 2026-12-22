@@ -792,27 +792,26 @@ export function BenefitsStep1({
         // settled. Before that they are simply not LOADED yet, so `|| null` would
         // translate "not loaded" into a destructive clear of the stored values — how a
         // logo could vanish from the row (and from the portal) merely by opening this
-        // page and editing an unrelated field. Omitting the keys leaves those columns
-        // untouched, because the PUT treats `undefined` as "unchanged".
+        // page and editing an unrelated field.
         const assetsLoaded = (
           currentStepData.benefitFieldsLoadedCategories ?? []
         ).includes(currentStepData.benefitCategory);
+
+        // Nothing to write before the pre-fill has settled: the payload would have
+        // to leave the assets out, so the pass that first includes them looked like
+        // an edit and PUT the whole draft the moment the page finished loading —
+        // the "Saving…" toast on open. The baseline below is the first LOADED
+        // payload, so only a real change after that writes.
+        if (!assetsLoaded) return;
 
         const payload = {
           isEnabled,
           // Persist brand logo + description so they survive page refreshes
           // and are available whenever the wizard is re-entered.
-          ...(assetsLoaded
-            ? { partnerLogo: currentStepData.companyLogo?.url || null }
-            : {}),
+          partnerLogo: currentStepData.companyLogo?.url || null,
           shortDescription: currentStepData.shortDescription || null,
-          // Landing page card content (Benefits at a Glance). The image is an asset,
-          // so it follows the same "only write once loaded" rule as the logo/header.
-          ...(assetsLoaded
-            ? {
-                landingCardImage: currentStepData.landingCardImage?.url || null,
-              }
-            : {}),
+          // Landing page card content (Benefits at a Glance).
+          landingCardImage: currentStepData.landingCardImage?.url || null,
           landingCardBody: currentStepData.landingCardBody || null,
           insurancePlanId: currentStepData.insurancePlanId || "",
           insuranceLoginUrl: currentStepData.insuranceLoginUrl || "",
@@ -822,12 +821,7 @@ export function BenefitsStep1({
             currentStepData.insuranceContainerBlockOpacity ?? 0.8,
           // Header background image (uploaded in the Branding section) — the
           // Benefit row stores this as `backgroundImage` (legacy: `image`).
-          ...(assetsLoaded
-            ? {
-                backgroundImage:
-                  currentStepData.brandImages?.header?.url || null,
-              }
-            : {}),
+          backgroundImage: currentStepData.brandImages?.header?.url || null,
           // Plan video (uploaded in Step 2 Editor Panel). Must be included
           // so the dual-write doesn't wipe the video from employeePortalPreview.
           planVideo: currentStepData.planVideo || null,

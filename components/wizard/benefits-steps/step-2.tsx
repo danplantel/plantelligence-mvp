@@ -517,6 +517,10 @@ export function BenefitsStep2() {
     // row so the live Benefits Hub pages reflect edits even before the wizard is
     // completed. (The Step 1 auto-save only runs while Step 1 is mounted, so Step
     // 2 needs its own. `updateOnly=1` keeps it from creating stray Benefit rows.)
+    //
+    // What was last sent — or first seen — so opening this step (or navigating
+    // back to it) does not PUT a layout that has not changed and flash "Saving…".
+    const helpCardsSavedRef = useRef<string | null>(null);
     useEffect(() => {
         const planId = step1Data?.planId;
         const categoryRaw = step1Data?.benefitCategory;
@@ -529,11 +533,20 @@ export function BenefitsStep2() {
         )
             return;
 
+        const category =
+            categoryRaw === "Custom"
+                ? "Company / Plan Sponsor"
+                : categoryRaw;
+        // Only a CHANGED layout is an edit; the first sighting is the baseline.
+        const cardsKey = JSON.stringify({ planId, category, helpCards });
+        if (helpCardsSavedRef.current === null) {
+            helpCardsSavedRef.current = cardsKey;
+            return;
+        }
+        if (helpCardsSavedRef.current === cardsKey) return;
+
         const timer = setTimeout(async () => {
-            const category =
-                categoryRaw === "Custom"
-                    ? "Company / Plan Sponsor"
-                    : categoryRaw;
+            helpCardsSavedRef.current = cardsKey;
             beginBenefitsSave();
             try {
                 const response = await fetch(
