@@ -820,6 +820,21 @@ export default function MeetingsPage() {
     if (field === "format") setErrors((prev) => ({ ...prev, platform: false, address: false }));
     if (field === "duration") setErrors((prev) => ({ ...prev, customDuration: false }));
   };
+  /**
+   * Max Attendees is optional, but when a number IS entered the smallest it can
+   * be is 1 — zero or a negative is not a capacity. A number input lets both in
+   * through the spinner and the keyboard, so the value is clamped here; an empty
+   * field stays empty (it means "no limit").
+   */
+  const handleMaxAttendeesChange = (raw: string) => {
+    if (raw === "") {
+      handleInputChange("maxAttendees", "");
+      return;
+    }
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return;
+    handleInputChange("maxAttendees", String(Math.max(1, Math.trunc(parsed))));
+  };
   const handleTimeChange = useCallback((field: "hour" | "minute" | "ampm", value: string) => {
     flushSync(() => {
       setFormData((prev) => { const newData = { ...prev, [field]: value };
@@ -1031,7 +1046,7 @@ export default function MeetingsPage() {
     try {
       const today = new Date();
       const todayStr = format(today, "yyyy-MM-dd");
-      const response = await fetch("/api/meetings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ meeting: formData.meetingType || "Draft Meeting", meetingType: formData.meetingType || "Open Enrollment", client: formData.client || "Draft", clientId: formData.clientId || selectedPlan, date: formData.date || todayStr, time: formData.time || "12:00", timezone: formData.timezone || "America/New_York", duration: formData.duration || "1 hour", format: formData.format || "Virtual", platform: formData.platform || "Zoom", meetingUrl: formData.meetingUrl || "", meetingLink: formData.meetingLink || "", maxAttendees: formData.maxAttendees || "50", description: formData.description || "", address: formData.address || "", city: formData.city || "", state: formData.state || "", zip: formData.zip || "", language: formData.language || "English", benefitsCategory: formData.benefitsCategory || "", status: "Draft" }) });
+      const response = await fetch("/api/meetings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ meeting: formData.meetingType || "Draft Meeting", meetingType: formData.meetingType || "Open Enrollment", client: formData.client || "Draft", clientId: formData.clientId || selectedPlan, date: formData.date || todayStr, time: formData.time || "12:00", timezone: formData.timezone || "America/New_York", duration: formData.duration || "1 hour", format: formData.format || "Virtual", platform: formData.platform || "Zoom", meetingUrl: formData.meetingUrl || "", meetingLink: formData.meetingLink || "", maxAttendees: formData.maxAttendees || "", description: formData.description || "", address: formData.address || "", city: formData.city || "", state: formData.state || "", zip: formData.zip || "", language: formData.language || "English", benefitsCategory: formData.benefitsCategory || "", status: "Draft" }) });
       const result = await response.json();
       if (response.ok) { toast.success("Draft meeting saved successfully!"); resetMeetingForm(); setMeetingModalOpen(false); await fetchMeetings(); }
       else {
@@ -1216,7 +1231,10 @@ export default function MeetingsPage() {
       endTime: end.endTime, endHour: end.endHour, endMinute: end.endMinute, endAmpm: end.endAmpm,
       timezone: meeting.timezone || "", duration: end.duration || meeting.duration || "", customDuration: "",
       format: meeting.format || "", platform: meeting.platform || "", customPlatform: meeting.customPlatform || "",
-      meetingUrl: meeting.meetingUrl || "", meetingLink: meeting.meetingLink || "", maxAttendees: meeting.maxAttendees?.toString() || "",
+      meetingUrl: meeting.meetingUrl || "", meetingLink: meeting.meetingLink || "",
+      // Max Attendees is optional and a capacity is at least 1 — a stored 0 (or
+      // a negative) is no limit at all, so the field opens empty instead.
+      maxAttendees: meeting.maxAttendees && meeting.maxAttendees > 0 ? String(meeting.maxAttendees) : "",
       description: meeting.description || "", address: meeting.address || "", city: meeting.city || "", state: meeting.state || "", zip: meeting.zip || "",
       language: meeting.language || "", benefitsCategory: meeting.benefitsCategory || "", customBenefitsCategory: meeting.customBenefitsCategory || ""
     };
@@ -1819,11 +1837,28 @@ export default function MeetingsPage() {
               </div>
             </div>
 
-            {/* Max Attendees */}
+            {/* Max Attendees — optional, and no number is assumed until one is
+                typed; when one is, 1 is the floor (see handleMaxAttendeesChange). */}
             <div className="space-y-2">
-              <Label>Max Attendees</Label>
-              <Input type="number" value={formData.maxAttendees} onChange={(e) => handleInputChange("maxAttendees", e.target.value)}
-                placeholder="50" />
+              <Label htmlFor="maxAttendees">
+                Max Attendees{" "}
+                <span className="font-normal text-muted-foreground">(Optional)</span>
+              </Label>
+              <Input
+                id="maxAttendees"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                step={1}
+                value={formData.maxAttendees}
+                onChange={(e) => handleMaxAttendeesChange(e.target.value)}
+                onKeyDown={(e) => {
+                  // A capacity is a whole number of at least 1: the browser's
+                  // number input would otherwise accept "-", "." and "e".
+                  if (["-", "+", ".", "e", "E"].includes(e.key)) e.preventDefault();
+                }}
+                placeholder="Enter max attendees"
+              />
             </div>
 
             {/* Language */}

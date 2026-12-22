@@ -1161,7 +1161,8 @@ describe("Schedule meeting dialog", () => {
       duration: "1 hour",
       format: "Virtual",
       platform: "Zoom",
-      maxAttendees: "50",
+      // No default number is assumed for the optional Max Attendees.
+      maxAttendees: "",
       language: "English",
       status: "Draft",
     });
@@ -1430,6 +1431,68 @@ describe("Schedule meeting dialog", () => {
     await waitFor(() => expect(mocks.guard.hasUnsavedChanges).toBe(true));
     expect(mocks.guard.enabled).toBe(true);
     expect(typeof mocks.guard.onSaveAndExit).toBe("function");
+  });
+
+  /**
+   * Max Attendees is optional: the label says so, no number is assumed, and when
+   * one IS entered the smallest it can be is 1 — zero or negative is not a
+   * capacity.
+   */
+  it("labels Max Attendees as optional and assumes no number", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Open Enrollment Session");
+
+    await openSchedule(user);
+
+    const input = screen.getByLabelText(/Max Attendees/);
+    expect(input).toHaveAttribute("placeholder", "Enter max attendees");
+    // A number input with no value reads as null — nothing is pre-filled.
+    expect(input).toHaveValue(null);
+    expect(input).toHaveAttribute("min", "1");
+    expect(screen.getByText("(Optional)")).toBeInTheDocument();
+  });
+
+  it("keeps Max Attendees at 1 or more when a number is entered", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Open Enrollment Session");
+
+    await openSchedule(user);
+    const input = screen.getByLabelText(/Max Attendees/);
+
+    fireEvent.change(input, { target: { value: "0" } });
+    expect(input).toHaveValue(1);
+
+    fireEvent.change(input, { target: { value: "-5" } });
+    expect(input).toHaveValue(1);
+
+    fireEvent.change(input, { target: { value: "25" } });
+    expect(input).toHaveValue(25);
+
+    // Still optional: clearing it means "no limit".
+    fireEvent.change(input, { target: { value: "" } });
+    expect(input).toHaveValue(null);
+  });
+
+  it("shows the stored Max Attendees when editing and leaves it empty when there is none", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Benefits Overview");
+
+    await user.click(
+      within(cardFor("Benefits Overview")).getByRole("button", { name: "Edit" }),
+    );
+    expect(screen.getByLabelText(/Max Attendees/)).toHaveValue(20);
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(
+      within(cardFor("Open Enrollment Session")).getByRole("button", {
+        name: "Edit",
+      }),
+    );
+    // This meeting has no stored limit, so the field opens blank.
+    expect(screen.getByLabelText(/Max Attendees/)).toHaveValue(null);
   });
 });
 
