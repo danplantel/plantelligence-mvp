@@ -1624,6 +1624,10 @@ export default function MeetingsPage() {
                           clientId={selectedPlan || undefined}
                           brandColor={clients.find((c) => c.id === selectedPlan)?.brandColor || "#002B5B"}
                           secondaryColor={clients.find((c) => c.id === selectedPlan)?.secondaryColor || "#C9A961"}
+                          // Upcoming sessions only: the portal's "Past Meetings"
+                          // band is not part of this preview (the News & Events page
+                          // hides it the same way).
+                          showPastMeetings={false}
                         />
                       </ScaledPreviewFrame>
                     </div>

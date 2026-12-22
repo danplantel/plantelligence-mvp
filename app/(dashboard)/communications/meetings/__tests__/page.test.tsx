@@ -989,6 +989,8 @@ describe("Meetings list", () => {
       "data-client-id",
       "plan-1",
     );
+    // The preview lists upcoming sessions only — no "Past Meetings" band.
+    expect(mocks.webinarsProps.showPastMeetings).toBe(false);
   });
 });
 
