@@ -206,7 +206,8 @@ const DEFAULT_MEETING_FORM_DATA: MeetingFormData = {
   city: "",
   state: "",
   zip: "",
-  language: "",
+  // A meeting is always in a language, so English is the starting choice.
+  language: "English",
   benefitsCategory: "",
   customBenefitsCategory: "",
 };
@@ -297,6 +298,9 @@ const PLATFORMS = [
   { value: "Google Meet", label: "Google Meet" },
   { value: "Other", label: "Other" },
 ];
+
+/** The languages a meeting can be delivered in. Exactly one is chosen. */
+const LANGUAGE_OPTIONS = ["English", "Spanish"] as const;
 
 const TIME_OPTIONS = Array.from({ length: 96 }, (_, i) => {
   const minutes = i * 15;
@@ -1236,7 +1240,8 @@ export default function MeetingsPage() {
       // a negative) is no limit at all, so the field opens empty instead.
       maxAttendees: meeting.maxAttendees && meeting.maxAttendees > 0 ? String(meeting.maxAttendees) : "",
       description: meeting.description || "", address: meeting.address || "", city: meeting.city || "", state: meeting.state || "", zip: meeting.zip || "",
-      language: meeting.language || "", benefitsCategory: meeting.benefitsCategory || "", customBenefitsCategory: meeting.customBenefitsCategory || ""
+      // A stored meeting without a language was delivered in English, the default.
+      language: meeting.language || "English", benefitsCategory: meeting.benefitsCategory || "", customBenefitsCategory: meeting.customBenefitsCategory || ""
     };
   };
   const handleEditMeeting = (meeting: Meeting) => {
@@ -1269,7 +1274,7 @@ export default function MeetingsPage() {
     // to another date, so a clash is only refused when Create Duplicate is pressed.
   };
   const handleCancelEdit = () => {
-    setFormData({ meetingType: "", customMeetingType: "", client: "", clientId: "", date: "", time: "", hour: "", minute: "", ampm: "", endTime: "", endHour: "", endMinute: "", endAmpm: "", timezone: "America/New_York", duration: "", customDuration: "", format: "", platform: "", customPlatform: "", meetingUrl: "", meetingLink: "", maxAttendees: "", description: "", address: "", city: "", state: "", zip: "", language: "", benefitsCategory: "", customBenefitsCategory: "" });
+    setFormData({ meetingType: "", customMeetingType: "", client: "", clientId: "", date: "", time: "", hour: "", minute: "", ampm: "", endTime: "", endHour: "", endMinute: "", endAmpm: "", timezone: "America/New_York", duration: "", customDuration: "", format: "", platform: "", customPlatform: "", meetingUrl: "", meetingLink: "", maxAttendees: "", description: "", address: "", city: "", state: "", zip: "", language: "English", benefitsCategory: "", customBenefitsCategory: "" });
     setStartTimeText(""); setEndTimeText(""); setErrors({}); setTimeConflictWarning(""); setHasConfirmedConflict(false); setEditingMeetingId(null); setMeetingModalOpen(false);
     toast.info("Edit cancelled. Form reset to create new meeting.");
   };
@@ -1861,16 +1866,31 @@ export default function MeetingsPage() {
               />
             </div>
 
-            {/* Language */}
+            {/* Language — a checkbox per language, but only ONE can be ticked:
+                ticking the other moves the choice, and the ticked one cannot be
+                cleared (a meeting always has a language). English by default. */}
             <div className="space-y-2">
               <Label>Language</Label>
-              <Select value={formData.language || undefined} onValueChange={(v) => handleInputChange("language", v)}>
-                <SelectTrigger className={cn("dark:bg-gray-800", !formData.language && "text-gray-400 dark:text-gray-500")}><SelectValue placeholder="Select language" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="English">English</SelectItem>
-                  <SelectItem value="Spanish">Spanish</SelectItem>
-                </SelectContent>
-              </Select>
+              <div className="flex flex-wrap items-center gap-4">
+                {LANGUAGE_OPTIONS.map((lang) => (
+                  <label
+                    key={lang}
+                    htmlFor={`meeting-language-${lang}`}
+                    className="flex cursor-pointer items-center gap-2 text-sm"
+                  >
+                    <Checkbox
+                      id={`meeting-language-${lang}`}
+                      checked={formData.language === lang}
+                      onCheckedChange={(checked) => {
+                        // Only a tick counts: unticking the chosen language would
+                        // leave none selected, so it is ignored.
+                        if (checked === true) handleInputChange("language", lang);
+                      }}
+                    />
+                    <span>{lang}</span>
+                  </label>
+                ))}
+              </div>
             </div>
 
             {/* Benefits Category */}

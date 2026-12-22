@@ -1103,6 +1103,8 @@ describe("Schedule meeting dialog", () => {
       format: "Virtual",
       platform: "Zoom",
       meetingLink: "https://zoom.us/j/123",
+      // The default language is sent even when the advisor never touches it.
+      language: "English",
       status: "Upcoming",
     });
     expect(mocks.toastSuccess).toHaveBeenCalledWith(
@@ -1493,6 +1495,70 @@ describe("Schedule meeting dialog", () => {
     );
     // This meeting has no stored limit, so the field opens blank.
     expect(screen.getByLabelText(/Max Attendees/)).toHaveValue(null);
+  });
+
+  /**
+   * Language is a single choice drawn as checkboxes: English is the default, one
+   * option is always ticked, and ticking the other moves the tick.
+   */
+  it("defaults Language to English with a checkbox per language", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Open Enrollment Session");
+
+    await openSchedule(user);
+
+    const english = screen.getByRole("checkbox", { name: "English" });
+    const spanish = screen.getByRole("checkbox", { name: "Spanish" });
+    expect(english).toHaveAttribute("aria-checked", "true");
+    expect(spanish).toHaveAttribute("aria-checked", "false");
+    // No longer a dropdown: the language is picked from the boxes themselves.
+    expect(screen.queryByText("Select language")).not.toBeInTheDocument();
+  });
+
+  it("keeps exactly one language ticked", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Open Enrollment Session");
+
+    await openSchedule(user);
+    const english = screen.getByRole("checkbox", { name: "English" });
+    const spanish = screen.getByRole("checkbox", { name: "Spanish" });
+
+    await user.click(spanish);
+    expect(spanish).toHaveAttribute("aria-checked", "true");
+    expect(english).toHaveAttribute("aria-checked", "false");
+
+    // Unticking the chosen language would leave none selected, so it stays on.
+    await user.click(spanish);
+    expect(spanish).toHaveAttribute("aria-checked", "true");
+    expect(english).toHaveAttribute("aria-checked", "false");
+
+    await user.click(english);
+    expect(english).toHaveAttribute("aria-checked", "true");
+    expect(spanish).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("ticks the meeting's stored language when editing", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Open Enrollment Session");
+
+    await user.click(
+      within(cardFor("Open Enrollment Session")).getByRole("button", {
+        name: "Edit",
+      }),
+    );
+
+    // This meeting is stored as Spanish.
+    expect(screen.getByRole("checkbox", { name: "Spanish" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(screen.getByRole("checkbox", { name: "English" })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
   });
 });
 
