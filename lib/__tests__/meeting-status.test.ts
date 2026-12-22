@@ -27,6 +27,13 @@ describe("meetingStatusLabel", () => {
     expect(meetingStatusLabel({ status: "Draft", date: "2000-01-01" })).toBe("Draft");
   });
 
+  it("maps a blank or unknown stored status by its date instead of dropping the row", () => {
+    expect(meetingStatusLabel({ status: "", date: "2999-01-01" })).toBe("Upcoming");
+    expect(meetingStatusLabel({ status: null, date: "2999-01-01" })).toBe("Upcoming");
+    expect(meetingStatusLabel({ status: "Something New", date: "2999-01-01" })).toBe("Upcoming");
+    expect(meetingStatusLabel({ status: "", date: "2000-01-01" })).toBe("Past");
+  });
+
   it("knows which meetings cannot seed a flyer", () => {
     expect(isPastMeeting({ status: "Completed", date: "2999-01-01" })).toBe(true);
     expect(isPastMeeting({ status: "Upcoming", date: "2000-01-01" })).toBe(true);

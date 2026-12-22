@@ -32,8 +32,14 @@ export interface MeetingStatusInput {
  * "upcoming" forever. Drafts and cancelled meetings keep their own label.
  */
 export function meetingStatusLabel(meeting: MeetingStatusInput): string {
-  const raw = meeting.status || "";
-  const label = MEETING_STATUS_LABEL[raw] || raw;
+  const raw = (meeting.status || "").trim();
+  const known = MEETING_STATUS_LABEL[raw] || raw;
+  // Only Draft and Past are kept as they are; everything else — Upcoming, the
+  // other lifecycle vocabularies, and a blank or unrecognised legacy value — is
+  // Upcoming until its day passes. Without that fallback a row whose status is
+  // not in the map matched NONE of the filter's three options, so it showed on
+  // the calendar and in no card.
+  const label = known === "Draft" || known === "Past" ? known : "Upcoming";
   if (label === "Upcoming" && meeting.date) {
     const day = toScheduleDayKey(meeting.date);
     if (day && day < todayScheduleDayKey()) return "Past";

@@ -867,6 +867,61 @@ describe("Meetings list", () => {
     expect(screen.getAllByRole("combobox")).toHaveLength(3);
   });
 
+  it("lists a meeting tied to the plan by id even when its client name differs", async () => {
+    // A renamed plan (or a row saved under an older spelling): `client` no
+    // longer equals the plan's name, but the row belongs to the plan by
+    // clientId — the calendar places it on its date, so the card must list it.
+    mocks.meetingsData = {
+      data: [
+        {
+          ...MEETINGS[0],
+          id: "renamed-1",
+          meeting: "Legacy Session",
+          client: "Acme Corporation",
+        },
+        MEETINGS[0],
+      ],
+    };
+
+    renderPage();
+
+    expect(await screen.findByText("Legacy Session")).toBeInTheDocument();
+    expect(screen.getByText("Open Enrollment Session")).toBeInTheDocument();
+  });
+
+  it("treats a blank or unknown stored status as Upcoming until its day passes", async () => {
+    mocks.meetingsData = {
+      data: [
+        {
+          ...MEETINGS[0],
+          id: "blank-1",
+          meeting: "Blank Status Session",
+          status: "",
+        },
+        {
+          ...MEETINGS[0],
+          id: "blank-2",
+          meeting: "Old Blank Status",
+          status: "",
+          date: "2020-01-01",
+        },
+      ],
+    };
+
+    renderPage();
+
+    // Not hidden from every filter: a future row lands in Upcoming…
+    expect(await screen.findByText("Blank Status Session")).toBeInTheDocument();
+    // …and a past-dated one in Past.
+    expect(screen.queryByText("Old Blank Status")).not.toBeInTheDocument();
+    fireEvent.change(screen.getAllByRole("combobox")[0], {
+      target: { value: "Past" },
+    });
+    await waitFor(() =>
+      expect(screen.getByText("Old Blank Status")).toBeInTheDocument(),
+    );
+  });
+
   it("offers to clear the filters when none match", async () => {
     renderPage();
     await screen.findByText("Open Enrollment Session");

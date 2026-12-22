@@ -1389,7 +1389,34 @@ export default function MeetingsPage() {
   const minSelectableDate = addDays(scheduleDayKeyToDate(todayScheduleDayKey()), 1);
   // Show all meetings (upcoming + past + drafts) — the Upcoming/Past toggle was removed.
   const currentMeetings = meetings;
-  const filteredMeetings = currentMeetings.filter((m) => (statusFilter === "all" || meetingStatusLabel(m) === statusFilter) && (clientFilter === "all" || (m.client || "").toLowerCase() === clientFilter.toLowerCase()) && (benefitsCategoryFilter === "all" || m.benefitsCategory === benefitsCategoryFilter));
+  /**
+   * Does this meeting belong to the plan the Cards list is showing?
+   *
+   * The Calendar and the day drawer answer that by plan ID as well as by the
+   * display name (see `calendarMeetings` / `planMeetings` below): a meeting
+   * whose `client` string drifted from the plan's current name — a renamed
+   * plan, or a legacy row saved under another spelling — still sits on its date
+   * there. The Cards list compared the name alone, so exactly those meetings
+   * were missing from it while the calendar showed them all. Both views now
+   * resolve the plan the same way.
+   */
+  const selectedPlanCompanyName = (
+    clients.find((c) => c.id === selectedPlan)?.companyName || ""
+  ).toLowerCase();
+  const matchesClientFilter = (m: Meeting) => {
+    if (clientFilter === "all") return true;
+    const filterName = clientFilter.toLowerCase();
+    const name = (m.client || "").toLowerCase();
+    if (name && name === filterName) return true;
+    if (selectedPlan && m.clientId === selectedPlan) return true;
+    return !!selectedPlanCompanyName && name === selectedPlanCompanyName;
+  };
+  const filteredMeetings = currentMeetings.filter(
+    (m) =>
+      (statusFilter === "all" || meetingStatusLabel(m) === statusFilter) &&
+      matchesClientFilter(m) &&
+      (benefitsCategoryFilter === "all" || m.benefitsCategory === benefitsCategoryFilter),
+  );
   const sortedMeetings = [...filteredMeetings].sort((a, b) => { let av: any = a[sortColumn]; let bv: any = b[sortColumn]; if (sortColumn === "date") { av = new Date(av).getTime(); bv = new Date(bv).getTime(); } else { av = av?.toString().toLowerCase() || ""; bv = bv?.toString().toLowerCase() || ""; } return sortDirection === "asc" ? (av > bv ? 1 : -1) : (av < bv ? 1 : -1); });
 
   // Determine if the selected plan has any meetings (regardless of current tab/filters)

@@ -33,6 +33,7 @@ const meetingsTests = [
   "lib/mailbox/__tests__/mailbox-providers.test.ts",
   "components/share/__tests__/share-meeting-dialog.test.tsx",
   "lib/__tests__/meeting-reminders.test.ts",
+  "lib/__tests__/meeting-status.test.ts",
   "lib/__tests__/meeting-schedule-shared.test.ts",
   "lib/__tests__/date-schedule-day.test.ts",
   "lib/__tests__/meeting-start-at.test.ts",
