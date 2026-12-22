@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -278,12 +279,51 @@ describe("PortalBenefitEditor — the hub's own disclosure", () => {
       await waitFor(
         () =>
           expect(mocks.failSave).toHaveBeenCalledWith(
-            expect.stringContaining("Booking link and Button label"),
+            "Button label is required",
           ),
         { timeout: 3000 },
       );
       expect(mocks.saveBenefit).not.toHaveBeenCalled();
     } finally {
+      (stepData.step1 as any).headerCta = {
+        mode: "login",
+        loginUrl: "https://portal.test/login",
+      };
+    }
+  });
+
+  it("reports each missing Schedule a Call field as its own toast", async () => {
+    const user = userEvent.setup();
+    const toastError = vi
+      .spyOn(toast, "error")
+      .mockImplementation((() => 0) as typeof toast.error);
+    (stepData.step1 as any).headerCta = { mode: "schedule" };
+    try {
+      render(<PortalBenefitEditor />);
+
+      await user.click(
+        screen.getByRole("button", { name: /Open footer editor/i }),
+      );
+      await user.type(screen.getByLabelText("Disclosure Text"), "!");
+
+      // The shared save-status toast carries the first missing field...
+      await waitFor(
+        () =>
+          expect(mocks.failSave).toHaveBeenCalledWith("Booking link is required"),
+        { timeout: 3000 },
+      );
+      // ...and the other missing field gets its own toast with a button that
+      // scrolls the panel to that input.
+      expect(toastError).toHaveBeenCalledWith(
+        "Button label is required",
+        expect.objectContaining({
+          id: "benefit-field-headerCtaScheduleLabel",
+          action: expect.objectContaining({ label: "Show field" }),
+        }),
+      );
+      expect(mocks.saveBenefit).not.toHaveBeenCalled();
+    } finally {
+      toastError.mockRestore();
       (stepData.step1 as any).headerCta = {
         mode: "login",
         loginUrl: "https://portal.test/login",

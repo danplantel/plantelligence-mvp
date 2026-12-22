@@ -351,6 +351,30 @@ describe("BenefitEditPage hydration and chrome", () => {
     expect(headerPortal().contains(tabs)).toBe(true);
   });
 
+  it("renders an Edit Plan button with the tabs that opens this plan's Edit Plan page", async () => {
+    const user = userEvent.setup();
+    await renderReady();
+
+    // Sits in the tab strip (portalled into the header), right of the last tab
+    // — the Edit Benefit counterpart of Edit Plan's "Benefits" menu.
+    const tablist = await screen.findByRole("tablist");
+    const button = within(tablist).getByRole("button", { name: /Edit Plan/ });
+    await user.click(button);
+
+    expect(mocks.push).toHaveBeenCalledWith("/edit-client/plan-1");
+  });
+
+  it("keeps the Edit Plan button in the tab strip on every tab, Preview included", async () => {
+    const user = userEvent.setup();
+    await renderReady();
+
+    await user.click(screen.getByRole("tab", { name: "Preview" }));
+
+    expect(
+      within(headerPortal()).getByRole("button", { name: /Edit Plan/ }),
+    ).toBeInTheDocument();
+  });
+
   it("falls back to an inline tab bar without the header target", async () => {
     headerPortal().remove();
     await renderReady();
@@ -610,6 +634,64 @@ describe("BenefitEditPage autosave", () => {
     window.removeEventListener("openBenefitsEditor", openEditor);
   });
 
+  it("drops the Open Preview button from the warning while the Preview tab is showing", async () => {
+    const user = userEvent.setup();
+    mocks.state.stepData.step1.headerCta = { mode: "login" };
+    await renderReady();
+
+    await waitFor(() =>
+      expect(mocks.toastWarning).toHaveBeenCalledWith(
+        "Add the Portal Header Login URL to save",
+        expect.objectContaining({
+          action: expect.objectContaining({ label: "Open Preview" }),
+        }),
+      ),
+    );
+
+    // Already on the Preview tab: the Editing Panel that owns the field is on
+    // screen, so the warning is re-posted without its button.
+    await user.click(screen.getByRole("tab", { name: "Preview" }));
+
+    await waitFor(() => {
+      const lastCall = mocks.toastWarning.mock.calls.at(-1);
+      expect(lastCall?.[0]).toBe("Add the Portal Header Login URL to save");
+      expect(lastCall?.[1]?.action).toBeUndefined();
+    });
+    // The warning itself stays.
+    expect(mocks.toastWarning.mock.calls.at(-1)?.[0]).toBe(
+      "Add the Portal Header Login URL to save",
+    );
+
+    // Back outside Preview: the button returns.
+    await user.click(screen.getByRole("tab", { name: "Branding" }));
+    await waitFor(() =>
+      expect(mocks.toastWarning.mock.calls.at(-1)?.[1]?.action).toEqual(
+        expect.objectContaining({ label: "Open Preview" }),
+      ),
+    );
+  });
+
+  it("drops the Open Preview button from the save errors while the Preview tab is showing", async () => {
+    const user = userEvent.setup();
+    mocks.state.stepData.step1.headerCta = { mode: "schedule" };
+    await renderReady();
+
+    await user.click(screen.getByRole("tab", { name: "Preview" }));
+    await user.click(screen.getByRole("button", { name: /Save changes/ }));
+
+    expect(mocks.saveBenefit).not.toHaveBeenCalled();
+    const call = mocks.toastError.mock.calls.find(
+      ([title]) => title === "Booking link is required",
+    );
+    expect(call).toBeDefined();
+    expect(call?.[1]?.action).toBeUndefined();
+    const labelCall = mocks.toastError.mock.calls.find(
+      ([title]) => title === "Button label is required",
+    );
+    expect(labelCall).toBeDefined();
+    expect(labelCall?.[1]?.action).toBeUndefined();
+  });
+
   it("puts an Open Branding button on the paused Glance Card warning", async () => {
     const user = userEvent.setup();
     mocks.state.stepData.step1.landingCardBody = "";
@@ -639,8 +721,9 @@ describe("BenefitEditPage autosave", () => {
 
     expect(mocks.saveBenefit).not.toHaveBeenCalled();
     expect(mocks.toastError).toHaveBeenCalledWith(
-      "Login URL is required",
+      "Portal Header Login URL is required",
       expect.objectContaining({
+        id: "benefit-field-headerCtaLoginUrl",
         description: expect.stringContaining("Section 1"),
         action: expect.objectContaining({ label: "Open Preview" }),
       }),
@@ -719,7 +802,7 @@ describe("BenefitEditPage autosave", () => {
     );
   });
 
-  it("explains the missing Schedule a Call fields instead of writing", async () => {
+  it("explains the missing Schedule a Call fields — one toast each — instead of writing", async () => {
     const user = userEvent.setup();
     mocks.state.stepData.step1.headerCta = { mode: "schedule" };
     await renderReady();
@@ -727,9 +810,19 @@ describe("BenefitEditPage autosave", () => {
     await user.click(screen.getByRole("button", { name: /Save changes/ }));
 
     expect(mocks.saveBenefit).not.toHaveBeenCalled();
+    // Two empty fields, two separate toasts — not one sentence naming both.
     expect(mocks.toastError).toHaveBeenCalledWith(
-      "Booking link and Button label are required",
+      "Booking link is required",
       expect.objectContaining({
+        id: "benefit-field-headerCtaScheduleUrl",
+        description: expect.stringContaining("Section 1"),
+        action: expect.objectContaining({ label: "Open Preview" }),
+      }),
+    );
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "Button label is required",
+      expect.objectContaining({
+        id: "benefit-field-headerCtaScheduleLabel",
         description: expect.stringContaining("Section 1"),
         action: expect.objectContaining({ label: "Open Preview" }),
       }),
@@ -745,11 +838,36 @@ describe("BenefitEditPage autosave", () => {
 
     expect(mocks.saveBenefit).not.toHaveBeenCalled();
     expect(mocks.toastError).toHaveBeenCalledWith(
-      "Your Benefits at a Glance Card is required",
+      "Your Benefits at a Glance Card image is required",
       expect.objectContaining({
+        id: "benefit-field-landingCardImage",
         description: expect.stringContaining("image"),
         action: expect.objectContaining({ label: "Open Branding" }),
       }),
+    );
+    // The body text is still there, so it is not reported.
+    expect(mocks.toastError).not.toHaveBeenCalledWith(
+      "Your Benefits at a Glance Card body text is required",
+      expect.anything(),
+    );
+  });
+
+  it("reports the Glance Card image and body text as two separate toasts", async () => {
+    const user = userEvent.setup();
+    mocks.state.stepData.step1.landingCardImage = undefined;
+    mocks.state.stepData.step1.landingCardBody = "";
+    await renderReady();
+
+    await user.click(screen.getByRole("button", { name: /Save changes/ }));
+
+    expect(mocks.saveBenefit).not.toHaveBeenCalled();
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "Your Benefits at a Glance Card image is required",
+      expect.objectContaining({ id: "benefit-field-landingCardImage" }),
+    );
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "Your Benefits at a Glance Card body text is required",
+      expect.objectContaining({ id: "benefit-field-landingCardBody" }),
     );
   });
 

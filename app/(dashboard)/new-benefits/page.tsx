@@ -51,6 +51,10 @@ import {
   normalizePortalHeaderCta,
   portalHeaderCtaMissingFields,
 } from "@/lib/portal-header-cta";
+import {
+  benefitFieldEditorSection,
+  benefitRequiredFieldNotices,
+} from "@/lib/benefits-required-fields";
 
 /**
  * Drop the persisted Create Benefits draft from localStorage without touching the
@@ -168,6 +172,24 @@ function NewBenefitsPageInner() {
   useEffect(() => {
     // A fresh entry starts clean; the previous benefit's result must not linger.
     resetBenefitsSave();
+  }, []);
+
+  /**
+   * Whether the Step 2 Editing Panel is on screen.
+   *
+   * The wizard opens that panel for the whole Preview & Edit step, so an
+   * "Open Preview" button on a validation toast would point at the panel the
+   * advisor is already looking at — it is only offered while the panel is
+   * closed. `step5EditorStateChange` is the panel's own on/off signal (see
+   * `useBenefitsEditorState`).
+   */
+  const [previewEditorOpen, setPreviewEditorOpen] = useState(false);
+  useEffect(() => {
+    const handler = (event: any) =>
+      setPreviewEditorOpen(!!event?.detail?.isOpen);
+    window.addEventListener("step5EditorStateChange" as any, handler);
+    return () =>
+      window.removeEventListener("step5EditorStateChange" as any, handler);
   }, []);
   // Selected plan's company name (set by Step 1 when a plan is chosen), shown
   // in the page header next to the "Create Benefits" title.
@@ -776,28 +798,43 @@ function NewBenefitsPageInner() {
         if (typeof scrollToFields === "function") {
           scrollToFields(missingFields);
         } else {
-          const sectionForField: Record<string, string> = {
-            headerCtaLoginUrl: "headerCta",
-            headerCtaScheduleUrl: "headerCta",
-            headerCtaScheduleLabel: "headerCta",
-            companyLogo: "branding",
-            "brandImages.header": "branding",
-            benefitTitle: "messaging",
-            shortDescription: "messaging",
-            insuranceLoginUrl: "insurance",
-          };
           window.dispatchEvent(
             new CustomEvent("openBenefitsEditor", {
               detail: {
-                sectionId: sectionForField[missingFields[0]] ?? "insurance",
+                sectionId:
+                  benefitFieldEditorSection(missingFields[0]) ?? "insurance",
                 fieldId: missingFields[0],
               },
             }),
           );
         }
-        toast.error("Complete the required fields to continue", {
-          description:
-            "Add the Portal Header Login URL (while Login is selected) or the booking link and button label (while Schedule a Call is selected), a Provider Logo, Header Background, Intro Headline, Intro Message, and the Register/Login Button URL.",
+        // ONE error toast per missing field instead of one sentence listing
+        // them all: each names its own field and carries the button that opens
+        // the Editing Panel on it. Stable ids keep a repeated Next from stacking
+        // duplicates, and the finite duration lets them clear once it passes.
+        benefitRequiredFieldNotices(missingFields).forEach((notice) => {
+          toast.error(notice.title, {
+            id: `benefit-field-${notice.field}`,
+            description: notice.description,
+            duration: 6000,
+            // Only while the Editing Panel is closed — on the Preview step the
+            // panel is already open, and same-id toasts merge, so the key is
+            // written out even when undefined.
+            action: previewEditorOpen
+              ? undefined
+              : {
+                  label: "Open Preview",
+                  onClick: () =>
+                    window.dispatchEvent(
+                      new CustomEvent("openBenefitsEditor", {
+                        detail: {
+                          sectionId: notice.sectionId,
+                          fieldId: notice.field,
+                        },
+                      }),
+                    ),
+                },
+          });
         });
         return;
       }

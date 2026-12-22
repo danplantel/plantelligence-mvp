@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Loader2 } from "lucide-react";
+import { toast } from "sonner";
 
 import { BenefitsEditorPanel } from "@/components/wizard/benefits-steps/benefits-editor-panel";
 import { PortalFooterDialog } from "@/components/portal-editing/portal-footer-dialog";
@@ -25,6 +26,7 @@ import {
   normalizePortalHeaderCta,
   portalHeaderCtaMissingFields,
 } from "@/lib/portal-header-cta";
+import { benefitRequiredFieldNotices } from "@/lib/benefits-required-fields";
 import { ACCOUNT_ACCESS_CARD_ID } from "@/lib/help-card-defaults";
 import {
   HAVE_QUESTIONS_SECTION_ID,
@@ -618,11 +620,32 @@ export function PortalBenefitEditor() {
     );
     const missingHeaderCtaFields = portalHeaderCtaMissingFields(headerCta);
     if (missingHeaderCtaFields.length > 0) {
-      failSave(
-        missingHeaderCtaFields[0] === "headerCtaLoginUrl"
-          ? "Add the Portal Header Login URL in Section 1 (or choose None) to save."
-          : "Add the Schedule a Call button's Booking link and Button label in Section 1 (or choose another header button) to save.",
-      );
+      // ONE error toast per missing field, as in Create/Edit Benefit: the shared
+      // save-status toast reports the first, and every other missing field gets
+      // its own toast with a button that scrolls the panel to that input.
+      const notices = benefitRequiredFieldNotices(missingHeaderCtaFields);
+      if (notices.length === 0) {
+        failSave(
+          "Add the Portal Header Button's required fields in Section 1 to save.",
+        );
+      } else {
+        failSave(notices[0].title);
+        notices.slice(1).forEach((notice) =>
+          toast.error(notice.title, {
+            id: `benefit-field-${notice.field}`,
+            description: notice.description,
+            duration: 6000,
+            action: {
+              label: "Show field",
+              onClick: () => {
+                document
+                  .querySelector(`[data-field="${notice.field}"]`)
+                  ?.scrollIntoView({ behavior: "smooth", block: "center" });
+              },
+            },
+          }),
+        );
+      }
       return false;
     }
 

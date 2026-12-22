@@ -782,12 +782,46 @@ describe("NewBenefitsPage step validation", () => {
       "brandImages.header",
       "insuranceLoginUrl",
     ]);
+    // ONE error toast per missing field: each names its own field (instead of
+    // one sentence listing them all) and carries the button that opens the
+    // Editing Panel on it.
     expect(mocks.toastError).toHaveBeenCalledWith(
-      "Complete the required fields to continue",
+      "Provider Logo is required",
       expect.objectContaining({
-        description: expect.stringContaining("Register/Login Button URL"),
+        id: "benefit-field-companyLogo",
+        action: expect.objectContaining({ label: "Open Preview" }),
       }),
     );
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "Header Background is required",
+      expect.objectContaining({ id: "benefit-field-brandImages.header" }),
+    );
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "Register/Login Button URL is required",
+      expect.objectContaining({
+        id: "benefit-field-insuranceLoginUrl",
+        description: expect.stringContaining("Section 6"),
+      }),
+    );
+    // The combined sentence is gone.
+    expect(mocks.toastError).not.toHaveBeenCalledWith(
+      "Complete the required fields to continue",
+      expect.anything(),
+    );
+
+    // The button asks the panel for that field's own section.
+    const openEditor = vi.fn();
+    window.addEventListener("openBenefitsEditor", openEditor);
+    const call = mocks.toastError.mock.calls.find(
+      ([title]) => title === "Register/Login Button URL is required",
+    );
+    call?.[1]?.action?.onClick();
+    expect(openEditor).toHaveBeenCalledWith(
+      expect.objectContaining({
+        detail: { sectionId: "helpCards", fieldId: "insuranceLoginUrl" },
+      }),
+    );
+    window.removeEventListener("openBenefitsEditor", openEditor);
     expect(mocks.state.nextStep).not.toHaveBeenCalled();
   });
 
@@ -803,9 +837,11 @@ describe("NewBenefitsPage step validation", () => {
 
     expect(mocks.step2Scroll).toHaveBeenCalledWith(["headerCtaLoginUrl"]);
     expect(mocks.toastError).toHaveBeenCalledWith(
-      "Complete the required fields to continue",
+      "Portal Header Login URL is required",
       expect.objectContaining({
-        description: expect.stringContaining("Portal Header Login URL"),
+        id: "benefit-field-headerCtaLoginUrl",
+        description: expect.stringContaining("Section 1"),
+        action: expect.objectContaining({ label: "Open Preview" }),
       }),
     );
     expect(mocks.state.nextStep).not.toHaveBeenCalled();
@@ -825,10 +861,15 @@ describe("NewBenefitsPage step validation", () => {
 
     expect(mocks.step2Scroll).toHaveBeenCalledWith(["headerCtaScheduleLabel"]);
     expect(mocks.toastError).toHaveBeenCalledWith(
-      "Complete the required fields to continue",
+      "Button label is required",
       expect.objectContaining({
-        description: expect.stringContaining("booking link"),
+        id: "benefit-field-headerCtaScheduleLabel",
+        description: expect.stringContaining("Section 1"),
       }),
+    );
+    expect(mocks.toastError).not.toHaveBeenCalledWith(
+      "Booking link is required",
+      expect.anything(),
     );
     expect(mocks.state.nextStep).not.toHaveBeenCalled();
   });
@@ -847,7 +888,71 @@ describe("NewBenefitsPage step validation", () => {
       "headerCtaScheduleUrl",
       "headerCtaScheduleLabel",
     ]);
+    // Two missing fields, two separate toasts.
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "Booking link is required",
+      expect.objectContaining({ id: "benefit-field-headerCtaScheduleUrl" }),
+    );
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "Button label is required",
+      expect.objectContaining({ id: "benefit-field-headerCtaScheduleLabel" }),
+    );
     expect(mocks.state.nextStep).not.toHaveBeenCalled();
+  });
+
+  it("leaves the Open Preview button off the Step 2 toasts while the Editing Panel is open", async () => {
+    const user = userEvent.setup();
+    mocks.state.currentStep = 2;
+    mocks.state.stepData = {
+      step1: completeStep2({ insuranceLoginUrl: "" }),
+    };
+    await renderReady();
+
+    // The wizard opens its Preview & Edit panel for the whole step, so the
+    // button would point at a panel the advisor is already looking at.
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("step5EditorStateChange", { detail: { isOpen: true } }),
+      );
+    });
+
+    await user.click(screen.getByRole("button", { name: "Wizard Next" }));
+
+    const call = mocks.toastError.mock.calls.find(
+      ([title]) => title === "Register/Login Button URL is required",
+    );
+    expect(call).toBeDefined();
+    expect(call?.[1]?.action).toBeUndefined();
+    expect(mocks.state.nextStep).not.toHaveBeenCalled();
+  });
+
+  it("brings the Open Preview button back once the Editing Panel is closed", async () => {
+    const user = userEvent.setup();
+    mocks.state.currentStep = 2;
+    mocks.state.stepData = {
+      step1: completeStep2({ insuranceLoginUrl: "" }),
+    };
+    await renderReady();
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("step5EditorStateChange", { detail: { isOpen: true } }),
+      );
+    });
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("step5EditorStateChange", { detail: { isOpen: false } }),
+      );
+    });
+
+    await user.click(screen.getByRole("button", { name: "Wizard Next" }));
+
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "Register/Login Button URL is required",
+      expect.objectContaining({
+        action: expect.objectContaining({ label: "Open Preview" }),
+      }),
+    );
   });
 
   it("does not ask for a Login URL when the header shows None", async () => {
@@ -1670,8 +1775,10 @@ describe("NewBenefitsPage validation edge cases", () => {
     await user.click(screen.getByRole("button", { name: "Wizard Next" }));
 
     expect(listener).toHaveBeenCalled();
+    // The Account Access card lives in "How Can We Help You Today?" (6) — the
+    // section the panel actually scrolls to.
     expect(listener.mock.calls[0][0].detail).toEqual({
-      sectionId: "insurance",
+      sectionId: "helpCards",
       fieldId: "insuranceLoginUrl",
     });
     window.removeEventListener("openBenefitsEditor", listener);

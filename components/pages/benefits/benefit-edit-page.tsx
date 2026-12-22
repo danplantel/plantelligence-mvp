@@ -4,7 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { mutate as mutateSwr } from "swr";
-import { ArrowLeft, ExternalLink, Loader2, Save, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  ExternalLink,
+  Loader2,
+  Pencil,
+  Save,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -35,6 +42,7 @@ import {
   normalizePortalHeaderCta,
   portalHeaderCtaMissingFields,
 } from "@/lib/portal-header-cta";
+import { benefitRequiredFieldNotices } from "@/lib/benefits-required-fields";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
 import { useAutosave } from "@/hooks/useAutosave";
 import type { SaveStatus } from "@/components/layout/save-status-badge";
@@ -358,23 +366,39 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
     }
     // The Your Benefits at a Glance Card is required. Its image and body live on
     // Step 1's Branding tab, which may not be the tab the Save button was pressed
-    // from, so point at the section rather than leaving the advisor to hunt for it.
-    const landingCardMissing: string[] = [];
+    // from — so each missing half gets its OWN toast naming it, with the same
+    // "Open Branding" button.
+    const landingCardNotices: {
+      id: string;
+      title: string;
+      description: string;
+    }[] = [];
     if (!stepData.step1?.landingCardImage?.url?.trim())
-      landingCardMissing.push("image");
+      landingCardNotices.push({
+        id: "benefit-field-landingCardImage",
+        title: "Your Benefits at a Glance Card image is required",
+        description:
+          "Add the card image in Branding → Your Benefits at a Glance Card before saving.",
+      });
     if (!(stepData.step1?.landingCardBody || "").trim())
-      landingCardMissing.push("body text");
-    if (landingCardMissing.length > 0) {
+      landingCardNotices.push({
+        id: "benefit-field-landingCardBody",
+        title: "Your Benefits at a Glance Card body text is required",
+        description:
+          "Add the card body text in Branding → Your Benefits at a Glance Card before saving.",
+      });
+    if (landingCardNotices.length > 0) {
       if (!options.silent) {
-        toast.error("Your Benefits at a Glance Card is required", {
-          description: `Add the card ${landingCardMissing.join(
-            " and ",
-          )} in Branding → Your Benefits at a Glance Card before saving.`,
-          action: {
-            label: "Open Branding",
-            onClick: () => setActiveTab("branding"),
-          },
-        });
+        landingCardNotices.forEach((notice) =>
+          toast.error(notice.title, {
+            id: notice.id,
+            description: notice.description,
+            action: {
+              label: "Open Branding",
+              onClick: () => setActiveTab("branding"),
+            },
+          }),
+        );
       }
       return false;
     }
@@ -389,25 +413,17 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
     const missingHeaderCtaFields = portalHeaderCtaMissingFields(headerCta);
     if (missingHeaderCtaFields.length > 0) {
       if (!options.silent) {
-        const needsLogin = missingHeaderCtaFields[0] === "headerCtaLoginUrl";
-        const scheduleNames = missingHeaderCtaFields.map((field) =>
-          field === "headerCtaScheduleUrl" ? "Booking link" : "Button label",
-        );
-        toast.error(
-          needsLogin
-            ? "Login URL is required"
-            : `${scheduleNames.join(" and ")} ${
-                scheduleNames.length > 1 ? "are" : "is"
-              } required`,
-          {
-            description: needsLogin
-              ? "Open the Preview tab's Editing Panel and add the Login URL in Section 1 (Portal Header Button) — or choose None for the header button — then save again."
-              : "Open the Preview tab's Editing Panel and fill in the Schedule a Call button's Booking link and Button label in Section 1 (Portal Header Button) — or choose another header button — then save again.",
-            action: {
-              label: "Open Preview",
-              onClick: () => openPortalHeaderField(missingHeaderCtaFields[0]),
-            },
-          },
+        // ONE toast per missing field, from the same copy the Create Benefit
+        // wizard uses — each names its own field and carries the button that
+        // opens the Editing Panel on it.
+        benefitRequiredFieldNotices(missingHeaderCtaFields).forEach((notice) =>
+          toast.error(notice.title, {
+            id: `benefit-field-${notice.field}`,
+            description: notice.description,
+            // Written out even when undefined: Sonner merges same-id toasts, so
+            // an omitted key would keep a previous attempt's button.
+            action: openPreviewAction(notice.field),
+          }),
         );
       }
       return false;
@@ -533,6 +549,25 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
         ? "Add the Portal Header Booking Link and Button Label to save"
         : null;
 
+  /** The advisor is looking at the Preview tab — and its Editing Panel. */
+  const onPreviewTab = activeTab === "preview";
+
+  /**
+   * The "Open Preview" button for one Portal Header field.
+   *
+   * Only OUTSIDE the Preview tab: the Portal Header Button's inputs live in that
+   * tab's Editing Panel, so a button whose whole job is "take me to Preview" is
+   * redundant while the advisor is already there. On the Preview tab the toast
+   * (or field error) still names the field; it just carries no button.
+   */
+  const openPreviewAction = (field: string) =>
+    onPreviewTab
+      ? undefined
+      : {
+          label: "Open Preview",
+          onClick: () => openPortalHeaderField(field),
+        };
+
   /**
    * Where the advisor clears the hold. The warning toast carries it as a button
    * so a paused save is one click away from the field that blocked it: the
@@ -543,10 +578,7 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
     landingCardNeedsWork
       ? { label: "Open Branding", onClick: () => setActiveTab("branding") }
       : missingHeaderCtaFields.length > 0
-        ? {
-            label: "Open Preview",
-            onClick: () => openPortalHeaderField(missingHeaderCtaFields[0]),
-          }
+        ? openPreviewAction(missingHeaderCtaFields[0])
         : undefined;
 
   /** The last automatic write failed. The draft is kept; the toast says so. */
@@ -706,6 +738,25 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
           {tab.label}
         </TabsTrigger>
       ))}
+      {/* Jump to this plan's Edit Plan page from the header nav bar, right of
+          the last tab — mirroring Edit Plan's "Benefits" menu, which opens a
+          benefit from the other side. Same trigger styling as a tab, so the
+          strip reads as one row even though this one navigates rather than
+          switching tabs. */}
+      <button
+        type="button"
+        data-testid="edit-plan-header-link"
+        onClick={() => router.push(`/edit-client/${encodeURIComponent(planId)}`)}
+        disabled={!planId}
+        title="Open this plan's Edit Plan page"
+        className={cn(
+          HEADER_TAB_TRIGGER_CLASS,
+          "text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50",
+        )}
+      >
+        <Pencil aria-hidden />
+        Edit Plan
+      </button>
     </TabsList>
   );
 
