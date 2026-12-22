@@ -23,6 +23,8 @@ const mocks = vi.hoisted(() => ({
   guard: null as any,
   clientsData: undefined as any,
   clientsLoading: false,
+  /** The selected plan's Benefit rows (`GET /api/clients/<id>/benefits`). */
+  planBenefitsData: { benefits: [] } as any,
   meetingsData: undefined as any,
   meetingsLoading: false,
   searchParams: new URLSearchParams(),
@@ -70,6 +72,13 @@ vi.mock("swr", () => ({
         data: mocks.meetingsData,
         isLoading: mocks.meetingsLoading,
         mutate: mocks.refreshMeetings,
+      };
+    }
+    if (key && /^\/api\/clients\/[^/]+\/benefits$/.test(key)) {
+      return {
+        data: mocks.planBenefitsData,
+        isLoading: false,
+        mutate: vi.fn(),
       };
     }
     return { data: undefined, isLoading: false, mutate: vi.fn() };
@@ -497,6 +506,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.clientsData = { data: CLIENTS };
   mocks.clientsLoading = false;
+  mocks.planBenefitsData = { benefits: [] };
   mocks.meetingsData = { data: MEETINGS };
   mocks.meetingsLoading = false;
   mocks.searchParams = new URLSearchParams();
@@ -1559,6 +1569,125 @@ describe("Schedule meeting dialog", () => {
       "aria-checked",
       "false",
     );
+  });
+
+  /**
+   * Benefits Category is now a single-select checkbox list: the four hubs, "All
+   * Benefits", and — when the plan has one — its Custom benefit by the name the
+   * advisor gave it.
+   */
+  it("offers the benefits categories as checkboxes, with All Benefits", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Open Enrollment Session");
+
+    await openSchedule(user);
+
+    for (const name of [
+      "All Benefits",
+      "Retirement",
+      "Group Health",
+      "Group Life",
+      "Other",
+    ]) {
+      const box = screen.getByRole("checkbox", { name });
+      expect(box).toHaveAttribute("aria-checked", "false");
+    }
+    // No dropdown any more, and the plan has no Custom benefit to offer.
+    expect(screen.queryByText("Select category")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: /Custom/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps one benefits category ticked at a time and can clear it", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Open Enrollment Session");
+
+    await openSchedule(user);
+    const retirement = screen.getByRole("checkbox", { name: "Retirement" });
+    const groupHealth = screen.getByRole("checkbox", { name: "Group Health" });
+
+    await user.click(retirement);
+    expect(retirement).toHaveAttribute("aria-checked", "true");
+
+    await user.click(groupHealth);
+    expect(groupHealth).toHaveAttribute("aria-checked", "true");
+    expect(retirement).toHaveAttribute("aria-checked", "false");
+
+    // Optional: ticking the chosen one again clears the category.
+    await user.click(groupHealth);
+    expect(groupHealth).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("lists the plan's Custom benefit under its own name and saves it as the custom category", async () => {
+    const user = userEvent.setup();
+    mocks.planBenefitsData = {
+      benefits: [
+        { category: "Retirement", title: "Retirement Plan Benefits" },
+        {
+          category: "Company / Plan Sponsor",
+          title: "Mindfulness Program",
+        },
+      ],
+    };
+    renderPage();
+    await screen.findByText("Open Enrollment Session");
+
+    await fillRequiredVirtualMeeting(user);
+    const custom = await screen.findByRole("checkbox", {
+      name: "Mindfulness Program",
+    });
+
+    await user.click(custom);
+    expect(custom).toHaveAttribute("aria-checked", "true");
+    await user.click(screen.getByRole("button", { name: "Schedule Meeting" }));
+
+    await waitFor(() => expect(postCalls()).toHaveLength(1));
+    const [, init] = postCalls()[0];
+    expect(JSON.parse(init.body)).toMatchObject({
+      benefitsCategory: "Other",
+      customBenefitsCategory: "Mindfulness Program",
+    });
+  });
+
+  it("ignores a placeholder Custom benefit name", async () => {
+    const user = userEvent.setup();
+    mocks.planBenefitsData = {
+      benefits: [
+        // The storage label is not a name the advisor chose.
+        { category: "Company / Plan Sponsor", title: "Company / Plan Sponsor" },
+      ],
+    };
+    renderPage();
+    await screen.findByText("Open Enrollment Session");
+
+    await openSchedule(user);
+
+    expect(
+      screen.queryByRole("checkbox", { name: /Custom/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("ticks the meeting's stored benefits category when editing", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Open Enrollment Session");
+
+    await user.click(
+      within(cardFor("Open Enrollment Session")).getByRole("button", {
+        name: "Edit",
+      }),
+    );
+
+    // This meeting is stored as Retirement.
+    expect(
+      screen.getByRole("checkbox", { name: "Retirement" }),
+    ).toHaveAttribute("aria-checked", "true");
+    expect(
+      screen.getByRole("checkbox", { name: "Group Health" }),
+    ).toHaveAttribute("aria-checked", "false");
   });
 });
 

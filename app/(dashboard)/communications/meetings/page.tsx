@@ -79,6 +79,10 @@ import {
   useSaveMeetingDebugStore,
 } from "@/lib/meetings";
 import { StickyPlanCombobox } from "@/components/plan-selector/sticky-plan-combobox";
+import {
+  isCustomHubCategory,
+  isPlaceholderBenefitName,
+} from "@/lib/benefit-custom-name";
 import { meetingStatusLabel } from "@/lib/meetings/meeting-status";
 import { PlanSearchBar } from "@/components/plan-selector/plan-search-bar";
 import {
@@ -255,7 +259,8 @@ function hasMeaningfulMeetingChanges(formData: MeetingFormData, editingMeetingId
     "customMeetingType", "date", "time", "hour", "minute", "ampm",
     "endTime", "endHour", "endMinute", "endAmpm", "duration",
     "customDuration", "format", "platform", "customPlatform", "meetingUrl",
-    "meetingLink", "maxAttendees", "address", "city", "state", "zip", "language", "benefitsCategory",
+    "meetingLink", "maxAttendees", "address", "city", "state", "zip", "language",
+    "benefitsCategory", "customBenefitsCategory",
   ];
   return keysToCheck.some((key) => formData[key] !== DEFAULT_MEETING_FORM_DATA[key]);
 }
@@ -667,6 +672,29 @@ export default function MeetingsPage() {
    *  (meetingType, duration, format, etc.) that the duplicate page doesn't re-collect. */
   const createdMeetingData = useRef<MeetingFormData | null>(null);
   const [selectedPlan, setSelectedPlan] = useState<string>("");
+  /**
+   * The selected plan's Benefit rows.
+   *
+   * The Custom hub's row carries the name the advisor gave that benefit
+   * (`Benefit.title`, see lib/benefit-custom-name), which is what the Custom
+   * Benefit checkbox must read — the hub's storage label says nothing.
+   */
+  const { data: planBenefitsData } = useSWR(
+    selectedPlan ? `/api/clients/${selectedPlan}/benefits` : null,
+    jsonFetcher,
+    { revalidateOnFocus: false },
+  );
+  const customBenefitName = useMemo(() => {
+    const rows: any[] = Array.isArray(planBenefitsData?.benefits)
+      ? planBenefitsData.benefits
+      : [];
+    const custom = rows.find(
+      (row) =>
+        isCustomHubCategory(row?.category) &&
+        !isPlaceholderBenefitName(row?.title),
+    );
+    return typeof custom?.title === "string" ? custom.title.trim() : "";
+  }, [planBenefitsData]);
   // Loading dialog shown while the newly selected plan's data is loading.
   const [isPlanLoading, setIsPlanLoading] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
@@ -838,6 +866,66 @@ export default function MeetingsPage() {
     const parsed = Number(raw);
     if (!Number.isFinite(parsed)) return;
     handleInputChange("maxAttendees", String(Math.max(1, Math.trunc(parsed))));
+  };
+
+  /**
+   * The Benefits Category checkboxes.
+   *
+   * The four hubs the select used to offer, plus "All Benefits" for a session
+   * that covers every hub, plus the plan's OWN Custom benefit when it has one —
+   * labelled with the name the advisor gave it, never a generic "Custom
+   * Benefit". That option is stored the way the rest of the app reads a custom
+   * category (`benefitsCategory: "Other"` + `customBenefitsCategory: <name>`).
+   */
+  const benefitsCategoryOptions = useMemo(() => {
+    const options: {
+      key: string;
+      label: string;
+      category: string;
+      customName?: string;
+    }[] = [
+      { key: "all", label: "All Benefits", category: "All Benefits" },
+      { key: "retirement", label: "Retirement", category: "Retirement" },
+      { key: "group-health", label: "Group Health", category: "Group Health" },
+      { key: "group-life", label: "Group Life", category: "Group Life" },
+      { key: "other", label: "Other", category: "Other" },
+    ];
+    // A meeting already naming its Custom benefit keeps the option on screen even
+    // before the plan's rows arrive (or after the benefit has been renamed).
+    const customLabel =
+      customBenefitName || formData.customBenefitsCategory.trim();
+    if (customLabel) {
+      options.push({
+        key: "custom-benefit",
+        label: customLabel,
+        category: "Other",
+        customName: customLabel,
+      });
+    }
+    return options;
+  }, [customBenefitName, formData.customBenefitsCategory]);
+
+  /** Is this category option the ticked one? "Other" and the Custom benefit share
+   *  the stored "Other" value, so the custom name is what tells them apart. */
+  const isBenefitsCategoryChecked = (category: string, customName?: string) =>
+    customName
+      ? formData.benefitsCategory === "Other" &&
+        !!formData.customBenefitsCategory.trim()
+      : formData.benefitsCategory === category &&
+        !(
+          category === "Other" && !!formData.customBenefitsCategory.trim()
+        );
+
+  const toggleBenefitsCategory = (category: string, customName?: string) => {
+    // One category at a time: ticking another takes over. Ticking the chosen one
+    // again clears it, because the category is optional.
+    if (isBenefitsCategoryChecked(category, customName)) {
+      handleInputChange("benefitsCategory", "");
+      handleInputChange("customBenefitsCategory", "");
+      return;
+    }
+    handleInputChange("benefitsCategory", category);
+    handleInputChange("customBenefitsCategory", customName || "");
   };
   const handleTimeChange = useCallback((field: "hour" | "minute" | "ampm", value: string) => {
     flushSync(() => {
@@ -1481,7 +1569,14 @@ export default function MeetingsPage() {
                         <div className="mb-3 min-w-0">
                           <div className="mb-3 flex flex-wrap items-center gap-1.5">
                             <Badge className={`shrink-0 border px-1.5 py-px text-[10px] leading-tight hover:bg-transparent ${sc[ds] || sc.Upcoming}`}>{ds}</Badge>
-                            {meeting.benefitsCategory && <span className="shrink-0 rounded border border-border/40 px-1.5 py-px text-[10px] font-medium leading-tight text-muted-foreground/70">{meeting.benefitsCategory}</span>}
+                            {meeting.benefitsCategory && (
+                              <span className="shrink-0 rounded border border-border/40 px-1.5 py-px text-[10px] font-medium leading-tight text-muted-foreground/70">
+                                {meeting.benefitsCategory === "Other" &&
+                                meeting.customBenefitsCategory
+                                  ? meeting.customBenefitsCategory
+                                  : meeting.benefitsCategory}
+                              </span>
+                            )}
                             {meeting.language && <span className={`shrink-0 rounded border px-1.5 py-px text-[10px] font-semibold leading-tight ${meeting.language === "Spanish" ? "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-700/50 dark:bg-amber-900/30 dark:text-amber-200" : "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-700/50 dark:bg-sky-900/30 dark:text-sky-200"}`}>{meeting.language === "Spanish" ? "ES" : "EN"}</span>}
                           </div>
                           <h4 className="truncate text-sm font-semibold leading-tight">{meeting.meeting}</h4>
@@ -1893,18 +1988,32 @@ export default function MeetingsPage() {
               </div>
             </div>
 
-            {/* Benefits Category */}
+            {/* Benefits Category — checkboxes, one at a time, and optional. "All
+                Benefits" covers a session for every hub; the plan's own Custom
+                benefit is listed under the name the advisor gave it. */}
             <div className="space-y-2">
               <Label>Benefits Category</Label>
-              <Select value={formData.benefitsCategory || undefined} onValueChange={(v) => handleInputChange("benefitsCategory", v)}>
-                <SelectTrigger className={cn("dark:bg-gray-800", !formData.benefitsCategory && "text-gray-400 dark:text-gray-500")}><SelectValue placeholder="Select category" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="Retirement">Retirement</SelectItem>
-                  <SelectItem value="Group Health">Group Health</SelectItem>
-                  <SelectItem value="Group Life">Group Life</SelectItem>
-                  <SelectItem value="Other">Other</SelectItem>
-                </SelectContent>
-              </Select>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                {benefitsCategoryOptions.map((option) => (
+                  <label
+                    key={option.key}
+                    htmlFor={`meeting-benefits-category-${option.key}`}
+                    className="flex cursor-pointer items-center gap-2 text-sm"
+                  >
+                    <Checkbox
+                      id={`meeting-benefits-category-${option.key}`}
+                      checked={isBenefitsCategoryChecked(
+                        option.category,
+                        option.customName,
+                      )}
+                      onCheckedChange={() =>
+                        toggleBenefitsCategory(option.category, option.customName)
+                      }
+                    />
+                    <span>{option.label}</span>
+                  </label>
+                ))}
+              </div>
             </div>
 
             {/* Time Conflict Warning */}
@@ -2103,7 +2212,12 @@ export default function MeetingsPage() {
                         : "—"}
                     </span>
                     <span className="text-muted-foreground">Benefit Category:</span>
-                    <span className="font-medium truncate">{formData.benefitsCategory || "—"}</span>
+                    <span className="font-medium truncate">
+                      {formData.benefitsCategory === "Other" &&
+                      formData.customBenefitsCategory
+                        ? formData.customBenefitsCategory
+                        : formData.benefitsCategory || "—"}
+                    </span>
                   </div>
                 </div>
 
