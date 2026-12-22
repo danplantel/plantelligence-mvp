@@ -41,6 +41,10 @@ import { ClientPortal } from "@/components/pages/client-portal/client-portal";
 import { TypographySection } from "./sections/typography-section";
 import { usePreviewEditorLayout } from "@/lib/preview-editor-layout";
 import {
+  WIZARD_HEADER_HEIGHT_CLASS,
+  WIZARD_HEADER_HEIGHT_PX,
+} from "@/lib/app-header-height";
+import {
   applyTypographyToElement,
   getPortalShapeCssVars,
   type TypographyThemeId,
@@ -51,7 +55,7 @@ const defaultWelcomeBodyText =
 
 /** Native preview widths for each mode */
 const DESKTOP_WIDTH = 1400;
-const HEADER_HEIGHT = 72;
+const HEADER_HEIGHT = WIZARD_HEADER_HEIGHT_PX;
 const BOTTOM_NAV_HEIGHT = 72;
 /** Mobile preview aspect ratio (18:9 phone) */
 const MOBILE_ASPECT_RATIO = 18 / 9;
@@ -1221,6 +1225,9 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
         // Sit beside the (rail-collapsed) sidebar rather than over it. The
         // wrapper's plain class-level `left-0` is what hid the sidebar.
         leftOffset="var(--sidebar-width, 16rem)"
+        // The wizard's Header carries the stepper and is 72px tall, so the
+        // panel's own header is the same height and the two bars line up.
+        headerHeightClassName={WIZARD_HEADER_HEIGHT_CLASS}
         headerBadge={
           stepData.companyBasics?.companyName?.trim() ? (
             <span className="inline-flex items-center rounded-md bg-accent-blue/10 px-2 py-0.5 text-xs font-semibold text-accent-blue">

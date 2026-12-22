@@ -1,6 +1,10 @@
 "use client";
 
 import { cn } from "@/lib/utils";
+import {
+  APP_HEADER_HEIGHT_CLASS,
+  WIZARD_HEADER_HEIGHT_CLASS,
+} from "@/lib/app-header-height";
 import { NotificationsMenu } from "./notifications-menu";
 import { CommentsToggle } from "@/components/comments/comments-toggle";
 import { MessagesToggle } from "@/components/messages/messages-toggle";
@@ -164,7 +168,8 @@ export default function Header({ stepper, stepTitle }: HeaderProps) {
           stepper && !stepperFloats
             ? "grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center"
             : "flex items-center",
-          stepper ? "h-[72px]" : "h-16",
+          // Shared with the Editing Panel's own header so the two bars line up.
+          stepper ? WIZARD_HEADER_HEIGHT_CLASS : APP_HEADER_HEIGHT_CLASS,
           scrolled
             ? "bg-background/80 backdrop-blur-md shadow-sm"
             : "bg-transparent",

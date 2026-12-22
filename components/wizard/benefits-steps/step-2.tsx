@@ -22,6 +22,10 @@ import {
     getPortalShapeCssVars,
 } from "@/lib/typography-themes";
 import { fetchClientOnce } from "@/lib/fetch-client";
+import {
+    WIZARD_HEADER_HEIGHT_CLASS,
+    WIZARD_HEADER_HEIGHT_PX,
+} from "@/lib/app-header-height";
 import { usePreviewEditorLayout } from "@/lib/preview-editor-layout";
 import {
     PREVIEW_SAFE_AREA_BOTTOM,
@@ -33,7 +37,7 @@ import { Smartphone, Monitor } from "lucide-react";
 /** Native preview widths for each mode */
 const DESKTOP_WIDTH = 1400;
 /** Height of the fixed app header on wizard pages (h-[72px] with stepper) */
-const HEADER_HEIGHT = 72;
+const HEADER_HEIGHT = WIZARD_HEADER_HEIGHT_PX;
 /** Estimated height of the fixed bottom navigation bar from BenefitsWizard */
 const BOTTOM_NAV_HEIGHT = 72;
 /** Mobile preview aspect ratio (18:9 phone) */
@@ -740,6 +744,9 @@ export function BenefitsStep2() {
                 // Sit beside the (rail-collapsed) sidebar rather than over it. The
                 // wrapper's class-level `left-0` is what hid the nav on this step.
                 leftOffset="var(--sidebar-width, 16rem)"
+                // The wizard's Header carries the stepper and is 72px tall, so the
+                // panel's own header is the same height and the two bars line up.
+                headerHeightClassName={WIZARD_HEADER_HEIGHT_CLASS}
                 activeSection={editorState.activeSection}
                 highlightedField={editorState.highlightedField}
                 planCompanyName={planCompanyName}

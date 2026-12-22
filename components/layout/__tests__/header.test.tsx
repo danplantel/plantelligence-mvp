@@ -4,6 +4,10 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  APP_HEADER_HEIGHT_CLASS,
+  WIZARD_HEADER_HEIGHT_CLASS,
+} from "@/lib/app-header-height";
 import Header from "../header";
 
 const mocks = vi.hoisted(() => ({
@@ -417,5 +421,21 @@ describe("Header", () => {
 
     expect(() => fireEditorEvent("step5EditorStateChange", true)).not.toThrow();
     expect(() => fireEditorEvent("step2EditorStateChange", true)).not.toThrow();
+  });
+
+  it("is the shared height the Editing Panel header matches", () => {
+    // Tab pages (Edit Plan / Edit Benefit) — the panel beside it is the same.
+    const { unmount } = render(<Header />);
+    expect(
+      screen.getByRole("navigation", { name: "Primary" }).className,
+    ).toContain(APP_HEADER_HEIGHT_CLASS);
+    unmount();
+
+    // Wizard pages carry the stepper and are taller; their panels pass this
+    // same class to the panel header.
+    render(<Header stepper={<div data-testid="stepper">Step</div>} />);
+    expect(
+      screen.getByRole("navigation", { name: "Primary" }).className,
+    ).toContain(WIZARD_HEADER_HEIGHT_CLASS);
   });
 });

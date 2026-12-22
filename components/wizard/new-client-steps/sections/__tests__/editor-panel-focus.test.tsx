@@ -1,8 +1,12 @@
 import React from "react";
 
-import { render, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  APP_HEADER_HEIGHT_CLASS,
+  WIZARD_HEADER_HEIGHT_CLASS,
+} from "@/lib/app-header-height";
 import { EditorPanelWrapper } from "../components/editor-panel-wrapper";
 
 /**
@@ -148,5 +152,73 @@ describe("EditorPanelWrapper — focus a section", () => {
     );
 
     await waitFor(() => expect(scrollTo).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("EditorPanelWrapper — dark surface", () => {
+  it("paints the panel on the chrome background in dark mode", () => {
+    renderPanel();
+
+    const body = document.querySelector("[data-lenis-wrapper]") as HTMLElement;
+    const panel = body.parentElement as HTMLElement;
+
+    // The same token the Sidenav and Header use — not the gray-900 slab.
+    expect(panel.className).toContain("dark:bg-background");
+    expect(panel.className).not.toContain("dark:bg-gray-900");
+    // The scrolling body carries the panel's surface, so nothing inside it
+    // repaints the panel grey.
+    expect(body.className).toContain("dark:bg-background");
+    expect(body.className).not.toContain("dark:bg-gray-900");
+  });
+
+  it("lets a caller override the surface (the portal's light-grey panel)", () => {
+    renderPanel({ surfaceClassName: "bg-gray-100 dark:bg-gray-900" });
+
+    const body = document.querySelector("[data-lenis-wrapper]") as HTMLElement;
+    const panel = body.parentElement as HTMLElement;
+
+    expect(panel.className).toContain("bg-gray-100");
+    expect(body.className).toContain("bg-gray-100");
+  });
+});
+
+describe("EditorPanelWrapper — header bar", () => {
+  const header = () =>
+    document.querySelector("[data-editor-panel-header]") as HTMLElement;
+
+  it("shows only the title — the 'Plan Branding & Messaging' eyebrow is gone", () => {
+    renderPanel();
+
+    expect(
+      screen.queryByText("Plan Branding & Messaging"),
+    ).not.toBeInTheDocument();
+    expect(header().textContent).toContain("Editing Panel");
+  });
+
+  it("sizes the panel header to the app Header, on one line", () => {
+    renderPanel();
+
+    // The same class the app Header's nav carries on tab pages (Edit Plan /
+    // Edit Benefit), so the two bars end on the same line.
+    expect(header().className).toContain(APP_HEADER_HEIGHT_CLASS);
+    // The pinned height replaces the vertical padding, or the bar would be
+    // taller than the Header it is matching.
+    expect(header().className).toContain("py-0");
+    expect(header().className).not.toContain("py-4");
+  });
+
+  it("takes the taller wizard header height from a wizard caller", () => {
+    renderPanel({ headerHeightClassName: WIZARD_HEADER_HEIGHT_CLASS });
+
+    expect(header().className).toContain("h-[72px]");
+    expect(header().className).not.toContain(APP_HEADER_HEIGHT_CLASS);
+  });
+
+  it("keeps its natural two-line height while an eyebrow is shown", () => {
+    renderPanel({ eyebrow: "Portal Editing" });
+
+    expect(screen.getByText("Portal Editing")).toBeInTheDocument();
+    expect(header().className).not.toContain(APP_HEADER_HEIGHT_CLASS);
+    expect(header().className).toContain("py-4");
   });
 });

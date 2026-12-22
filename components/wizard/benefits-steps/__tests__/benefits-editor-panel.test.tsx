@@ -3,6 +3,10 @@ import React from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  APP_HEADER_HEIGHT_CLASS,
+  WIZARD_HEADER_HEIGHT_CLASS,
+} from "@/lib/app-header-height";
 import { BenefitsEditorPanel } from "../benefits-editor-panel";
 import { useBenefitsWizardStore } from "@/lib/benefits-wizard-store";
 
@@ -515,6 +519,38 @@ describe("BenefitsEditorPanel header badge", () => {
     // This is how the portal adds its red Live tag without the dashboard
     // wizard/Edit Benefit gaining one.
     expect(screen.getByText("Live")).toBeInTheDocument();
+  });
+});
+
+describe("BenefitsEditorPanel header bar", () => {
+  beforeEach(() => {
+    seed();
+  });
+
+  const panelHeader = () =>
+    document.querySelector("[data-editor-panel-header]") as HTMLElement;
+
+  it("matches the app Header by default — the Preview tabs' 64px bar", () => {
+    renderPanel();
+
+    expect(panelHeader().className).toContain(APP_HEADER_HEIGHT_CLASS);
+    // The old eyebrow is gone from the dashboard panel header.
+    expect(
+      screen.queryByText("Plan Branding & Messaging"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("takes the wizard's taller header when Create Benefits passes it", () => {
+    render(
+      <BenefitsEditorPanel
+        isOpen
+        isAnimating={false}
+        onClose={vi.fn()}
+        headerHeightClassName={WIZARD_HEADER_HEIGHT_CLASS}
+      />,
+    );
+
+    expect(panelHeader().className).toContain("h-[72px]");
   });
 });
 

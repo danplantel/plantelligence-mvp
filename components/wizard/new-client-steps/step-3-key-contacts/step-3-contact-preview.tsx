@@ -24,6 +24,10 @@ import {
 } from "lucide-react";
 import { BenefitsCategory, KeyContact } from "@/types/new-client-wizard";
 import { cn } from "@/lib/utils";
+import {
+  WIZARD_HEADER_HEIGHT_CLASS,
+  WIZARD_HEADER_HEIGHT_PX,
+} from "@/lib/app-header-height";
 import { useContactStyles } from "../sections/hooks/use-contact-styles";
 import { EditorPanelWrapper } from "../sections/components/editor-panel-wrapper";
 import { ContactSectionEditor } from "../sections/components/contact-section-editor";
@@ -94,7 +98,7 @@ interface LayoutOption {
  * size of the same card on the live page instead of a shrunken version of it.
  */
 const DESKTOP_PREVIEW_WIDTH = 1200;
-const HEADER_HEIGHT = 72;
+const HEADER_HEIGHT = WIZARD_HEADER_HEIGHT_PX;
 const BOTTOM_NAV_HEIGHT = 72;
 
 // ==================== SLOT SYSTEM ====================
@@ -1882,6 +1886,9 @@ export function NewClientStep3d({
         isOpen={isEditorOpen}
         isAnimating={isEditorAnimating}
         editorScrollContainerRef={editorScrollContainerRef}
+        // The wizard's Header carries the stepper and is 72px tall, so the
+        // panel's own header is the same height and the two bars line up.
+        headerHeightClassName={WIZARD_HEADER_HEIGHT_CLASS}
         onClose={() => {
           setIsEditorAnimating(false);
           setTimeout(() => setIsEditorOpen(false), 200);

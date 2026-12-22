@@ -206,6 +206,13 @@ interface BenefitsEditorPanelProps {
    * column against the white participant page.
    */
   surfaceClassName?: string;
+  /**
+   * Height of the panel's header bar, passed through to EditorPanelWrapper.
+   * Defaults to the app Header's height (`h-16`), which is what the Preview
+   * tabs need; the Create Benefits wizard passes the taller stepper header
+   * height so its panel header lines up with the wizard's Header.
+   */
+  headerHeightClassName?: string;
   /** Optional footer (e.g. a save status line). */
   footer?: React.ReactNode;
   /**
@@ -292,6 +299,7 @@ export function BenefitsEditorPanel({
   variant,
   leftOffset,
   surfaceClassName,
+  headerHeightClassName,
   footer,
   onTopicsSaved,
   onTopicsBoardChange,
@@ -1303,6 +1311,7 @@ export function BenefitsEditorPanel({
       variant={variant}
       leftOffset={leftOffset}
       surfaceClassName={surfaceClassName}
+      headerHeightClassName={headerHeightClassName}
       footer={footer}
       // The page's blue buttons (and the footer's) ask for a section by anchor;
       // without this the panel would open at the top.

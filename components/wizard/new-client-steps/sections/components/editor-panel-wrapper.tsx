@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { APP_HEADER_HEIGHT_CLASS } from "@/lib/app-header-height";
 import { portalSectionId } from "@/lib/portal-editor-sections";
 import { cn } from "@/lib/utils";
 import { X } from "lucide-react";
@@ -51,10 +52,24 @@ interface EditorPanelWrapperProps {
   leftOffset?: string;
   /** Optional extra content rendered to the right of the "Editing Panel" title (e.g. the benefit category badge) */
   headerBadge?: React.ReactNode;
-  /** Small label above the panel title. Defaults to the dashboard's wording. */
+  /**
+   * Optional small label above the panel title. OFF by default: the dashboard
+   * panels show only the title, which is what lets the header bar drop to the
+   * app Header's own height ("Plan Branding & Messaging" above every panel cost
+   * a second line for no extra information). The portal's shells still pass
+   * their own eyebrow.
+   */
   eyebrow?: string;
   /** Panel title. Defaults to "Editing Panel". */
   title?: string;
+  /**
+   * Height of the panel's header bar. Defaults to the app Header's height
+   * (`h-16`) so the panel and the Header read as one continuous band across the
+   * Preview tabs; the wizards pass the taller stepper header height
+   * (`h-[72px]`). A panel that renders an `eyebrow` (the portal) keeps its
+   * natural two-line height, since a fixed height would clip it.
+   */
+  headerHeightClassName?: string;
   /**
    * Background surface for the panel and its footer. Defaults to the dashboard's
    * white. The portal passes a light grey so the editor reads as its own tool
@@ -84,8 +99,9 @@ export function EditorPanelWrapper({
   topOffset = 0,
   leftOffset,
   headerBadge,
-  eyebrow = "Plan Branding & Messaging",
+  eyebrow,
   title = "Editing Panel",
+  headerHeightClassName,
   surfaceClassName,
   focusRequest,
 }: EditorPanelWrapperProps) {
@@ -156,7 +172,22 @@ export function EditorPanelWrapper({
   if (!isOpen && !isAnimating) return null;
 
   const isInline = variant === 'inline';
-  const panelSurface = surfaceClassName ?? "bg-white dark:bg-gray-900";
+  /**
+   * Dark mode paints the panel on the app BACKGROUND token — the surface the
+   * Sidenav and the Header use (`dark:bg-background`, i.e. hsl(240 6% 10%)
+   * ≈ #18181b) — so the Editing Panel reads as part of the chrome instead of a
+   * gray-900 slab sitting on top of it. Light mode keeps the plain white tool
+   * column, and a caller's `surfaceClassName` (the portal's light-grey panel)
+   * still wins.
+   */
+  const panelSurface = surfaceClassName ?? "bg-white dark:bg-background";
+  /**
+   * The header bar's height. `headerHeightClassName` wins; otherwise the app
+   * Header's own height is used whenever the bar is a single line (no eyebrow),
+   * so the panel's bottom border meets the Header's border.
+   */
+  const headerHeightClass =
+    headerHeightClassName ?? (eyebrow ? null : APP_HEADER_HEIGHT_CLASS);
 
   return (
     <div
@@ -178,12 +209,27 @@ export function EditorPanelWrapper({
         left: isInline ? undefined : leftOffset,
       }}
     >
-      <CardHeader className="flex flex-row items-center justify-between px-4 py-4 border-b shadow-md dark:border-gray-700 dark:shadow-gray-950/60">
-        <div className="flex flex-col gap-1">
-          <Label className="text-xs uppercase text-muted-foreground tracking-wide font-medium dark:text-gray-400">
-            {eyebrow}
-          </Label>
-          <div className="flex items-center gap-2 mt-1">
+      <CardHeader
+        data-editor-panel-header
+        className={cn(
+          "flex flex-row items-center justify-between gap-2 px-4 border-b shadow-md dark:border-gray-700 dark:shadow-gray-950/60",
+          // A pinned height replaces the vertical padding so the bar is exactly
+          // the app Header's height.
+          headerHeightClass ? cn(headerHeightClass, "py-0") : "py-4",
+        )}
+      >
+        <div
+          className={cn(
+            "flex min-w-0",
+            eyebrow ? "flex-col gap-1" : "items-center gap-2",
+          )}
+        >
+          {eyebrow ? (
+            <Label className="text-xs uppercase text-muted-foreground tracking-wide font-medium dark:text-gray-400">
+              {eyebrow}
+            </Label>
+          ) : null}
+          <div className={cn("flex items-center gap-2", eyebrow && "mt-1")}>
             <Label className="text-lg font-semibold text-foreground dark:text-gray-100">
               {title}
             </Label>
@@ -196,7 +242,12 @@ export function EditorPanelWrapper({
       </CardHeader>
       <div
         ref={scrollRef}
-        className="flex-1 overflow-y-auto px-4 py-4 min-h-0 dark:text-gray-200 dark:bg-gray-900"
+        className={cn(
+          "flex-1 overflow-y-auto px-4 py-4 min-h-0 dark:text-gray-200",
+          // Same surface as the panel itself — a hard-coded gray-900 body was
+          // what painted the panel grey in dark mode whatever the wrapper used.
+          panelSurface,
+        )}
         data-lenis-wrapper
       >
         <div data-lenis-content className="space-y-4 dark:text-gray-200">
