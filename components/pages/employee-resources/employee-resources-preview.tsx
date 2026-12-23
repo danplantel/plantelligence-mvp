@@ -266,9 +266,13 @@ export function EmployeeResourcesPreview({ planId }: { planId: string }) {
    */
   const mayPublish = can("create_benefits", "edit") && !isCollaborator;
 
-  // The dashboard header carries the page's identity, not the toolbar: the title names
-  // the surface and the plan is the subtitle. `setTitle` clears any stale subtitle, so
-  // the plan lands in its own effect once the name read settles.
+  // While the Editing Panel is CLOSED the dashboard header carries the page's
+  // identity — the title names the surface and the plan is the accent-blue
+  // subtitle, at their full length (the header is asked for `fullTitle` on this
+  // route). Opening the panel hides both: the panel's own header beside it then
+  // carries "Employee Resources", the Live tag and the company name. `setTitle`
+  // clears any stale subtitle, so the plan lands in its own effect once the name
+  // read settles.
   useEffect(() => {
     setTitle("Employee Resources Preview");
   }, [setTitle]);
@@ -316,6 +320,23 @@ export function EmployeeResourcesPreview({ planId }: { planId: string }) {
 
   const enabled = hubData?.enabled === true;
   const panelOpen = panelControl?.isOpen ?? false;
+
+  // Tell the shared Header (and the preview's own layout) that the Editing Panel
+  // is open: the Header hides the page title/subtitle while it is, exactly as it
+  // does for the Edit Client and Edit Benefit preview panels. Clearing on close
+  // (and on unmount) brings the Title/Subtitle back.
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent("step5EditorStateChange", {
+        detail: { isOpen: panelOpen },
+      }),
+    );
+    return () => {
+      window.dispatchEvent(
+        new CustomEvent("step5EditorStateChange", { detail: { isOpen: false } }),
+      );
+    };
+  }, [panelOpen]);
 
   /* ── Replica geometry ──
      This page is an employee-facing layout: it is laid out at a desktop width and then
@@ -508,8 +529,9 @@ export function EmployeeResourcesPreview({ planId }: { planId: string }) {
           <ArrowLeft className="h-4 w-4" />
           Back
         </Button>
-        {/* The page's name and the plan live in the dashboard header (see the
-            `setTitle`/`setSubtitle` effects), so this bar stays a control strip. */}
+        {/* The page's name and the plan live in the dashboard header while the
+            Editing Panel is closed, and in the panel's own header while it is
+            open, so this bar stays a control strip. */}
         <Button
           variant="outline"
           size="sm"

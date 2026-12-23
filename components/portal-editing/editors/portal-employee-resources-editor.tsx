@@ -13,6 +13,7 @@ import { PortalEmployeeResourcesVisibilityToggle } from "@/components/portal-edi
 import { PortalFooterSection } from "@/components/portal-editing/portal-footer-section";
 import { brandImagesFromClient } from "@/components/portal-editing/portal-brand-images";
 import { SectionHeader } from "@/components/wizard/new-client-steps/sections/components/editor-panel-wrapper";
+import { APP_HEADER_HEIGHT_CLASS } from "@/lib/app-header-height";
 import { BrandImagesSection } from "@/components/wizard/new-client-steps/sections/brand-images-section";
 import { TypographySection } from "@/components/wizard/new-client-steps/sections/typography-section";
 import {
@@ -697,6 +698,24 @@ export function PortalEmployeeResourcesEditor() {
   return (
     <PortalEditorShell
       footer={<PortalEditorActionBar />}
+      // Match the app Header (h-16) like the Create/Edit Benefit and Client
+      // Preview panels: a single-line header (no "Portal Editing" eyebrow) pinned
+      // to the same height, so the two bars' bottom borders line up.
+      eyebrow={null}
+      headerHeightClassName={APP_HEADER_HEIGHT_CLASS}
+      // The page's identity lives here now (the dashboard Header sets no title
+      // or subtitle): the panel title names the hub, and the plan's company
+      // name — the old header subtitle — wears the same accent-blue pill as the
+      // Create/Edit Benefit and Home panels.
+      headerBadge={
+        clientData?.companyName?.trim() ? (
+          <span className="inline-flex items-center rounded-md bg-accent-blue/10 px-2 py-0.5 text-xs font-semibold text-accent-blue">
+            <span className="max-w-[180px] truncate">
+              {clientData.companyName}
+            </span>
+          </span>
+        ) : undefined
+      }
       // The dashboard's Employee Resources panel wears the same chrome surface
       // as the Create/Edit Client and Benefit panels: light grey tool surface in
       // light mode, and the app background token (#18181a) in dark mode instead

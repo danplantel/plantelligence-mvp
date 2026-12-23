@@ -16,8 +16,17 @@ interface PortalEditorShellProps {
   footer?: React.ReactNode;
   /** Title shown in the panel header. */
   title?: string;
-  /** Small label above the title. */
-  eyebrow?: string;
+  /**
+   * Small label above the title. Defaults to "Portal Editing"; pass `null` to
+   * show only the title (a single-line bar).
+   */
+  eyebrow?: string | null;
+  /**
+   * Height of the panel's header bar, forwarded to `EditorPanelWrapper`. Lets a
+   * host pin it to its app Header's height so the two bars line up, exactly as
+   * the Create/Edit Benefit and Client Preview panels do.
+   */
+  headerHeightClassName?: string;
   /**
    * Extra badge rendered beside the title. The red **Live** badge is always
    * rendered first, on every portal panel; the write's status is the shared
@@ -46,6 +55,7 @@ export function PortalEditorShell({
   footer,
   title,
   eyebrow,
+  headerHeightClassName,
   headerBadge,
   surfaceClassName,
 }: PortalEditorShellProps) {
@@ -59,13 +69,17 @@ export function PortalEditorShell({
   } = usePortalEditing();
   if (!target) return null;
 
+  const resolvedEyebrow =
+    eyebrow === null ? undefined : (eyebrow ?? "Portal Editing");
+
   return (
     <EditorPanelWrapper
       isOpen={isOpen}
       isAnimating={isOpen}
       onClose={closePanel}
-      eyebrow={eyebrow ?? "Portal Editing"}
+      eyebrow={resolvedEyebrow}
       title={title ?? target.label}
+      headerHeightClassName={headerHeightClassName}
       // A light grey tool surface makes the panel distinct from the white portal
       // (dark mode uses the app background token, like Create/Edit Client and
       // Benefit, unless a host overrides the surface).

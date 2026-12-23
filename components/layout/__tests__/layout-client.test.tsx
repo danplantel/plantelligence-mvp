@@ -29,8 +29,12 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@/components/layout/header", () => ({
-  default: ({ stepper, stepTitle }: any) => (
-    <header data-testid="header" data-step-title={stepTitle ?? ""}>
+  default: ({ stepper, stepTitle, fullTitle }: any) => (
+    <header
+      data-testid="header"
+      data-step-title={stepTitle ?? ""}
+      data-full-title={String(!!fullTitle)}
+    >
       {stepper}
     </header>
   ),
@@ -187,6 +191,29 @@ describe("NewLayoutClient", () => {
 
     expect(screen.getByTestId("header")).toBeInTheDocument();
     expect(screen.queryByTestId("stepper")).not.toBeInTheDocument();
+  });
+
+  it("asks the Header for the full title only on the Employee Resources preview", () => {
+    // The admin page's Title/Subtitle show at their full width (no fixed
+    // column, no ellipsis) while the Edit Panel is closed.
+    const view = renderLayout("/employee-resources/plan-1");
+    expect(screen.getByTestId("header")).toHaveAttribute(
+      "data-full-title",
+      "true",
+    );
+
+    // The plans list at /employee-resources is a different page.
+    view.show("/employee-resources");
+    expect(screen.getByTestId("header")).toHaveAttribute(
+      "data-full-title",
+      "false",
+    );
+
+    view.show("/benefits");
+    expect(screen.getByTestId("header")).toHaveAttribute(
+      "data-full-title",
+      "false",
+    );
   });
 
   it("renders the refusal instead of the page when the path is not allowed", () => {

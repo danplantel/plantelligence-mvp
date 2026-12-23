@@ -20,9 +20,16 @@ interface HeaderProps {
   stepper?: ReactNode;
   /** Optional step title to display next to the page title */
   stepTitle?: string;
+  /**
+   * Show the title/subtitle at their FULL width — no fixed title column and no
+   * ellipsis. The Employee Resources admin page asks for it: its header carries
+   * no tab strip or stepper for the title column to protect, so the identity can
+   * use the spare room instead of truncating the company name.
+   */
+  fullTitle?: boolean;
 }
 
-export default function Header({ stepper, stepTitle }: HeaderProps) {
+export default function Header({ stepper, stepTitle, fullTitle }: HeaderProps) {
   const [scrolled, setScrolled] = useState(false);
   const { title, subtitle } = usePageTitleContext();
   const { theme, setTheme, resolvedTheme } = useTheme();
@@ -191,7 +198,9 @@ export default function Header({ stepper, stepTitle }: HeaderProps) {
                 // shifting the tab strip. When the editing panel hides the title,
                 // no width is reserved so the tabs can align to the panel edge.
                 !editorOpen && !stepper
-                ? TITLE_COLUMN_WIDTH_CLASS
+                ? fullTitle
+                  ? "flex-none"
+                  : TITLE_COLUMN_WIDTH_CLASS
                 : portalHasContent || stepper
                   ? "flex-none"
                   : "flex-[1] min-w-0 xl:min-w-fit",
@@ -200,8 +209,12 @@ export default function Header({ stepper, stepTitle }: HeaderProps) {
           {!editorOpen && title && (
             <h1
               // The fixed column truncates a long company name; the full title
-              // stays available through the heading's title tooltip.
-              className="min-w-0 truncate whitespace-nowrap text-[11px] font-semibold leading-none dark:text-white xl:text-xs 2xl:text-sm"
+              // stays available through the heading's title tooltip. `fullTitle`
+              // callers opt out of the clipping so every character is shown.
+              className={cn(
+                "min-w-0 whitespace-nowrap text-[11px] font-semibold leading-none dark:text-white xl:text-xs 2xl:text-sm",
+                !fullTitle && "truncate",
+              )}
               title={title}
             >
               {titleMain}
@@ -217,7 +230,10 @@ export default function Header({ stepper, stepTitle }: HeaderProps) {
             <>
               <span className="shrink-0 text-[10px] leading-none text-muted-foreground/40 dark:text-gray-600 xl:text-[11px] 2xl:text-sm">/</span>
               <span
-                className="min-w-0 truncate whitespace-nowrap text-[10px] font-semibold leading-none text-accent-blue xl:text-[11px] 2xl:text-sm"
+                className={cn(
+                  "min-w-0 whitespace-nowrap text-[10px] font-semibold leading-none text-accent-blue xl:text-[11px] 2xl:text-sm",
+                  !fullTitle && "truncate",
+                )}
                 title={subtitle}
               >
                 {subtitle}

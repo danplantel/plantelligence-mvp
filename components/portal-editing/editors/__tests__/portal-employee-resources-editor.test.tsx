@@ -1,6 +1,8 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { APP_HEADER_HEIGHT_CLASS } from "@/lib/app-header-height";
 
 /**
  * The Employee Resources panel carries the same Hero Background section as the
@@ -240,6 +242,41 @@ describe("PortalEmployeeResourcesEditor hero background", () => {
     // …while dark mode uses the app background token (#18181a), not gray-900.
     expect(panel?.className).toContain("dark:bg-background");
     expect(panel?.className).not.toContain("dark:bg-gray-900");
+  });
+
+  it("matches the app Header's height with a single-line panel header", () => {
+    const { container } = render(<PortalEmployeeResourcesEditor />);
+
+    const header = container.querySelector(
+      "[data-editor-panel-header]",
+    ) as HTMLElement | null;
+    expect(header).not.toBeNull();
+    // Same class the app Header's nav carries on this tab page, so the two bars'
+    // bottom borders line up — exactly like Create/Edit Benefit and Client.
+    expect(header?.className).toContain(APP_HEADER_HEIGHT_CLASS);
+    // The pinned height replaces the vertical padding, or the bar would be
+    // taller than the Header it is matching.
+    expect(header?.className).toContain("py-0");
+    expect(header?.className).not.toContain("py-4");
+    // No "Portal Editing" eyebrow: the title sits on the one line.
+    expect(screen.queryByText("Portal Editing")).not.toBeInTheDocument();
+    expect(header?.textContent).toContain("Employee Resources");
+    expect(screen.getByText("Live")).toBeInTheDocument();
+  });
+
+  it("puts the plan's company name in the panel header, in accent blue", () => {
+    const { container } = render(<PortalEmployeeResourcesEditor />);
+
+    const header = container.querySelector(
+      "[data-editor-panel-header]",
+    ) as HTMLElement | null;
+    expect(header).not.toBeNull();
+
+    // The dashboard Header no longer carries the company as a subtitle — it
+    // moved here, wearing the accent-blue pill the Edit Benefit / Home panels use.
+    const company = within(header as HTMLElement).getByText("Acme Corp");
+    expect(company.parentElement?.className).toContain("text-accent-blue");
+    expect(company.parentElement?.className).toContain("bg-accent-blue/10");
   });
 
   it("previews the band through employeePortalPreview without writing", async () => {

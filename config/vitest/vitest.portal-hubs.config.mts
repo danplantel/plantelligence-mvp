@@ -64,6 +64,9 @@ const portalHubTests = [
   // The Employee Resources panel itself: hero slot, question boards, autosave,
   // and its panel surface (app background in dark mode)
   "components/portal-editing/editors/__tests__/portal-employee-resources-editor.test.tsx",
+  // The admin preview clears the dashboard Header's title/subtitle — the panel
+  // header carries the identity instead
+  "components/pages/employee-resources/__tests__/employee-resources-preview.test.tsx",
   // The same switch as Section 1 of a benefit hub's panel: the category map write
   "components/portal-editing/__tests__/portal-benefit-visibility-toggle.test.tsx",
   // The panels' shared autosave toast: quiet on arrival, Saving automatically… →

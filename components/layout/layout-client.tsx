@@ -76,6 +76,13 @@ export function NewLayoutClient({
   // The Create Benefit wizard now lives at /new-benefits; /benefits is the
   // Browse Benefits list (which shows no stepper).
   const isBenefitsPage = pathname === "/new-benefits";
+  // The Employee Resources admin page has no tab strip or stepper in the header,
+  // so its Title/Subtitle can use the whole spare width — full text, no fixed
+  // column and no ellipsis — while the Editing Panel is closed. (Its own header
+  // takes over the identity whenever the panel opens.)
+  const isEmployeeResourcesPreview = /^\/employee-resources\/[^/]+$/.test(
+    pathname,
+  );
 
   // The benefits wizard does not append a step title next to the page title —
   // the header reads "Create Benefits / <Company Name>" (the company name is set
@@ -116,7 +123,11 @@ export function NewLayoutClient({
       <SWRConfig value={{ fallback: { [VIEWER_ACCESS_KEY]: viewerAccess } }}>
         <CommentModeProvider>
           <MessagesModeProvider>
-            <Header stepper={stepperElement} stepTitle={stepTitle} />
+            <Header
+              stepper={stepperElement}
+              stepTitle={stepTitle}
+              fullTitle={isEmployeeResourcesPreview}
+            />
             <div className="flex bg-background">
               <Sidebar />
               <main

@@ -147,6 +147,31 @@ describe("Header", () => {
     );
   });
 
+  it("shows the Title and Subtitle in full — no fixed column, no ellipsis — when asked", () => {
+    // The Employee Resources admin page asks for `fullTitle` while its Edit
+    // Panel is closed: the title column has no tab strip to protect, so the
+    // company name is shown whole instead of ending in "…".
+    mocks.title = "Employee Resources Preview";
+    mocks.subtitle = "Acme International Holdings and Benefits Group";
+
+    render(<Header fullTitle />);
+
+    const heading = screen.getByRole("heading", { level: 1 });
+    expect(heading).toHaveTextContent("Employee Resources Preview");
+    const titleColumn = heading.parentElement!;
+    expect(titleColumn.className).toContain("flex-none");
+    expect(titleColumn.className).not.toContain("w-[180px]");
+    expect(heading.className).not.toContain("truncate");
+    expect(heading.className).toContain("whitespace-nowrap");
+
+    const subtitle = screen.getByText(
+      "Acme International Holdings and Benefits Group",
+    );
+    expect(subtitle.className).toContain("text-accent-blue");
+    expect(subtitle.className).not.toContain("truncate");
+    expect(subtitle.className).toContain("whitespace-nowrap");
+  });
+
   it("keeps a title with no company separator intact", () => {
     mocks.title = "Dashboard";
 
