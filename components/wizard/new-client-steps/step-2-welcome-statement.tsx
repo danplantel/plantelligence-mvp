@@ -43,6 +43,7 @@ import { PortalHeader } from "@/components/pages/client-portal/sections/portal-h
 import { ClientPortal } from "@/components/pages/client-portal/client-portal";
 import { TypographySection } from "./sections/typography-section";
 import { usePreviewEditorLayout } from "@/lib/preview-editor-layout";
+import { isFocusInsideDialog } from "@/lib/preview-scroll";
 import {
   WIZARD_HEADER_HEIGHT_CLASS,
   WIZARD_HEADER_HEIGHT_PX,
@@ -1242,18 +1243,27 @@ export function NewClientStep2({ errorFields = [] }: NewClientStep2Props) {
           {
             title: "Typography",
             content: (
-              // Only the Create Plan flow offers the AI suggestion, sourced from
-              // the plan's company website (entered on Step 1).
-              <TypographySection
-                title="Typography Theme"
-                value={typographyTheme}
-                onChange={handleTypographyChange}
-                compact
-                className={PANEL_SECTION_SURFACE}
-                enableAiSuggestion
-                websiteUrl={stepData.companyBasics?.companyWebsite}
-                companyName={stepData.companyBasics?.companyName}
-              />
+              // Typography is the whole page's frame, so its controls point the
+              // preview at the top of the page.
+              <div
+                onFocusCapture={(event) => {
+                  if (isFocusInsideDialog(event.target)) return;
+                  focusPreviewField("banner");
+                }}
+              >
+                {/* Only the Create Plan flow offers the AI suggestion, sourced from
+                    the plan's company website (entered on Step 1). */}
+                <TypographySection
+                  title="Typography Theme"
+                  value={typographyTheme}
+                  onChange={handleTypographyChange}
+                  compact
+                  className={PANEL_SECTION_SURFACE}
+                  enableAiSuggestion
+                  websiteUrl={stepData.companyBasics?.companyWebsite}
+                  companyName={stepData.companyBasics?.companyName}
+                />
+              </div>
             ),
           },
           {

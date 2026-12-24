@@ -86,6 +86,7 @@ import {
   type PortalHeaderCtaMode,
 } from "@/lib/portal-header-cta";
 import { compressImage } from "@/lib/image-compression";
+import { isFocusInsideDialog } from "@/lib/preview-scroll";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -834,6 +835,18 @@ export function BenefitsEditorPanel({
     );
   };
 
+  /**
+   * `onFocusCapture` for a panel container: same hand-off, but keyboard focus
+   * counts as focus too — and focus inside a dialog (the image cropper, the
+   * card's text editor, the footer editor) is not a request to scroll the page
+   * behind it.
+   */
+  const focusPreviewOnFocus =
+    (field: string) => (event: React.FocusEvent<HTMLElement>) => {
+      if (isFocusInsideDialog(event.target)) return;
+      focusPreviewField(field);
+    };
+
   // Scroll to the requested section — or, when the event carries a field id
   // (e.g. the required Login URL validation), to that specific input.
   useEffect(() => {
@@ -1560,6 +1573,9 @@ export function BenefitsEditorPanel({
         <div
           ref={sectionsRef.typography}
           className="transition-all duration-500 rounded-xl"
+          // Typography is the whole page's frame, so its controls point the
+          // preview at the top of the page.
+          onFocusCapture={focusPreviewOnFocus("messaging")}
         >
           <SectionHeader number={sectionNumber(2)} title="Typography" />
           <TypographySection
@@ -1601,6 +1617,7 @@ export function BenefitsEditorPanel({
               data-field="companyLogo"
               ref={companyLogoRef}
               onMouseDown={() => focusPreviewField("companyLogo")}
+              onFocusCapture={focusPreviewOnFocus("companyLogo")}
             >
               <Label className="text-xs font-bold text-foreground">
                 Benefit Logo <span className="text-red-500">*</span>
@@ -1660,6 +1677,7 @@ export function BenefitsEditorPanel({
               data-field="brandImages.header"
               ref={brandImagesHeaderRef}
               onMouseDownCapture={() => focusPreviewField("brandImagesHeader")}
+              onFocusCapture={focusPreviewOnFocus("brandImagesHeader")}
             >
               <Label className="text-xs font-bold text-foreground">
                 Header Background <span className="text-red-500">*</span>
@@ -1718,6 +1736,7 @@ export function BenefitsEditorPanel({
               data-edit-anchor={benefitEditAnchor.keyContactImage}
               className="space-y-4 rounded-xl transition-all duration-300"
               onMouseDown={() => focusPreviewField("messaging")}
+              onFocusCapture={focusPreviewOnFocus("messaging")}
             >
               <KeyContactImageCard
                 value={step1Data.heroPortraitImage || ""}
@@ -1735,6 +1754,7 @@ export function BenefitsEditorPanel({
             <div
               className="space-y-4"
               onMouseDownCapture={() => focusPreviewField("messaging")}
+              onFocusCapture={focusPreviewOnFocus("messaging")}
             >
               <Label className="text-xs font-bold text-foreground">
                 Hero Overlay Settings
@@ -2916,6 +2936,7 @@ export function BenefitsEditorPanel({
             // Arranging the cards (order, show/hide, columns) is an edit of the
             // benefit hub's "How Can We Help You Today?" section.
             onMouseDownCapture={() => focusPreviewField("helpCards")}
+            onFocusCapture={focusPreviewOnFocus("helpCards")}
           >
             <HelpCardLayoutEditor
               value={helpCardLayoutValue}
@@ -3096,6 +3117,7 @@ export function BenefitsEditorPanel({
               className="rounded-lg border border-muted bg-white p-4 dark:bg-gray-800"
               // Question edits and moves change the hub's "Get Quick Answers" band.
               onMouseDownCapture={() => focusPreviewField("quickAnswers")}
+              onFocusCapture={focusPreviewOnFocus("quickAnswers")}
             >
               <QuickAnswersBuilder
                 planId={step1Data.planId}
@@ -3151,6 +3173,8 @@ export function BenefitsEditorPanel({
               ? "ring-2 ring-blue-500/50 scale-[1.01] shadow-lg p-4 -m-4 bg-white dark:bg-gray-800"
               : "",
           )}
+          // The style is drawn on the closing "Have Questions?" band.
+          onFocusCapture={focusPreviewOnFocus("haveQuestions")}
         >
           <SectionHeader
             number={sectionNumber(benefitDocumentsSection ? 9 : 8)}

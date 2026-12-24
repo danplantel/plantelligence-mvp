@@ -40,6 +40,8 @@ import {
   PORTAL_SECTION_IDS,
   portalEditAnchor,
 } from "@/lib/portal-editor-sections";
+import { PORTAL_FOOTER_ID } from "@/lib/portal-section-anchors";
+import { scrollPreviewOnFocus } from "@/lib/preview-scroll";
 import { BrandImagesSection } from "@/components/wizard/new-client-steps/sections/brand-images-section";
 import MarketingAssetModal, {
   type AssetType,
@@ -768,6 +770,11 @@ export function PortalNewsEditor() {
           // to. This panel renders its own sections (it owns its Save bar), so
           // the wrapper has no `data-section-id` to find here.
           data-edit-anchor={portalEditAnchor.newsEventsHero}
+          // Focusing one of these controls scrolls the page beside the panel to
+          // its hero band — the hand-off Create/Edit Benefit and Client perform.
+          onFocusCapture={scrollPreviewOnFocus(
+            `#${portalEditAnchor.newsEventsHero}`,
+          )}
         >
           <SectionHeader number={1} title="Hero Background" />
           <p className="text-[12px] leading-relaxed text-muted-foreground">
@@ -795,7 +802,13 @@ export function PortalNewsEditor() {
         {/* Creating is the one thing the rows below cannot do: they edit what
             already exists. This section starts a new one without leaving the
             portal, using the Marketing tool's own creator. */}
-        <section className="space-y-4">
+        <section
+          className="space-y-4"
+          // News posts and events are drawn in the posts band below the hero.
+          onFocusCapture={scrollPreviewOnFocus(
+            '[data-preview-field="newsPosts"]',
+          )}
+        >
           <SectionHeader number={2} title="Create Content" />
           <p className="text-[12px] leading-relaxed text-muted-foreground">
             A new item is saved the moment its editor saves — the Save bar at
@@ -1084,7 +1097,13 @@ export function PortalNewsEditor() {
             properties. Not rendered by this page directly — they are what the
             video section's upcoming cards and a meeting-based flyer point at, so
             a session scheduled in Section 2 has somewhere to show up. */}
-        <section className="space-y-3">
+        <section
+          className="space-y-3"
+          // Meetings surface in the page's Upcoming / Replays band.
+          onFocusCapture={scrollPreviewOnFocus(
+            '[data-preview-field="newsMeetings"]',
+          )}
+        >
           <SectionHeader number={6} title={`Meetings (${meetings.length})`} />
           {meetings.length === 0 ? (
             <p className="text-sm text-muted-foreground">
@@ -1332,6 +1351,8 @@ export function PortalNewsEditor() {
       <section
         className="space-y-4"
         data-edit-anchor={PORTAL_SECTION_IDS.disclosure}
+        // The disclaimer lands in the footer band below the page.
+        onFocusCapture={scrollPreviewOnFocus(`#${PORTAL_FOOTER_ID}`)}
       >
         <SectionHeader number={7} title="Disclosure" />
         <PortalFooterSection />

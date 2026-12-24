@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -208,6 +208,32 @@ describe("PortalNewsEditor hero background", () => {
     // The stored key replaces the optimistic data URL.
     expect(mocks.finishSave).toHaveBeenCalled();
     await waitFor(() => expect(mocks.refetchPortal).toHaveBeenCalled());
+  });
+
+  it("scrolls the live page to the hero when its controls are focused", async () => {
+    const target = document.createElement("div");
+    target.id = "news-events-hero";
+    target.setAttribute("data-scroll-target", "");
+    const scrollIntoView = vi.fn();
+    target.scrollIntoView = scrollIntoView;
+    document.body.appendChild(target);
+
+    try {
+      render(<PortalNewsEditor />);
+
+      act(() => {
+        screen.getByTestId("upload-header").focus();
+      });
+
+      await waitFor(() =>
+        expect(scrollIntoView).toHaveBeenCalledWith({
+          behavior: "smooth",
+          block: "start",
+        }),
+      );
+    } finally {
+      target.remove();
+    }
   });
 
   it("writes the header even if the panel closes before the debounce fires", async () => {

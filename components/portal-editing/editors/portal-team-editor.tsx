@@ -14,6 +14,8 @@ import {
   contactIdFromAnchor,
   PORTAL_SECTION_IDS,
 } from "@/lib/portal-editor-sections";
+import { PORTAL_FOOTER_ID } from "@/lib/portal-section-anchors";
+import { scrollPreviewOnFocus } from "@/lib/preview-scroll";
 import {
   normalizeKeyContactCardStyle,
   type KeyContactCardStyle,
@@ -277,33 +279,50 @@ export function PortalTeamEditor() {
   return (
     <div className="space-y-8">
       {/* The write's own status is the panel's shared autosave toast, so this
-          body starts with the first section. */}
-      <MainContactStyleSection
-        value={normalizeKeyContactCardStyle(blob.mainContactStyle)}
-        onChange={setMainContactStyle}
-      />
+          body starts with the first section. Both contact sections edit the
+          page's contacts band, so focusing either scrolls it into view — the
+          hand-off the Create/Edit Benefit and Client previews make. */}
+      <div
+        onFocusCapture={scrollPreviewOnFocus(
+          '[data-preview-field="teamContacts"]',
+        )}
+      >
+        <MainContactStyleSection
+          value={normalizeKeyContactCardStyle(blob.mainContactStyle)}
+          onChange={setMainContactStyle}
+        />
+      </div>
 
       {/* The wizard's own contact form, numbered as this panel's second section. */}
-      <KeyContactsEditor
-        sectionNumber={2}
-        contacts={blob.contacts}
-        onPatch={patchContact}
-        onSaveContact={saveContact}
-        onDeleteContact={deleteContact}
-        // Opened by a card's own edit button; `nonce` re-opens the same row.
-        focusContactId={focusContactId}
-        focusContactNonce={focusRequest?.nonce}
-        emptyMessage={
-          <p className="text-sm text-muted-foreground">
-            This plan has no contacts yet. Add them from Edit Client → Contacts.
-          </p>
-        }
-      />
+      <div
+        onFocusCapture={scrollPreviewOnFocus(
+          '[data-preview-field="teamContacts"]',
+        )}
+      >
+        <KeyContactsEditor
+          sectionNumber={2}
+          contacts={blob.contacts}
+          onPatch={patchContact}
+          onSaveContact={saveContact}
+          onDeleteContact={deleteContact}
+          // Opened by a card's own edit button; `nonce` re-opens the same row.
+          focusContactId={focusContactId}
+          focusContactNonce={focusRequest?.nonce}
+          emptyMessage={
+            <p className="text-sm text-muted-foreground">
+              This plan has no contacts yet. Add them from Edit Client →
+              Contacts.
+            </p>
+          }
+        />
+      </div>
 
       {/* Section 3 — the footer disclosure shared by the four non-hub pages. */}
       <section
         className="space-y-4"
         data-edit-anchor={PORTAL_SECTION_IDS.disclosure}
+        // The disclaimer lands in the footer band below the page.
+        onFocusCapture={scrollPreviewOnFocus(`#${PORTAL_FOOTER_ID}`)}
       >
         <SectionHeader number={3} title="Disclosure" />
         <PortalFooterSection />

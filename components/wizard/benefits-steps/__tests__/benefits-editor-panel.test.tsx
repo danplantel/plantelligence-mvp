@@ -1,6 +1,6 @@
 import React from "react";
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -626,6 +626,32 @@ describe("BenefitsEditorPanel preview scroll hand-off", () => {
     );
 
     expect(capture.fields).toContain("helpCards");
+    capture.stop();
+  });
+
+  it("asks for the top of the page when a Typography theme is focused", () => {
+    const capture = captureScrollFields();
+    renderPanel();
+
+    act(() => {
+      screen
+        .getByRole("button", { name: /Classic typography theme/i })
+        .focus();
+    });
+
+    expect(capture.fields).toContain("messaging");
+    capture.stop();
+  });
+
+  it("asks for Have Questions when its style buttons are reached by keyboard", () => {
+    const capture = captureScrollFields();
+    renderPanel();
+
+    act(() => {
+      screen.getByRole("button", { name: /Highlighted/ }).focus();
+    });
+
+    expect(capture.fields).toContain("haveQuestions");
     capture.stop();
   });
 });

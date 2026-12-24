@@ -42,8 +42,12 @@ export default function NewsEventsPage() {
       <main>
         {/* The hero carries its own blue edit affordance: clicking it opens the
             panel on Section 1, where the Page Image Header is chosen. It renders
-            nothing for a participant. */}
-        <div className="relative">
+            nothing for a participant. Its id is also the marker the Editing
+            Panel scrolls to when the Hero Background controls are focused. */}
+        <div
+          id={portalEditAnchor.newsEventsHero}
+          className="relative scroll-mt-24 sm:scroll-mt-28 lg:scroll-mt-32"
+        >
           <NewsEventsHeader
             backgroundImage={resolvedSecondaryBannerUrl ?? undefined}
           />
@@ -54,20 +58,33 @@ export default function NewsEventsPage() {
           />
         </div>
 
-        {/* Published news posts from Marketing */}
-        <NewsPostList
-          clientId={clientId}
-          brandColor={brandColor}
-          secondaryColor={secondaryColor}
-        />
+        {/* Published news posts from Marketing. The marker lets the panel's
+            Create Content rows scroll the page to the posts band. */}
+        <div
+          data-preview-field="newsPosts"
+          className="scroll-mt-24 sm:scroll-mt-28 lg:scroll-mt-32"
+        >
+          <NewsPostList
+            clientId={clientId}
+            brandColor={brandColor}
+            secondaryColor={secondaryColor}
+          />
+        </div>
 
-        <WebinarSection
-          brandColor={brandColor}
-          secondaryColor={secondaryColor}
-          clientId={clientId}
-          // News & Events shows Upcoming + Replays only — no "Past Meetings" band.
-          showPastMeetings={false}
-        />
+        {/* Upcoming meetings and webinar replays — the band the panel's
+            Meetings section edits. */}
+        <div
+          data-preview-field="newsMeetings"
+          className="scroll-mt-24 sm:scroll-mt-28 lg:scroll-mt-32"
+        >
+          <WebinarSection
+            brandColor={brandColor}
+            secondaryColor={secondaryColor}
+            clientId={clientId}
+            // News & Events shows Upcoming + Replays only — no "Past Meetings" band.
+            showPastMeetings={false}
+          />
+        </div>
 
         {/* <NewsEventsResources
           brandColor={brandColor}

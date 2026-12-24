@@ -25,6 +25,11 @@ import {
   type TypographyThemeId,
 } from "@/lib/typography-themes";
 import { sameDraft } from "@/lib/portal-draft-compare";
+import { PORTAL_FOOTER_ID } from "@/lib/portal-section-anchors";
+import {
+  scrollPreviewOnFocus,
+  scrollPreviewTo,
+} from "@/lib/preview-scroll";
 import {
   currentPortalRouteSlug,
   redirectPortalToSlug,
@@ -35,6 +40,19 @@ import type {
   CompanyBasicsData,
   CompanyLogoData,
 } from "@/types/new-client-wizard";
+
+/**
+ * Where each shared Step 2 / Edit Client field lives on the live home page.
+ *
+ * `ClientPortal` carries the same `data-preview-field` markers the wizard and
+ * dashboard previews use ("banner" for the hero + welcome copy, "mission" for
+ * the mission statement, "benefitsGlance" for the aim cards), so the Home panel
+ * can scroll the page beside it the way those previews scroll their staged copy.
+ */
+const HOME_PREVIEW_FIELD_SELECTORS: Record<string, string> = {
+  banner: '[data-preview-field="banner"]',
+  mission: '[data-preview-field="mission"]',
+};
 
 const DEFAULT_WELCOME_MESSAGE =
   MISSION_STATEMENT_PRESETS[0]?.bodyText ||
@@ -593,6 +611,15 @@ export function PortalHomeEditor() {
     [updateField],
   );
 
+  // ── Scroll the live home page to the region being edited ──
+  // The page beside this panel IS the portal home page, so a focused control
+  // asks it to bring its region into view — the same hand-off Create/Edit
+  // Benefit and Client make their previews perform.
+  const focusPreviewField = useCallback((field: string) => {
+    const selector = HOME_PREVIEW_FIELD_SELECTORS[field];
+    if (selector) scrollPreviewTo(selector);
+  }, []);
+
   /**
    * The panel's LAST section: the footer disclosure.
    *
@@ -623,25 +650,31 @@ export function PortalHomeEditor() {
   const companyInformationSection = {
     title: "Company Information",
     content: (
-      <PortalCompanyInformationSection
-        companyName={companyData.companyName}
-        companyWebsite={companyData.companyWebsite}
-        portalUrl={companyData.portalUrl ?? ""}
-        // Exclude this plan from the availability check (its id or portal slug).
-        clientId={String(clientData?.id || planId || "")}
-        onCompanyNameChange={(value) => updateField("companyName", value)}
-        onCompanyWebsiteChange={(value) =>
-          updateField("companyWebsite", value)
-        }
-        onPortalUrlChange={(value) => updateField("portalUrl", value)}
-        onPortalUrlValidationChange={handlePortalUrlValidationChange}
-        redirectToSlug={portalUrlRedirectSlug}
-        onGoToNewPortalUrl={
-          portalUrlRedirectSlug
-            ? () => redirectPortalToSlug(portalUrlRedirectSlug)
-            : undefined
-        }
-      />
+      // Company identity is drawn on the page's header and footer, so its
+      // controls bring the page back to the top.
+      <div
+        onFocusCapture={scrollPreviewOnFocus('[data-preview-field="banner"]')}
+      >
+        <PortalCompanyInformationSection
+          companyName={companyData.companyName}
+          companyWebsite={companyData.companyWebsite}
+          portalUrl={companyData.portalUrl ?? ""}
+          // Exclude this plan from the availability check (its id or portal slug).
+          clientId={String(clientData?.id || planId || "")}
+          onCompanyNameChange={(value) => updateField("companyName", value)}
+          onCompanyWebsiteChange={(value) =>
+            updateField("companyWebsite", value)
+          }
+          onPortalUrlChange={(value) => updateField("portalUrl", value)}
+          onPortalUrlValidationChange={handlePortalUrlValidationChange}
+          redirectToSlug={portalUrlRedirectSlug}
+          onGoToNewPortalUrl={
+            portalUrlRedirectSlug
+              ? () => redirectPortalToSlug(portalUrlRedirectSlug)
+              : undefined
+          }
+        />
+      </div>
     ),
   };
   /**
@@ -654,33 +687,43 @@ export function PortalHomeEditor() {
   const glanceSection = {
     title: "Your Benefits at a Glance",
     content: (
-      <PortalBenefitsGlanceSection
-        planId={String(clientData?.id || "")}
-        // The Custom card wears the advisor's own name for that benefit.
-        customBenefitName={customBenefitTitleFromHubs(
-          (clientData as any)?.benefitHubs,
+      // The four cards are drawn in the page's "Benefits at a Glance" band.
+      <div
+        onFocusCapture={scrollPreviewOnFocus(
+          '[data-preview-field="benefitsGlance"]',
         )}
-      />
+      >
+        <PortalBenefitsGlanceSection
+          planId={String(clientData?.id || "")}
+          // The Custom card wears the advisor's own name for that benefit.
+          customBenefitName={customBenefitTitleFromHubs(
+            (clientData as any)?.benefitHubs,
+          )}
+        />
+      </div>
     ),
   };
 
   const disclosureSection = {
     title: "Disclosure",
     content: (
-      <PortalFooterDialog
-        value={(clientData as any)?.disclaimers}
-        // What the footer shows while the plan has no disclosure of its own — the
-        // advisor's profile disclaimer, exactly as the portal layout falls back to it.
-        fallbackText={String((clientData as any)?.advisorDisclaimer || "")}
-        organizationName={organizationName}
-        companyName={companyData.companyName}
-        brandColor={companyData.primaryColor}
-        secondaryColor={companyData.secondaryColor}
-        onChange={handleDisclaimersChange}
-        // The dialog's Cancel is the panel's Cancel: throw the draft away and
-        // refetch the saved plan, then close over the reverted page.
-        onCancel={() => void cancel()}
-      />
+      // The disclaimer lands in the footer band below the page.
+      <div onFocusCapture={scrollPreviewOnFocus(`#${PORTAL_FOOTER_ID}`)}>
+        <PortalFooterDialog
+          value={(clientData as any)?.disclaimers}
+          // What the footer shows while the plan has no disclosure of its own — the
+          // advisor's profile disclaimer, exactly as the portal layout falls back to it.
+          fallbackText={String((clientData as any)?.advisorDisclaimer || "")}
+          organizationName={organizationName}
+          companyName={companyData.companyName}
+          brandColor={companyData.primaryColor}
+          secondaryColor={companyData.secondaryColor}
+          onChange={handleDisclaimersChange}
+          // The dialog's Cancel is the panel's Cancel: throw the draft away and
+          // refetch the saved plan, then close over the reverted page.
+          onCancel={() => void cancel()}
+        />
+      </div>
     ),
   };
 
@@ -708,6 +751,8 @@ export function PortalHomeEditor() {
     isBodyValid: bodyCharCount >= 250 && bodyCharCount <= 2000,
     errorFields: [],
     onBrandImagesChange: handleBrandImagesChange,
+    // Focusing a shared section's control scrolls the live page to its region.
+    onFieldFocus: focusPreviewField,
     preferCompanyDataForOverlay: true,
   });
 

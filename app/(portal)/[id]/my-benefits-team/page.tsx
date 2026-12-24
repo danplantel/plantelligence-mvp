@@ -495,8 +495,12 @@ export default function MyBenefitsTeamPage() {
   return (
     <div className="min-h-screen bg-white pb-24">
       {/* Same width as the benefit hubs' "Have Questions?" band, so the two
-          contact surfaces read at the same scale. */}
-      <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8 pt-8">
+          contact surfaces read at the same scale. The contacts band carries the
+          marker the Editing Panel scrolls to when one of its controls is focused. */}
+      <div
+        className="mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8 pt-8"
+        data-preview-field="teamContacts"
+      >
         {/* TITLE */}
         <div className="text-center">
           <h1

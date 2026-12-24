@@ -310,36 +310,40 @@ export function ClientPortal({
       </div>
 
       {!hideBenefits && (
-        <PortalBenefits
-          brandColor={brandColor}
-          secondaryColor={secondaryColor}
-          clientId={clientId}
-          keyContacts={keyContacts}
-          benefits={
-            data?.employeePortalPreview?.benefits ??
-            data?.employeePortalPreview?.previewData?.benefits
-          }
-          // TF-6: the opt-in fifth hub gets its own card in this row, exactly as
-          // the header gives it a nav link.
-          employeeResourcesEnabled={data?.employeeResourcesEnabled === true}
-          documents={data?.documents}
-          employeePortalPreview={data?.employeePortalPreview}
-          categoryPortalVisibility={data?.categoryPortalVisibility}
-          benefitHubs={data?.benefitHubs}
-          baselineBackgroundColor={
-            (data?.keyContacts as any)?.cardBackgroundColor
-          }
-          completenessClientData={{
-            companyLogo: companyData?.companyLogo,
-            missionBody: companyData?.missionBody,
-            heroDescription: companyData?.heroDescription,
-            backgroundImg: heroBackgroundImg,
-            secondaryBannerImg: data?.secondaryBannerImg,
-            keyContacts,
-            documents: data?.documents,
-            employeePortalPreview: data?.employeePortalPreview,
-          }}
-        />
+        // The "Your Benefits at a Glance" cards — the Home panel's own section
+        // scrolls the page here when one of its card editors is focused.
+        <div data-preview-field="benefitsGlance">
+          <PortalBenefits
+            brandColor={brandColor}
+            secondaryColor={secondaryColor}
+            clientId={clientId}
+            keyContacts={keyContacts}
+            benefits={
+              data?.employeePortalPreview?.benefits ??
+              data?.employeePortalPreview?.previewData?.benefits
+            }
+            // TF-6: the opt-in fifth hub gets its own card in this row, exactly as
+            // the header gives it a nav link.
+            employeeResourcesEnabled={data?.employeeResourcesEnabled === true}
+            documents={data?.documents}
+            employeePortalPreview={data?.employeePortalPreview}
+            categoryPortalVisibility={data?.categoryPortalVisibility}
+            benefitHubs={data?.benefitHubs}
+            baselineBackgroundColor={
+              (data?.keyContacts as any)?.cardBackgroundColor
+            }
+            completenessClientData={{
+              companyLogo: companyData?.companyLogo,
+              missionBody: companyData?.missionBody,
+              heroDescription: companyData?.heroDescription,
+              backgroundImg: heroBackgroundImg,
+              secondaryBannerImg: data?.secondaryBannerImg,
+              keyContacts,
+              documents: data?.documents,
+              employeePortalPreview: data?.employeePortalPreview,
+            }}
+          />
+        </div>
       )}
 
       {/* TF-8: the real checklists. The strip behaves like "How Can We Help You

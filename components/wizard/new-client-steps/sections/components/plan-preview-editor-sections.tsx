@@ -1,6 +1,10 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import {
+  useCallback,
+  useState,
+  type FocusEvent as ReactFocusEvent,
+} from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ModalGallery } from "@/components/ui/modalGallery";
 import { SimpleImageEditorModal } from "@/components/ui/simple-image-editor-modal";
@@ -25,6 +29,7 @@ import {
   type EditorSection,
 } from "@/components/wizard/new-client-steps/sections/components/editor-panel-wrapper";
 import { portalEditAnchor } from "@/lib/portal-editor-sections";
+import { isFocusInsideDialog } from "@/lib/preview-scroll";
 import type {
   BrandImageData,
   BrandImagesData,
@@ -142,6 +147,17 @@ export function usePlanPreviewEditorSections({
     },
     [onCompanyDataChange],
   );
+
+  /**
+   * Scroll the preview to the field being edited. Dialog focus (the image
+   * cropper) is not a request to scroll the page behind it.
+   */
+  const focusField =
+    (field: string) =>
+    (event: ReactFocusEvent<HTMLElement>): void => {
+      if (isFocusInsideDialog(event.target)) return;
+      onFieldFocus?.(field);
+    };
 
   // ── Overlay settings ──
   const {
@@ -354,20 +370,24 @@ export function usePlanPreviewEditorSections({
     {
       title: "Typography",
       content: (
-        <TypographySection
-          title="Typography Theme"
-          value={companyData?.typographyTheme}
-          onChange={(id: TypographyThemeId) =>
-            onCompanyDataChange("typographyTheme", id)
-          }
-          compact
-          // Same card surface the Employee Resources panel uses for its sections.
-          className={PANEL_SECTION_SURFACE}
-          // Same AI suggestion as Create Plan, using this plan's saved website.
-          enableAiSuggestion
-          websiteUrl={companyData?.companyWebsite}
-          companyName={companyData?.companyName}
-        />
+        // Typography is the whole page's frame, so its controls point the
+        // preview at the top of the page.
+        <div onFocusCapture={focusField("banner")}>
+          <TypographySection
+            title="Typography Theme"
+            value={companyData?.typographyTheme}
+            onChange={(id: TypographyThemeId) =>
+              onCompanyDataChange("typographyTheme", id)
+            }
+            compact
+            // Same card surface the Employee Resources panel uses for its sections.
+            className={PANEL_SECTION_SURFACE}
+            // Same AI suggestion as Create Plan, using this plan's saved website.
+            enableAiSuggestion
+            websiteUrl={companyData?.companyWebsite}
+            companyName={companyData?.companyName}
+          />
+        </div>
       ),
     },
     {
@@ -455,6 +475,7 @@ export function usePlanPreviewEditorSections({
           <Card
             className={PANEL_SECTION_SURFACE}
             onMouseDown={() => onFieldFocus?.("banner")}
+            onFocusCapture={focusField("banner")}
           >
             <CardHeader className="pb-2">
               <CardTitle className="text-sm dark:text-gray-100">
@@ -483,7 +504,11 @@ export function usePlanPreviewEditorSections({
           {/* Featured Image — the section's first item, mirroring Create Plan's
               Section 4. It is a brand image, so it reuses the very same uploader
               and cropper the Company tab's Brand Images area uses. */}
-          <div data-edit-anchor={portalEditAnchor.featuredImage}>
+          <div
+            data-edit-anchor={portalEditAnchor.featuredImage}
+            // The Featured Image is drawn in the Mission Statement section.
+            onFocusCapture={focusField("mission")}
+          >
             <BrandImagesSection
               brandImages={companyData.brandImages}
               visibleSlots={["thumbnail"]}

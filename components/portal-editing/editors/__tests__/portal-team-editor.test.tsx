@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -157,6 +157,33 @@ describe("PortalTeamEditor — the Create Plan contact panel, hosted on the port
     expect(screen.getByText(/Contact Details/)).toBeInTheDocument();
     // Collapsed: no contact fields until a row is opened.
     expect(screen.queryByText("Contact Type")).not.toBeInTheDocument();
+  });
+
+  it("scrolls the live page to the contacts band when a contact control is focused", async () => {
+    const target = document.createElement("div");
+    target.setAttribute("data-preview-field", "teamContacts");
+    target.setAttribute("data-scroll-target", "");
+    const scrollIntoView = vi.fn();
+    target.scrollIntoView = scrollIntoView;
+    document.body.appendChild(target);
+
+    try {
+      render(<PortalTeamEditor />);
+
+      // The main-contact style is drawn on the contacts band.
+      act(() => {
+        screen.getByRole("button", { name: /Default style/ }).focus();
+      });
+
+      await waitFor(() =>
+        expect(scrollIntoView).toHaveBeenCalledWith({
+          behavior: "smooth",
+          block: "start",
+        }),
+      );
+    } finally {
+      target.remove();
+    }
   });
 
   it("draws each contact on ONE square-edged frame", () => {

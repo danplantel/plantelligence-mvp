@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -117,6 +117,54 @@ describe("PortalHomeEditor live preview", () => {
       ) as HTMLElement | null;
       expect(surface, id).not.toBeNull();
       expect(surface?.className, id).toContain("dark:bg-gray-800");
+    }
+  });
+
+  it("scrolls the live home page to the region a focused control edits", async () => {
+    const region = (field: string) => {
+      const element = document.createElement("div");
+      element.setAttribute("data-preview-field", field);
+      element.setAttribute("data-scroll-target", "");
+      const scrollIntoView = vi.fn();
+      element.scrollIntoView = scrollIntoView;
+      document.body.appendChild(element);
+      return scrollIntoView;
+    };
+    const banner = region("banner");
+    const mission = region("mission");
+
+    try {
+      render(<PortalHomeEditor />);
+
+      // The welcome headline sits in the Home page's banner region.
+      act(() => {
+        screen.getByDisplayValue("Hello team").focus();
+      });
+      await waitFor(() =>
+        expect(banner).toHaveBeenCalledWith({
+          behavior: "smooth",
+          block: "start",
+        }),
+      );
+
+      // Typography is the whole page's frame, so it also aims at the top.
+      banner.mockClear();
+      act(() => {
+        screen
+          .getByRole("button", { name: /Classic typography theme/i })
+          .focus();
+      });
+      await waitFor(() => expect(banner).toHaveBeenCalled());
+
+      // The mission headline belongs to the mission statement band.
+      act(() => {
+        screen.getByDisplayValue("Our mission").focus();
+      });
+      await waitFor(() => expect(mission).toHaveBeenCalled());
+    } finally {
+      document
+        .querySelectorAll("[data-scroll-target]")
+        .forEach((node) => node.remove());
     }
   });
 
