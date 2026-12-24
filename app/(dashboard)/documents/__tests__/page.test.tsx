@@ -11,6 +11,8 @@ const UNKNOWN_PLAN_ID = "65f1c2a9b3d4e5f6a7b8c9ff";
 
 const mocks = vi.hoisted(() => ({
   searchParams: new URLSearchParams(),
+  /** How many times the Upload tab has been mounted (a tab switch must not remount it). */
+  uploadTabMounts: 0,
   replace: vi.fn(),
   push: vi.fn(),
   setTitle: vi.fn(),
@@ -100,33 +102,46 @@ vi.mock("@/components/plan-selector/plan-search-bar", () => ({
   ),
 }));
 
-vi.mock("@/components/pages/documents/tabs/document-upload-tab", () => ({
-  DocumentUploadTab: (props: any) => (
-    <div data-testid="upload-tab" data-plan={props.selectedPlan}>
-      <button type="button" onClick={() => props.onHasUnsavedChangesChange?.(true)}>
-        mark-unsaved
-      </button>
-      <button type="button" onClick={() => props.onHasUnsavedChangesChange?.(false)}>
-        mark-clean
-      </button>
-      <button
-        type="button"
-        onClick={() => props.onSaveFunctionReady?.(mocks.uploadSave)}
-      >
-        register-save
-      </button>
-      <button type="button" onClick={() => props.onUploadingChange?.(true)}>
-        simulate-uploading
-      </button>
-      <button type="button" onClick={() => props.onDocumentsAdded?.()}>
-        simulate-added
-      </button>
-      <button type="button" onClick={() => props.onDocumentsSaved?.()}>
-        simulate-saved
-      </button>
-    </div>
-  ),
-}));
+vi.mock("@/components/pages/documents/tabs/document-upload-tab", async () => {
+  const React = await import("react");
+  return {
+    DocumentUploadTab: (props: any) => {
+      // Counted on mount so the suite can prove a tab switch hides the uploader
+      // instead of tearing it down (which is what lost upload progress).
+      React.useEffect(() => {
+        mocks.uploadTabMounts += 1;
+      }, []);
+      return (
+        <div data-testid="upload-tab" data-plan={props.selectedPlan}>
+          <button type="button" onClick={() => props.onHasUnsavedChangesChange?.(true)}>
+            mark-unsaved
+          </button>
+          <button type="button" onClick={() => props.onHasUnsavedChangesChange?.(false)}>
+            mark-clean
+          </button>
+          <button
+            type="button"
+            onClick={() => props.onSaveFunctionReady?.(mocks.uploadSave)}
+          >
+            register-save
+          </button>
+          <button type="button" onClick={() => props.onUploadingChange?.(true)}>
+            simulate-uploading
+          </button>
+          <button type="button" onClick={() => props.onUploadingChange?.(false)}>
+            simulate-upload-finished
+          </button>
+          <button type="button" onClick={() => props.onDocumentsAdded?.()}>
+            simulate-added
+          </button>
+          <button type="button" onClick={() => props.onDocumentsSaved?.()}>
+            simulate-saved
+          </button>
+        </div>
+      );
+    },
+  };
+});
 
 vi.mock("@/components/pages/documents/views/documents-calendar-view", () => ({
   DocumentsCalendarView: ({ documents, onPreview, onUpdateReviewDate }: any) => (
@@ -391,6 +406,7 @@ beforeEach(() => {
   mocks.editFile = null;
   mocks.editCategory = "Retirement";
   mocks.uploadSave = vi.fn().mockResolvedValue(undefined);
+  mocks.uploadTabMounts = 0;
   mocks.guardOptions = null;
   mocks.leaveGuard = {
     dialogOpen: false,
@@ -593,12 +609,71 @@ describe("Documents page shell", () => {
     await renderReady([makeDoc()]);
     await screen.findByText("SPD 2025");
 
+    // The Upload tab is mounted from the start (hidden behind the documents list),
+    // so a tab switch shows/hides it rather than mounting/unmounting it.
+    expect(screen.getByTestId("upload-panel")).toHaveClass("hidden");
+
     await user.click(screen.getByRole("button", { name: "Upload Documents" }));
+    expect(screen.getByTestId("upload-panel")).not.toHaveClass("hidden");
     expect(screen.getByTestId("upload-tab")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /View Documents/ }));
-    expect(screen.queryByTestId("upload-tab")).not.toBeInTheDocument();
+    expect(screen.getByTestId("upload-panel")).toHaveClass("hidden");
     expect(screen.getByText("SPD 2025")).toBeInTheDocument();
+  });
+
+  it("shows a spinner on the Upload Documents tab while a file is uploading", async () => {
+    const user = userEvent.setup();
+    await renderReady([makeDoc()]);
+    await screen.findByText("SPD 2025");
+
+    await user.click(screen.getByRole("button", { name: "Upload Documents" }));
+    expect(screen.queryByTestId("upload-tab-spinner")).not.toBeInTheDocument();
+
+    await user.click(screen.getByText("simulate-uploading"));
+
+    // The spinner belongs to the tab, so it stays visible from View Documents too.
+    const uploadTabButton = screen.getByRole("button", { name: "Upload Documents" });
+    expect(uploadTabButton).toHaveAttribute("aria-busy", "true");
+    expect(within(uploadTabButton).getByTestId("upload-tab-spinner")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /View Documents/ }));
+    expect(
+      within(screen.getByRole("button", { name: "Upload Documents" })).getByTestId(
+        "upload-tab-spinner",
+      ),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Upload Documents" }));
+    await user.click(screen.getByText("simulate-upload-finished"));
+
+    expect(screen.queryByTestId("upload-tab-spinner")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upload Documents" })).toHaveAttribute(
+      "aria-busy",
+      "false",
+    );
+  });
+
+  it("keeps the Upload tab mounted so an upload keeps running across tab switches", async () => {
+    const user = userEvent.setup();
+    await renderReady([makeDoc()]);
+    await screen.findByText("SPD 2025");
+
+    await user.click(screen.getByRole("button", { name: "Upload Documents" }));
+    await user.click(screen.getByText("simulate-uploading"));
+    const uploadTab = screen.getByTestId("upload-tab");
+    const mounts = mocks.uploadTabMounts;
+
+    await user.click(screen.getByRole("button", { name: /View Documents/ }));
+    // Hidden, not unmounted: the staging area, the AI-naming pass and the uploads in
+    // flight all live inside this component, so it has to survive the tab switch.
+    expect(screen.getByTestId("upload-panel")).toHaveClass("hidden");
+    expect(screen.getByTestId("upload-tab")).toBe(uploadTab);
+
+    await user.click(screen.getByRole("button", { name: "Upload Documents" }));
+    expect(screen.getByTestId("upload-panel")).not.toHaveClass("hidden");
+    expect(screen.getByTestId("upload-tab")).toBe(uploadTab);
+    expect(mocks.uploadTabMounts).toBe(mounts);
   });
 
   it("shows the document count on the View Documents tab", async () => {
@@ -1536,7 +1611,9 @@ describe("Upload tab and leave guard", () => {
     expect(new URL(window.location.href).searchParams.get("section")).toBe(
       "documents",
     );
-    expect(screen.queryByTestId("upload-tab")).not.toBeInTheDocument();
+    // The uploader is hidden behind the list, never unmounted — it is the one still
+    // reporting the save that closes this dialog.
+    expect(screen.getByTestId("upload-panel")).toHaveClass("hidden");
   });
 
   it("refetches when the upload tab reports saved documents without duplicating the save toast", async () => {
@@ -1568,7 +1645,8 @@ describe("Documents page edge cases", () => {
     await renderReady([makeDoc()], { planId: PLAN_ID, tab: "preview" });
     await screen.findByText("SPD 2025");
 
-    expect(screen.queryByTestId("upload-tab")).not.toBeInTheDocument();
+    // The Upload panel is present but hidden — the documents section is the active one.
+    expect(screen.getByTestId("upload-panel")).toHaveClass("hidden");
   });
 
   it("sorts by review date in both directions", async () => {

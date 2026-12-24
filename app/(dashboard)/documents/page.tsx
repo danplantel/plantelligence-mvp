@@ -178,6 +178,9 @@ export default function DocumentsPage() {
   });
   const [selectedPlan, setSelectedPlan] = useState<string>("");
   const [hasUnsavedUploadChanges, setHasUnsavedUploadChanges] = useState(false);
+  // True while the Upload tab is uploading / analyzing / AI-naming a batch. Drives the
+  // spinner on the Upload Documents tab so progress is still visible from View Documents.
+  const [isUploadingDocuments, setIsUploadingDocuments] = useState(false);
   const [uploadSaveFn, setUploadSaveFn] = useState<(() => Promise<void>) | null>(null);
   // The uploader's own save state, surfaced as an autosave toast. Upload
   // progress itself (bytes → R2, PDF analysis, AI naming) is not a save and
@@ -761,11 +764,22 @@ export default function DocumentsPage() {
               </>
             )}
           </CardContent>
-              {selectedPlan && clientsData && (<div className="px-6 flex gap-0 border-b dark:border-gray-700"><button type="button" onClick={goToUploadTab} className={`px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${activeSection === "upload" ? "border-accent-blue text-accent-blue" : "border-transparent text-muted-foreground hover:text-foreground hover:border-gray-300 dark:hover:border-gray-600"}`}>Upload Documents</button><button type="button" onClick={goToDocumentsSection} className={`px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${activeSection === "documents" ? "border-accent-blue text-accent-blue" : "border-transparent text-muted-foreground hover:text-foreground hover:border-gray-300 dark:hover:border-gray-600"}`}>View Documents<TabCount count={sortedDocuments.length} /></button></div>)}
+              {selectedPlan && clientsData && (<div className="px-6 flex gap-0 border-b dark:border-gray-700"><button type="button" onClick={goToUploadTab} aria-busy={isUploadingDocuments} className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${activeSection === "upload" ? "border-accent-blue text-accent-blue" : "border-transparent text-muted-foreground hover:text-foreground hover:border-gray-300 dark:hover:border-gray-600"}`}>{isUploadingDocuments && (<Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" data-testid="upload-tab-spinner" />)}Upload Documents</button><button type="button" onClick={goToDocumentsSection} className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors ${activeSection === "documents" ? "border-accent-blue text-accent-blue" : "border-transparent text-muted-foreground hover:text-foreground hover:border-gray-300 dark:hover:border-gray-600"}`}>View Documents<TabCount count={sortedDocuments.length} /></button></div>)}
               {selectedPlan && clientsData && (
                 <CardContent className="pt-6">
-                  {activeSection === "upload" ? (
-                  <><h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">Upload Documents</h3><p className="text-sm text-muted-foreground mb-2">
+                  {/* The Upload tab stays MOUNTED while the advisor browses View Documents.
+                      The staging area, the AI-naming pass and the uploads still in flight all
+                      live in that tab's own state, so unmounting it discarded the whole batch
+                      the moment they switched tabs. Hidden instead of unmounted, an upload
+                      keeps running and its progress is still there when they switch back. */}
+                  <div
+                    data-testid="upload-panel"
+                    className={
+                      activeSection === "upload" ? undefined : "hidden"
+                    }
+                    aria-hidden={activeSection !== "upload"}
+                  >
+                  <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">Upload Documents</h3><p className="text-sm text-muted-foreground mb-2">
                     Upload PDFs for this Benefits Hub. Suggestions should be reviewed before publishing.</p>
                     <DismissibleAlert
                       alertKey="documents-upload-batch-limit"
@@ -783,6 +797,7 @@ export default function DocumentsPage() {
                       }
                       showSaveButton={false}
                       onHasUnsavedChangesChange={setHasUnsavedUploadChanges}
+                      onUploadingChange={setIsUploadingDocuments}
                       onSaveFunctionReady={handleSaveFunctionReady}
                       onDocumentsAdded={() => {
                         setIsTransitioningToDocuments(true);
@@ -800,8 +815,9 @@ export default function DocumentsPage() {
                           setIsTransitioningToDocuments(false);
                         });
                       }}
-                    /></>
-                ) : (
+                    />
+                  </div>
+                {activeSection !== "upload" && (
                   <div className="space-y-4">
                     <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Documents List</h3>
                     <p className="text-sm text-muted-foreground">Review and manage all documents for this plan. Use the filters to narrow results, click column headers to sort, and expand rows to preview.</p>
