@@ -4,6 +4,8 @@ import { type ComponentProps, useCallback, useEffect, useMemo, useState } from "
 import { useSession } from "next-auth/react";
 import {
   AlertTriangle,
+  CheckCircle2,
+  Clock,
   HelpCircle,
   Loader2,
   Mail,
@@ -14,6 +16,7 @@ import {
   UserRound,
   UserRoundMinus,
   UserRoundPlus,
+  type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -136,6 +139,64 @@ function categoryAccessLabel(row: TeamMemberRow): string {
   if (row.isOwner || row.categoryAccess.scope === "all") return "All categories";
   if (row.categoryAccess.categories.length === 0) return "No categories";
   return row.categoryAccess.categories.join(", ");
+}
+
+/**
+ * The Team card's status badge, with its icon.
+ *
+ * The wording comes from `PROFILE_STATE_LABELS`; the icon is what makes the
+ * state readable at a glance — accent-blue for a live login (Active), yellow
+ * for a seat still waiting on its invitation (Invited). A `contact` carries
+ * neither, so it keeps the plain badge.
+ */
+const TEAM_STATUS_APPEARANCE: Partial<
+  Record<
+    keyof typeof PROFILE_STATE_LABELS,
+    {
+      Icon: LucideIcon;
+      iconClassName: string;
+      badgeClassName: string;
+    }
+  >
+> = {
+  active: {
+    Icon: CheckCircle2,
+    iconClassName: "text-accent-blue",
+    badgeClassName: "border-accent-blue/40 text-accent-blue",
+  },
+  invited: {
+    Icon: Clock,
+    iconClassName: "text-yellow-500",
+    badgeClassName: "border-yellow-400/60 text-yellow-600 dark:text-yellow-400",
+  },
+};
+
+export function TeamStatusBadge({
+  status,
+  className,
+}: {
+  status: keyof typeof PROFILE_STATE_LABELS;
+  className?: string;
+}) {
+  const appearance = TEAM_STATUS_APPEARANCE[status];
+  const Icon = appearance?.Icon;
+  return (
+    <Badge
+      variant="outline"
+      data-testid="team-status-badge"
+      data-status={status}
+      className={cn("gap-1", appearance?.badgeClassName, className)}
+    >
+      {Icon ? (
+        <Icon
+          data-testid="team-status-icon"
+          aria-hidden="true"
+          className={cn("h-3 w-3 shrink-0", appearance?.iconClassName)}
+        />
+      ) : null}
+      {PROFILE_STATE_LABELS[status] ?? status}
+    </Badge>
+  );
 }
 
 /* ──────────────── Roles & permissions explainer ──────────────── */
@@ -468,13 +529,16 @@ function FilledSeatCard({
               Profile deleted
             </Badge>
           ) : (
-            <Badge variant="outline">
-              {PROFILE_STATE_LABELS[row.status] ?? row.status}
-            </Badge>
+            <TeamStatusBadge status={row.status} />
           )}
         </span>
 
-        <span className="mt-auto w-full space-y-0.5 text-[11px] leading-tight text-muted-foreground">
+        {/* Always directly below the role / status badges — NOT pushed to the
+            card's foot. The cards in a row can differ in height (one may carry
+            Resend / Remove actions and another may not), and a `mt-auto` block
+            landed at a different height on each card; keeping it here means
+            every card's plan / category access lines read on the same line. */}
+        <span className="w-full space-y-0.5 text-[11px] leading-tight text-muted-foreground">
           <span className="block truncate">{planAccessLabel(row)}</span>
           <span className="block truncate">{categoryAccessLabel(row)}</span>
         </span>
@@ -1852,9 +1916,7 @@ export function TeamMembersSection() {
                     {editing.email}
                   </p>
                 </div>
-                <Badge variant="outline" className="ml-auto">
-                  {PROFILE_STATE_LABELS[editing.status] ?? editing.status}
-                </Badge>
+                <TeamStatusBadge status={editing.status} className="ml-auto" />
               </div>
 
               <div className="space-y-2">

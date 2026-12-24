@@ -13,8 +13,9 @@ const settingsTests = [
   // Settings page orchestration
   "app/(dashboard)/settings/__tests__/page.test.tsx",
 
-  // Section components are added here explicitly as their suites land, e.g.
-  // "components/pages/settings/__tests__/team-members-section.test.tsx",
+  // People & Access — the Team card's status badge: accent-blue Active tick,
+  // yellow Invited clock
+  "components/pages/settings/__tests__/team-status-badge.test.tsx",
 ];
 
 const baseTest = (baseConfig as { test?: Record<string, unknown> }).test ?? {};
