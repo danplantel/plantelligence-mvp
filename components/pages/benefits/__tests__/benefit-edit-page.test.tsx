@@ -161,10 +161,16 @@ vi.mock("@/lib/save-benefit", () => ({
   saveBenefit: mocks.saveBenefit,
 }));
 
-vi.mock("@/lib/benefit-draft", () => ({
-  purgeDraftBenefit: mocks.purgeDraftBenefit,
-  forgetDraftBenefit: mocks.forgetDraftBenefit,
-}));
+vi.mock("@/lib/benefit-draft", async (importOriginal) => {
+  // The page's real draft helpers (which benefit the open draft belongs to, and what a
+  // clean benefit starts from) run as shipped; only the network/delete calls are stubbed.
+  const actual = await importOriginal<typeof import("@/lib/benefit-draft")>();
+  return {
+    ...actual,
+    purgeDraftBenefit: mocks.purgeDraftBenefit,
+    forgetDraftBenefit: mocks.forgetDraftBenefit,
+  };
+});
 
 vi.mock("@/lib/fetch-client", () => ({
   invalidateClientCache: mocks.invalidateClientCache,
@@ -325,6 +331,83 @@ describe("BenefitEditPage hydration and chrome", () => {
       1,
       expect.objectContaining({ benefitTitle: "My custom headline" }),
     );
+  });
+
+  it("does not carry another benefit's Intro Headline into this category", async () => {
+    // The advisor has just been editing the Custom benefit; the store still holds its
+    // draft (the wizard store survives client-side navigation).
+    mocks.state.stepData.step1.benefitCategory = "Company / Plan Sponsor";
+    mocks.state.stepData.step1.benefitTitle = "Mindfulness";
+    mocks.state.stepData.step1.shortDescription = "Custom benefit intro";
+    mocks.state.stepData.step1.landingCardImage = {
+      url: "https://cdn.test/custom-landing.png",
+    };
+    mocks.state.stepData.step1.landingCardBody = "Custom card body";
+    mocks.state.stepData.step1.companyLogo = {
+      url: "https://cdn.test/custom-logo.png",
+    };
+    mocks.state.stepData.step1.benefitFieldsLoadedCategories = [
+      "Retirement",
+      "Company / Plan Sponsor",
+    ];
+
+    await renderReady("plan-1", "Retirement");
+
+    expect(mocks.state.saveStepData).toHaveBeenLastCalledWith(
+      1,
+      expect.objectContaining({
+        planId: "plan-1",
+        benefitCategory: "Retirement",
+        // The route's own category label, so Step 1's pre-fill adopts this benefit's
+        // saved title instead of keeping the Custom benefit's name.
+        benefitTitle: "Retirement",
+        // ...and none of the Custom benefit's copy or images come with it.
+        shortDescription: "",
+        landingCardImage: null,
+        landingCardBody: "",
+        companyLogo: null,
+      }),
+    );
+    const seeded = mocks.state.saveStepData.mock.calls.at(-1)?.[1];
+    // The category is re-marked as unloaded so Step 1 re-derives its own row.
+    expect(seeded.benefitFieldsLoadedCategories).toEqual([
+      "Company / Plan Sponsor",
+    ]);
+  });
+
+  it("does not show a standard benefit's Intro Headline as the Custom benefit's name", async () => {
+    await renderReady("plan-1", "Company / Plan Sponsor");
+
+    expect(
+      await screen.findByLabelText(/Custom Benefit Name/),
+    ).toHaveValue("");
+    expect(mocks.state.saveStepData).toHaveBeenLastCalledWith(
+      1,
+      expect.objectContaining({
+        planId: "plan-1",
+        benefitCategory: "Company / Plan Sponsor",
+        benefitTitle: "",
+      }),
+    );
+  });
+
+  it("starts a draft for another plan from scratch", async () => {
+    mocks.state.stepData.step1.planId = "plan-9";
+    mocks.state.stepData.step1.benefitTitle = "Another plan's headline";
+
+    await renderReady("plan-1", "Retirement");
+
+    const seeded = mocks.state.saveStepData.mock.calls.at(-1)?.[1];
+    expect(seeded).toEqual(
+      expect.objectContaining({
+        planId: "plan-1",
+        benefitCategory: "Retirement",
+        benefitTitle: "Retirement",
+      }),
+    );
+    // The other plan's plan row and Benefit-row snapshot must not be resumed.
+    expect(seeded.selectedPlan).toBeUndefined();
+    expect(seeded.categoryBenefitByApi).toBeUndefined();
   });
 
   it("shows the loading frame until hydration finishes", async () => {
@@ -519,6 +602,7 @@ describe("BenefitEditPage Custom name", () => {
   });
 
   it("prefills the name from the draft", async () => {
+    mocks.state.stepData.step1.benefitCategory = "Company / Plan Sponsor";
     mocks.state.stepData.step1.benefitTitle = "Mindfulness";
     await renderReady("plan-1", "Company / Plan Sponsor");
 
@@ -587,6 +671,8 @@ describe("BenefitEditPage autosave", () => {
 
   it("writes an edit by itself, with no Save button", async () => {
     const user = userEvent.setup();
+    // The draft already belongs to the Custom benefit (its Glance Card is part of it).
+    mocks.state.stepData.step1.benefitCategory = "Company / Plan Sponsor";
     await renderReady("plan-1", "Company / Plan Sponsor");
     const input = await screen.findByLabelText(/Custom Benefit Name/);
 
@@ -965,6 +1051,7 @@ describe("BenefitEditPage autosave", () => {
   it("reports a failed automatic write as a toast", async () => {
     const user = userEvent.setup();
     mocks.saveBenefit.mockResolvedValue({ success: false, error: "nope" });
+    mocks.state.stepData.step1.benefitCategory = "Company / Plan Sponsor";
     await renderReady("plan-1", "Company / Plan Sponsor");
     const input = await screen.findByLabelText(/Custom Benefit Name/);
 
@@ -986,6 +1073,7 @@ describe("BenefitEditPage autosave", () => {
   it("reports a thrown automatic write as a toast too", async () => {
     const user = userEvent.setup();
     mocks.saveBenefit.mockRejectedValue(new Error("network"));
+    mocks.state.stepData.step1.benefitCategory = "Company / Plan Sponsor";
     await renderReady("plan-1", "Company / Plan Sponsor");
     const input = await screen.findByLabelText(/Custom Benefit Name/);
 
@@ -1012,6 +1100,7 @@ describe("BenefitEditPage autosave", () => {
         resolveSave = resolve;
       }),
     );
+    mocks.state.stepData.step1.benefitCategory = "Company / Plan Sponsor";
     await renderReady("plan-1", "Company / Plan Sponsor");
     const input = await screen.findByLabelText(/Custom Benefit Name/);
 
@@ -1041,6 +1130,7 @@ describe("BenefitEditPage autosave", () => {
 
   it("re-asserts the Custom name and patches the Browse Benefits cache", async () => {
     const user = userEvent.setup();
+    mocks.state.stepData.step1.benefitCategory = "Company / Plan Sponsor";
     mocks.state.stepData.step1.benefitTitle = "Company / Plan Sponsor";
     mocks.state.stepData.step1.categoryBenefitByApi = {
       "company / plan sponsor": { title: "Yoga" },
@@ -1091,6 +1181,7 @@ describe("BenefitEditPage autosave", () => {
 
   it("does not write an empty Custom name over the saved one", async () => {
     const user = userEvent.setup();
+    mocks.state.stepData.step1.benefitCategory = "Company / Plan Sponsor";
     mocks.state.stepData.step1.benefitTitle = "Company / Plan Sponsor";
     await renderReady("plan-1", "Company / Plan Sponsor");
     const input = await screen.findByLabelText(/Custom Benefit Name/);
@@ -1219,6 +1310,7 @@ describe("BenefitEditPage delete", () => {
 
   it("names the Custom benefit with the advisor's name", async () => {
     const user = userEvent.setup();
+    mocks.state.stepData.step1.benefitCategory = "Company / Plan Sponsor";
     mocks.state.stepData.step1.benefitTitle = "Mindfulness";
     await renderReady("plan-1", "Company / Plan Sponsor");
 
@@ -1262,6 +1354,7 @@ describe("BenefitEditPage portal link", () => {
 
   it("uses the Custom name's slug", async () => {
     const user = userEvent.setup();
+    mocks.state.stepData.step1.benefitCategory = "Company / Plan Sponsor";
     mocks.state.stepData.step1.benefitTitle = "Mindfulness and Me";
     await renderReady("plan-1", "Company / Plan Sponsor");
 

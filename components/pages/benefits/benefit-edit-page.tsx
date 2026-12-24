@@ -32,7 +32,12 @@ import {
   describeBenefitsActionError,
   type BenefitsErrorCopy,
 } from "@/lib/benefits-errors";
-import { forgetDraftBenefit, purgeDraftBenefit } from "@/lib/benefit-draft";
+import {
+  blankBenefitScopedStep1Fields,
+  draftTargetsBenefit,
+  forgetDraftBenefit,
+  purgeDraftBenefit,
+} from "@/lib/benefit-draft";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   invalidateClientCache,
@@ -267,6 +272,15 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
 
   // Load the persisted draft, then point Step 1 at this plan + category so its
   // pre-fill effects populate the store for every tab.
+  //
+  // The wizard store is a module singleton that outlives client-side navigation, so the
+  // draft may still be the benefit the advisor was editing a moment ago. Continuing THAT
+  // draft here carried its Intro Headline (and copy, images, journey…) onto this category:
+  // editing a Custom benefit's Intro Headline then made the same headline appear on
+  // Retirement, Health and Life, and saving there wrote it to their rows. So only a draft
+  // that already targets this plan + category is resumed (a refresh keeps in-session
+  // edits); anything else starts this benefit clean and lets Step 1's pre-fill adopt its
+  // own Benefit row.
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -278,11 +292,33 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
         contactId: "",
         benefitTitle: "",
       };
+      const sameBenefitDraft = draftTargetsBenefit(current, planId, category);
+      const samePlan =
+        String(current.planId ?? "").trim() === String(planId ?? "").trim();
+      const isThisCategory = (raw: string | null | undefined) =>
+        draftTargetsBenefit({ planId, benefitCategory: raw }, planId, category);
+      const seed = sameBenefitDraft
+        ? { ...current, benefitTitle: current.benefitTitle || category }
+        : {
+            ...current,
+            // Plan-level fields survive the switch; the previous plan's snapshots do not.
+            ...(samePlan
+              ? {}
+              : { selectedPlan: undefined, categoryBenefitByApi: undefined }),
+            ...blankBenefitScopedStep1Fields(category),
+            // Drop this category's "already loaded" markers so Step 1's pre-fill re-derives
+            // its branding, copy and title from THIS benefit's row.
+            benefitFieldsLoadedCategories: (
+              current.benefitFieldsLoadedCategories ?? []
+            ).filter((c) => !isThisCategory(c)),
+            benefitLogoEditedCategories: (
+              current.benefitLogoEditedCategories ?? []
+            ).filter((c) => !isThisCategory(c)),
+          };
       useBenefitsWizardStore.getState().saveStepData(1, {
-        ...current,
+        ...seed,
         planId,
         benefitCategory: category,
-        benefitTitle: current.benefitTitle || category,
       });
       persistPlanSelection("benefits", planId);
       setIsHydrated(true);

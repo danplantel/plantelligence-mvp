@@ -2,6 +2,7 @@ import {
   BENEFITS_WIZARD_STORAGE_KEY,
   useBenefitsWizardStore,
 } from "@/lib/benefits-wizard-store";
+import { isCustomHubCategory } from "@/lib/benefit-custom-name";
 
 /**
  * Helpers for the Create Benefits "Cancel" flow.
@@ -39,6 +40,113 @@ export function normalizeBenefitCategoryKey(
  */
 export function toApiBenefitCategory(cat: string): string {
   return cat === "Custom" ? "Company / Plan Sponsor" : cat;
+}
+
+/**
+ * One category's identity as a comparison key.
+ *
+ * Custom has several spellings in play ("Custom", "Company / Plan Sponsor",
+ * "Company/Plan Sponsor"), so all of them collapse to the same key: a draft, a URL
+ * segment and a route param have to compare equal for the same benefit.
+ */
+export function benefitCategoryKey(
+  category: string | null | undefined,
+): string {
+  return normalizeBenefitCategoryKey(
+    toApiBenefitCategory((category || "").trim()),
+  ).replace(/\s*\/\s*/g, "/");
+}
+
+/** Are these two strings the same benefit category (under any of its spellings)? */
+export function isSameBenefitCategory(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): boolean {
+  const key = benefitCategoryKey(a);
+  return !!key && key === benefitCategoryKey(b);
+}
+
+/**
+ * Does this `step1` draft belong to the benefit `planId` + `category` point at?
+ *
+ * The wizard store is a MODULE SINGLETON, so a draft outlives client-side navigation.
+ * Anything that opens or seeds a benefit has to ask this first: a draft for another
+ * category (or another plan) still holds that benefit's Intro Headline, copy and images,
+ * and continuing it would write them onto the benefit being opened — which is how a
+ * Custom benefit's name kept showing up as the Intro Headline of Retirement, Health and
+ * Life.
+ */
+export function draftTargetsBenefit(
+  step1:
+    | { planId?: string | null; benefitCategory?: string | null }
+    | null
+    | undefined,
+  planId: string | null | undefined,
+  category: string | null | undefined,
+): boolean {
+  if (!step1) return false;
+  if (String(step1.planId ?? "").trim() !== String(planId ?? "").trim()) {
+    return false;
+  }
+  return isSameBenefitCategory(step1.benefitCategory, category);
+}
+
+/**
+ * Every `step1` field that belongs to ONE benefit (as opposed to the plan, or the draft's
+ * own bookkeeping), reset to the values a never-touched benefit has.
+ *
+ * `benefitTitle` deliberately holds a placeholder Step 1 itself generates — the category
+ * label, or nothing at all for the Custom hub (where the field is the benefit's NAME, not
+ * a headline). Step 1's pre-fill recognises those as "not the advisor's" and adopts this
+ * category's own `Benefit.title` from its rows, so seeding here can never invent a title.
+ */
+export function blankBenefitScopedStep1Fields(
+  category: string | null | undefined,
+): Record<string, unknown> {
+  const apiCategory = toApiBenefitCategory((category || "").trim());
+  return {
+    benefitTitle: isCustomHubCategory(apiCategory) ? "" : apiCategory,
+    shortDescription: "",
+    companyLogo: null,
+    brandImages: {
+      header: null,
+      thumbnail: null,
+      secondaryBanner: null,
+      favicon: null,
+    },
+    landingCardImage: null,
+    landingCardBody: "",
+    planVideo: undefined,
+    planVideoFileName: undefined,
+    planVideoRemoved: false,
+    providerContact: null,
+    journeyHeader: undefined,
+    journeySubtitle: undefined,
+    journeyBodyText: undefined,
+    helpCards: undefined,
+    helpCardColumns: undefined,
+    insurancePlanId: "",
+    insuranceLoginUrl: "",
+    insuranceBackgroundImage: "",
+    insuranceContainerBlockOpacity: 0.8,
+    signatureMode: "user" as const,
+    customClosing: "",
+    customSignatureName: "",
+    customSignatureCompany: "",
+    customClosingBold: true,
+    customClosingItalic: false,
+    customSignatureNameBold: false,
+    customSignatureNameItalic: false,
+    customSignatureCompanyBold: false,
+    customSignatureCompanyItalic: true,
+    heroBackgroundOpacity: 1.0,
+    heroContainerBlockOpacity: 0.67,
+    heroContainerInverted: false,
+    heroBackgroundInverted: false,
+    heroUseGradient: false,
+    // Managed by the contact pre-fill, which re-derives it for the category.
+    contactId: "",
+  };
 }
 
 /**
@@ -130,10 +238,9 @@ export function forgetDraftBenefit(planId: string, category: string): void {
   if (!planId || !label) return;
 
   const apiCategory = toApiBenefitCategory(label);
-  const key = normalizeBenefitCategoryKey(apiCategory);
   /** Same category under any of its spellings (label, API name, "Custom"). */
   const isThisCategory = (raw: string | null | undefined): boolean =>
-    normalizeBenefitCategoryKey(toApiBenefitCategory((raw ?? "").trim())) === key;
+    isSameBenefitCategory(raw, apiCategory);
 
   const store = useBenefitsWizardStore.getState();
 
@@ -168,52 +275,11 @@ export function forgetDraftBenefit(planId: string, category: string): void {
       benefitLogoEditedCategories: (
         step1.benefitLogoEditedCategories ?? []
       ).filter((c) => !isThisCategory(c)),
-      // The same "no Benefit row" defaults Step 1 applies when a category is entered
-      // for the first time (see handleCategoryChange), so nothing here is a state the
-      // create flow could not reach on its own.
-      ...(isSameBenefit
-        ? {
-            benefitTitle: apiCategory === "Company / Plan Sponsor" ? "" : apiCategory,
-            shortDescription: "",
-            companyLogo: null,
-            brandImages: {
-              header: null,
-              thumbnail: null,
-              secondaryBanner: null,
-              favicon: null,
-            },
-            planVideo: undefined,
-            planVideoFileName: undefined,
-            planVideoRemoved: false,
-            providerContact: null,
-            journeyHeader: undefined,
-            journeySubtitle: undefined,
-            journeyBodyText: undefined,
-            helpCards: undefined,
-            helpCardColumns: undefined,
-            insurancePlanId: "",
-            insuranceLoginUrl: "",
-            insuranceBackgroundImage: "",
-            insuranceContainerBlockOpacity: 0.8,
-            signatureMode: "user" as const,
-            customClosing: "",
-            customSignatureName: "",
-            customSignatureCompany: "",
-            customClosingBold: true,
-            customClosingItalic: false,
-            customSignatureNameBold: false,
-            customSignatureNameItalic: false,
-            customSignatureCompanyBold: false,
-            customSignatureCompanyItalic: true,
-            heroBackgroundOpacity: 1.0,
-            heroContainerBlockOpacity: 0.67,
-            heroContainerInverted: false,
-            heroBackgroundInverted: false,
-            heroUseGradient: false,
-            // Managed by the contact pre-fill, which re-derives it for the category.
-            contactId: "",
-          }
-        : {}),
+      // Every benefit-scoped field, back to the values a never-touched benefit has —
+      // the same defaults Step 1 applies when a category is entered for the first time
+      // (see handleCategoryChange), so nothing here is a state the create flow could not
+      // reach on its own.
+      ...(isSameBenefit ? blankBenefitScopedStep1Fields(apiCategory) : {}),
     });
   }
 
