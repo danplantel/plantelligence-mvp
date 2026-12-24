@@ -241,8 +241,13 @@ export function EmployeeResourcesPortalPage({
         {/* Each region the panel edits gets its own blue button, which opens the
             panel on that section: this page's three sections are Section 1 (the
             header photograph), 2 (the help cards) and 3 (the quick answers).
-            `relative` wrappers are the button's anchor — it is positioned. */}
-        <div className="relative">
+            `relative` wrappers are the button's anchor — it is positioned. The
+            hero also carries the edit panel's anchor as an id, so focusing the
+            Hero Background control scrolls the page to this band. */}
+        <div
+          id={portalEditAnchor.employeeResourcesHero}
+          className="relative scroll-mt-24 sm:scroll-mt-28 lg:scroll-mt-32"
+        >
           <NewsEventsHeader
             title="Employee Resources"
             // Its OWN default, never the News & Events band: two interior pages that

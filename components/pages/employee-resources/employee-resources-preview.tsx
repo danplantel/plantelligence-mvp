@@ -37,6 +37,7 @@ import { resolveOrgOnlyDisclaimerText } from "@/lib/disclaimer-constants";
 import { portalLegalHref } from "@/lib/legal/legal-config";
 import { readLandingDisclosureText } from "@/lib/portal-disclosures";
 import { resolvePortalFooterColor } from "@/lib/portal-footer-color";
+import { PORTAL_FOOTER_ID } from "@/lib/portal-section-anchors";
 import { getPortalShapeCssVars } from "@/lib/typography-themes";
 import { usePreviewEditorLayout } from "@/lib/preview-editor-layout";
 import { cn } from "@/lib/utils";
@@ -243,14 +244,18 @@ function PreviewPortalPageChrome({
     >
       <EmployeeResourcesPortalPage key={reloadKey} clientId={planId} />
 
-      <Footer
-        brandColor={footerBgColor}
-        disclosuresText={disclosuresText}
-        organizationName={organizationName}
-        companyName={clientData?.companyName || ""}
-        privacyHref={portalLegalHref(planId, "privacy")}
-        termsHref={portalLegalHref(planId, "terms")}
-      />
+      {/* Same address the portal layout gives the footer, so the Edit Panel's
+          Disclosure section can scroll straight to the band it edits. */}
+      <div id={PORTAL_FOOTER_ID}>
+        <Footer
+          brandColor={footerBgColor}
+          disclosuresText={disclosuresText}
+          organizationName={organizationName}
+          companyName={clientData?.companyName || ""}
+          privacyHref={portalLegalHref(planId, "privacy")}
+          termsHref={portalLegalHref(planId, "terms")}
+        />
+      </div>
     </div>
   );
 }

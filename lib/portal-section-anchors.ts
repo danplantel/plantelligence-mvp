@@ -15,6 +15,16 @@ export const QUICK_ANSWERS_SECTION_ID = "quick-answers";
 export const HAVE_QUESTIONS_SECTION_ID = "have-questions";
 
 /**
+ * `id` of the footer band below every portal page.
+ *
+ * The portal layout renders it (and hangs the "Edit footer" button on it); the
+ * dashboard's Employee Resources preview mirrors the same id so the Edit Panel's
+ * Disclosure section can scroll to the footer it edits, exactly as it does on
+ * the live portal page.
+ */
+export const PORTAL_FOOTER_ID = "portal-footer";
+
+/**
  * Smooth-scroll the page to a portal section.
  *
  * `scroll-mt-*` on the target keeps its heading clear of the fixed portal header.

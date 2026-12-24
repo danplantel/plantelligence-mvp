@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent as ReactFocusEvent,
+} from "react";
 import { useSWRConfig } from "swr";
 import { toast } from "sonner";
 import { AnimatePresence, motion } from "framer-motion";
@@ -61,6 +68,11 @@ import {
   PORTAL_SECTION_IDS,
   portalEditAnchor,
 } from "@/lib/portal-editor-sections";
+import {
+  HOW_CAN_WE_HELP_SECTION_ID,
+  PORTAL_FOOTER_ID,
+  QUICK_ANSWERS_SECTION_ID,
+} from "@/lib/portal-section-anchors";
 import {
   formatPhoneNumber,
   normalizePhoneNumber,
@@ -695,6 +707,46 @@ export function PortalEmployeeResourcesEditor() {
     reseedFromPlan(fresh as Record<string, any> | null);
   }, [refetchPortal, resetSave, reseedFromPlan]);
 
+  /**
+   * Scroll the page beside the panel to the region a focused control edits.
+   *
+   * The page and the panel share one document — the dashboard preview draws the
+   * portal page as a scaled replica, and the portal's own editing view IS the
+   * page — so `scrollIntoView` walks whichever scroll ancestor holds the target
+   * (the preview's scroll box, or the window) and the section's `scroll-mt-*`
+   * keeps its heading clear of the portal header. This is the reverse half of
+   * the Create/Edit Benefit and Client hand-off: there the panel's inputs ask
+   * the preview to follow them; here the panel does the same for the live page.
+   */
+  const scrollPreviewTo = useCallback(
+    (selector: string, fallbackSelector?: string) => {
+      if (typeof document === "undefined") return;
+      requestAnimationFrame(() => {
+        const target =
+          document.querySelector<HTMLElement>(selector) ??
+          (fallbackSelector
+            ? document.querySelector<HTMLElement>(fallbackSelector)
+            : null);
+        target?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      });
+    },
+    [],
+  );
+
+  /**
+   * `onFocusCapture` for a panel section: focus inside a dialog (the image
+   * cropper, the footer editor) is not a request to scroll the page behind it.
+   */
+  const focusScrollPreview = useCallback(
+    (selector: string, fallbackSelector?: string) =>
+      (event: ReactFocusEvent<HTMLElement>) => {
+        const target = event.target as HTMLElement | null;
+        if (target?.closest?.('[role="dialog"]')) return;
+        scrollPreviewTo(selector, fallbackSelector);
+      },
+    [scrollPreviewTo],
+  );
+
   return (
     <PortalEditorShell
       footer={<PortalEditorActionBar />}
@@ -763,6 +815,10 @@ export function PortalEmployeeResourcesEditor() {
         <section
           className="space-y-4"
           data-edit-anchor={portalEditAnchor.employeeResourcesHero}
+          // The band this section's controls edit is the page's header image.
+          onFocusCapture={focusScrollPreview(
+            `#${portalEditAnchor.employeeResourcesHero}`,
+          )}
         >
           <SectionHeader number={sectionNumber(2)} title="Hero Background" />
           <p className="text-[12px] leading-relaxed text-muted-foreground">
@@ -801,7 +857,15 @@ export function PortalEmployeeResourcesEditor() {
             administers the benefit &mdash; then arrange the card layout below.
           </p>
 
-          <div className="space-y-4 rounded-lg border border-muted bg-white p-4 dark:bg-gray-800">
+          <div
+            className="space-y-4 rounded-lg border border-muted bg-white p-4 dark:bg-gray-800"
+            // These controls draw the Account Access card — scroll the page to
+            // that card, or to the section when the card is hidden.
+            onFocusCapture={focusScrollPreview(
+              `[data-help-card="${ACCOUNT_ACCESS_CARD_ID}"]`,
+              `#${HOW_CAN_WE_HELP_SECTION_ID}`,
+            )}
+          >
             {/* Show the Account Access card — the FIRST control in the section, so
                 the advisor decides whether it is on the page before filling it in. */}
             <div className="flex items-start gap-2.5 rounded-md border border-muted bg-muted/20 p-3">
@@ -938,7 +1002,14 @@ export function PortalEmployeeResourcesEditor() {
 
           {/* Card layout — the SAME control a Benefit Hub's Section 6 shows: order,
               primary, per-card show/hide, cards per row and "Move to Quick Answers". */}
-          <div className="rounded-lg border border-muted bg-white p-4 dark:bg-gray-800">
+          <div
+            className="rounded-lg border border-muted bg-white p-4 dark:bg-gray-800"
+            // Arranging the cards is arranging the "How Can We Help You Today?"
+            // section on the page.
+            onFocusCapture={focusScrollPreview(
+              `#${HOW_CAN_WE_HELP_SECTION_ID}`,
+            )}
+          >
             <HelpCardLayoutEditor
               value={helpDraft.helpCards}
               // The plan, so "Edit Topic" can upload a document for one card.
@@ -1012,6 +1083,7 @@ export function PortalEmployeeResourcesEditor() {
         <section
           className="space-y-4"
           data-edit-anchor={portalEditAnchor.employeeResourcesQuickAnswers}
+          onFocusCapture={focusScrollPreview(`#${QUICK_ANSWERS_SECTION_ID}`)}
         >
           <SectionHeader number={sectionNumber(4)} title="Quick Answers" />
           <p className="text-[12px] leading-relaxed text-muted-foreground">
@@ -1032,6 +1104,8 @@ export function PortalEmployeeResourcesEditor() {
         <section
           className="space-y-4"
           data-edit-anchor={PORTAL_SECTION_IDS.disclosure}
+          // The disclaimer lands in the footer band below the page.
+          onFocusCapture={focusScrollPreview(`#${PORTAL_FOOTER_ID}`)}
         >
           <SectionHeader number={sectionNumber(5)} title="Disclosure" />
           <PortalFooterSection />

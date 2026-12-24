@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { PortalPopUpOverlay } from "@/components/pages/client-portal/sections/portal-popup-overlay";
 import { PortalSectionEditButton } from "@/components/portal-editing/portal-section-edit-button";
 import { PORTAL_SECTION_IDS } from "@/lib/portal-editor-sections";
+import { PORTAL_FOOTER_ID } from "@/lib/portal-section-anchors";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   resolveDefaultDisclosuresText,
@@ -747,7 +748,7 @@ function ClientViewLayoutContent({ children }: { children: React.ReactNode }) {
             a region the advisor edits — the blue button takes them straight to the
             Disclosure section of whichever panel this page opens. It renders
             nothing for a participant. */}
-        <div id="portal-footer" className="relative">
+        <div id={PORTAL_FOOTER_ID} className="relative">
           <Footer
             brandColor={footerBgColor}
             disclosuresText={disclosuresText}

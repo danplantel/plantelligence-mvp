@@ -1,6 +1,6 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { APP_HEADER_HEIGHT_CLASS } from "@/lib/app-header-height";
 
@@ -93,6 +93,8 @@ vi.mock("@/components/wizard/benefits-steps/quick-answers-builder", () => ({
       data-plan={planId}
       data-location={location}
       data-mode={mode ?? "full"}
+      // Focusable so the suite can drive the panel's focus → scroll hand-off.
+      tabIndex={0}
     />
   ),
   QuickAnswersDestinationDialog: () => (
@@ -121,6 +123,7 @@ vi.mock("@/components/wizard/benefits-steps/help-card-layout-editor", () => ({
       data-testid="help-card-layout-editor"
       data-catalog={String(Boolean(catalog && catalog.length > 0))}
       data-enabled-toggle={String(showEnabledToggle !== false)}
+      tabIndex={0}
     />
   ),
 }));
@@ -343,5 +346,84 @@ describe("PortalEmployeeResourcesEditor hero background", () => {
 
     // …but closing the panel flushes the draft instead of dropping it.
     await waitFor(() => expect(putCalls()).toHaveLength(1));
+  });
+});
+
+/**
+ * Focusing a control scrolls the portal page beside the panel to the region it
+ * edits — the same hand-off the Create/Edit Benefit and Client flows make their
+ * previews perform. The page is stubbed here by stand-in regions carrying the
+ * markers the real hub page has.
+ */
+describe("PortalEmployeeResourcesEditor preview scroll hand-off", () => {
+  function scrollableRegion(attrs: { id?: string; helpCard?: string }) {
+    const element = document.createElement("div");
+    element.setAttribute("data-scroll-target", "");
+    if (attrs.id) element.id = attrs.id;
+    if (attrs.helpCard) {
+      element.setAttribute("data-help-card", attrs.helpCard);
+    }
+    const scrollIntoView = vi.fn();
+    element.scrollIntoView = scrollIntoView;
+    document.body.appendChild(element);
+    return scrollIntoView;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("fetch", mocks.fetch);
+  });
+
+  afterEach(() => {
+    document
+      .querySelectorAll("[data-scroll-target]")
+      .forEach((node) => node.remove());
+  });
+
+  it("scrolls the live page to the section whose control is focused", async () => {
+    const hero = scrollableRegion({ id: "employee-resources-hero" });
+    const help = scrollableRegion({ id: "how-can-we-help" });
+    const accountAccess = scrollableRegion({ helpCard: "account-access" });
+    const quickAnswers = scrollableRegion({ id: "quick-answers" });
+    const footer = scrollableRegion({ id: "portal-footer" });
+
+    render(<PortalEmployeeResourcesEditor />);
+
+    // Hero Background → the page's header band.
+    screen.getByTestId("upload-header").focus();
+    await waitFor(() =>
+      expect(hero).toHaveBeenCalledWith({
+        behavior: "smooth",
+        block: "start",
+      }),
+    );
+
+    // Account Access fields → the Account Access card.
+    screen.getByPlaceholderText("xxxx-xxxx-xxxx").focus();
+    await waitFor(() => expect(accountAccess).toHaveBeenCalled());
+
+    // Card layout → the "How Can We Help You Today?" section.
+    screen.getByTestId("help-card-layout-editor").focus();
+    await waitFor(() => expect(help).toHaveBeenCalled());
+
+    // Quick Answers → its own band.
+    screen.getByTestId("quick-answers-builder").focus();
+    await waitFor(() => expect(quickAnswers).toHaveBeenCalled());
+
+    // Disclosure → the footer band below the page.
+    screen
+      .getByRole("button", { name: /Open footer editor/i })
+      .focus();
+    await waitFor(() => expect(footer).toHaveBeenCalled());
+  });
+
+  it("falls back to the help section while the Account Access card is hidden", async () => {
+    const help = scrollableRegion({ id: "how-can-we-help" });
+    // No `[data-help-card="account-access"]` region: the card is unticked.
+
+    render(<PortalEmployeeResourcesEditor />);
+
+    screen.getByPlaceholderText("xxxx-xxxx-xxxx").focus();
+    await waitFor(() => expect(help).toHaveBeenCalled());
   });
 });
