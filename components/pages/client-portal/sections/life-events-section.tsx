@@ -3,7 +3,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { ChevronDown, X } from "lucide-react";
-import { readableColor, transparentize } from "polished";
+import { transparentize } from "polished";
+import { onBrandTextColor } from "@/lib/color-utils";
 import useSWR from "swr";
 
 import { Button } from "@/components/ui/button";
@@ -234,7 +235,7 @@ export function LifeEventsSection({
 
   if (events.length === 0) return null;
 
-  const onPrimary = readableColor(brandColor);
+  const onPrimary = onBrandTextColor(brandColor);
   const onPrimaryMuted = transparentize(0.25, onPrimary);
 
   const toggle = (key: string) => {

@@ -6,7 +6,7 @@ import Link from "next/link";
 import { Card } from "@/components/ui/card";
 import { PiggyBank, Shield, Heart, AlertCircle } from "lucide-react";
 import { motion } from "framer-motion";
-import { readableColor } from "polished";
+import { onBrandTextColor } from "@/lib/color-utils";
 
 import {
   Benefit,
@@ -714,7 +714,7 @@ export function PortalBenefits({
                             // label — never the secondary, which may not contrast.
                             style={{
                               backgroundColor: brandColor,
-                              color: readableColor(brandColor),
+                              color: onBrandTextColor(brandColor),
                               borderRadius: portalRadiusValue(),
                             }}
                             onClick={(e) => handleBenefitClick(e, benefit)}
@@ -729,7 +729,7 @@ export function PortalBenefits({
                             className="block w-full rounded-md py-2.5 sm:py-3 text-center text-xs sm:text-sm font-semibold tracking-wide transition-all duration-300 cursor-default"
                             style={{
                               backgroundColor: brandColor,
-                              color: readableColor(brandColor),
+                              color: onBrandTextColor(brandColor),
                               borderRadius: portalRadiusValue(),
                             }}
                           >

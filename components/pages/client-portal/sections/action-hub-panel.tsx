@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowRight } from "lucide-react";
-import { readableColor } from "polished";
+import { onBrandTextColor } from "@/lib/color-utils";
 
 import { resolveActionHubPanel } from "@/lib/topics/action-hub";
 import { portalRadiusValue } from "@/lib/typography-themes";
@@ -75,7 +75,7 @@ export function ActionHubPanel({
         style={{
           backgroundColor: brandColor,
           borderColor: brandColor,
-          color: readableColor(brandColor),
+          color: onBrandTextColor(brandColor),
           borderRadius: portalRadiusValue(),
         }}
       >

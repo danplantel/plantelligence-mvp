@@ -11,7 +11,8 @@ import {
   User,
   X,
 } from "lucide-react";
-import { readableColor, transparentize } from "polished";
+import { transparentize } from "polished";
+import { onBrandTextColor } from "@/lib/color-utils";
 import { HOW_CAN_WE_HELP_SECTION_ID } from "@/lib/portal-section-anchors";
 import { Button } from "@/components/ui/button";
 import {
@@ -607,7 +608,7 @@ function RolloversDetail({
           // The CTA wears the theme's corner treatment, like the card around it.
           style={{
             backgroundColor: brandColor,
-            color: readableColor(brandColor),
+            color: onBrandTextColor(brandColor),
             borderRadius: portalRadiusValue(),
           }}
         >
@@ -679,7 +680,7 @@ function AccountAccessCard({
       : ["See coverage", "Get ID cards", "Make changes", "Update dependents"];
   const ctaColor = brandColor || secondaryColor;
   // Colours used when the tile itself is filled with the plan's primary.
-  const onPrimary = readableColor(brandColor);
+  const onPrimary = onBrandTextColor(brandColor);
   const onPrimaryMuted = transparentize(0.2, onPrimary);
   const onPrimaryFaint = transparentize(0.35, onPrimary);
   /**
@@ -881,7 +882,7 @@ function AccountAccessCard({
                   }
                 : {
                     backgroundColor: ctaColor,
-                    color: readableColor(ctaColor),
+                    color: onBrandTextColor(ctaColor),
                     borderRadius: portalRadiusValue(),
                   }
             }
@@ -1028,7 +1029,7 @@ function HelpCardPanel({
   const ctaStyle = {
     backgroundColor: brandColor,
     borderColor: brandColor,
-    color: readableColor(brandColor),
+    color: onBrandTextColor(brandColor),
   } as React.CSSProperties;
   const ctaClass =
     "inline-flex min-h-11 items-center justify-center rounded-md border px-6 text-sm font-red-hat uppercase tracking-[0.15em] transition-all duration-300 hover:opacity-90";
@@ -1886,7 +1887,7 @@ export function HowCanWeHelpSection({
 
             // Colour pair for a primary tile: the plan's primary colour as the fill
             // and the readable colour for everything drawn on top of it.
-            const onPrimary = readableColor(brandColor);
+            const onPrimary = onBrandTextColor(brandColor);
             const onPrimaryMuted = transparentize(0.2, onPrimary);
 
             // The Account Access card mirrors the materials hero and never opens a
@@ -2060,7 +2061,7 @@ export function HowCanWeHelpSection({
                           }
                         : {
                             backgroundColor: brandColor,
-                            color: readableColor(brandColor),
+                            color: onBrandTextColor(brandColor),
                             borderRadius: portalRadiusValue(),
                           }
                     }

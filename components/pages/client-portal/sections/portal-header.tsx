@@ -24,7 +24,8 @@ import {
   isPlaceholderBenefitName,
 } from "@/lib/benefit-custom-name";
 import { BrandingImage } from "@/components/ui/branding-image";
-import { mix, readableColor } from "polished";
+import { mix } from "polished";
+import { onBrandTextColor } from "@/lib/color-utils";
 import {
   HAVE_QUESTIONS_SECTION_ID,
   scrollToPortalSection,
@@ -264,7 +265,7 @@ export function PortalHeader({
     : HEADER_LOGO_BAND_STYLE;
   const headerCtaStyle = {
     backgroundColor: brandColor,
-    color: readableColor(brandColor),
+    color: onBrandTextColor(brandColor),
     // The theme's corner treatment at the CTA's own weight: a `round` plan keeps
     // it pill-like, a `sharp` plan squares it off. `rounded-full` used to pin
     // the header's most prominent button to one shape for every plan, which is

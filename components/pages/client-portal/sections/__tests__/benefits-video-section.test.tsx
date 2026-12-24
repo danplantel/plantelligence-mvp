@@ -114,6 +114,21 @@ describe("BenefitsVideoSection default copy", () => {
     ).toBeInTheDocument();
   });
 
+  it("paints the subtitle in the plan's primary colour, not the secondary accent", () => {
+    render(
+      <BenefitsVideoSection
+        category="Retirement"
+        brandColor="#FE012D"
+        secondaryColor="#C89B5B"
+        subtitle="Our own subhead."
+      />,
+    );
+
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Our own subhead." }),
+    ).toHaveStyle({ color: "#FE012D" });
+  });
+
   it("prefers the plan's own headline and subhead", () => {
     render(
       <BenefitsVideoSection

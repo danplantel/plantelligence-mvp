@@ -7,6 +7,7 @@ import { useBrandingImageUrl } from "@/hooks/useBrandingImageUrl";
 import { BrandingImage } from "@/components/ui/branding-image";
 import { PortalSectionEditButton } from "@/components/portal-editing/portal-section-edit-button";
 import { toNextImageSrc } from "@/lib/branding-image-url";
+import { onBrandTextColor } from "@/lib/color-utils";
 import { resolvePortalPrimaryContact } from "@/lib/portal-primary-contact";
 import {
   portalPortraitRadius,
@@ -750,14 +751,18 @@ export function PortalWelcomeBanner({
                   the half-row width it had when it shared this row with the
                   (now removed) "Meet the Team" link, so it does not stretch
                   across the whole info column. */}
+              {/* Every brand-filled button draws its label in `onBrandTextColor(brandColor)`
+                  — white for a dark or coloured brand fill (a red #FE012D included), dark
+                  only for a light neutral one — so the banner, header and chat FAB agree. */}
               <div className="mt-auto flex flex-row gap-3 pt-6 sm:pt-8">
                 {onScheduleClick ? (
                   <button
                     type="button"
                     onClick={onScheduleClick}
-                    className="inline-flex w-full items-center justify-center rounded-lg px-5 py-3 text-sm font-semibold text-white shadow-sm transition-all duration-200 hover:opacity-90 sm:w-[calc(50%_-_0.375rem)]"
+                    className="inline-flex w-full items-center justify-center rounded-lg px-5 py-3 text-sm font-semibold shadow-sm transition-all duration-200 hover:opacity-90 sm:w-[calc(50%_-_0.375rem)]"
                     style={{
                       background: brandColor,
+                      color: onBrandTextColor(brandColor),
                       borderRadius: portalRadiusValue(),
                     }}
                   >
@@ -768,9 +773,10 @@ export function PortalWelcomeBanner({
                     href={scheduleHref}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex w-full items-center justify-center rounded-lg px-5 py-3 text-sm font-semibold text-white shadow-sm transition-all duration-200 hover:opacity-90 sm:w-[calc(50%_-_0.375rem)]"
+                    className="inline-flex w-full items-center justify-center rounded-lg px-5 py-3 text-sm font-semibold shadow-sm transition-all duration-200 hover:opacity-90 sm:w-[calc(50%_-_0.375rem)]"
                     style={{
                       background: brandColor,
+                      color: onBrandTextColor(brandColor),
                       borderRadius: portalRadiusValue(),
                     }}
                   >
@@ -779,9 +785,10 @@ export function PortalWelcomeBanner({
                 ) : (
                   <button
                     type="button"
-                    className="inline-flex w-full items-center justify-center rounded-lg px-5 py-3 text-sm font-semibold text-white shadow-sm transition-all duration-200 hover:opacity-90 sm:w-[calc(50%_-_0.375rem)]"
+                    className="inline-flex w-full items-center justify-center rounded-lg px-5 py-3 text-sm font-semibold shadow-sm transition-all duration-200 hover:opacity-90 sm:w-[calc(50%_-_0.375rem)]"
                     style={{
                       background: brandColor,
+                      color: onBrandTextColor(brandColor),
                       borderRadius: portalRadiusValue(),
                     }}
                   >

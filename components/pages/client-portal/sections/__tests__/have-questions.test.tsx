@@ -309,6 +309,31 @@ describe("HaveQuestions", () => {
       .forEach((card) => expect(card.className).toContain("self-start"));
   });
 
+  it("labels the support CTA white on a vivid brand colour, dark on a light one", () => {
+    const ctaContact = contact({
+      enableContactButton: true,
+      contactButtonType: "calendar",
+      schedulingUrl: "https://book.test/ada",
+    });
+
+    // The CTA wears the plan's primary colour; its label follows the on-brand rule
+    // (white on a coloured fill such as red #FE012D, dark only on a near-white one).
+    const vivid = render(
+      <HaveQuestions contacts={[ctaContact]} brandColor="#FE012D" />,
+    );
+    expect(screen.getByRole("button", { name: "Schedule Appt." })).toHaveStyle({
+      backgroundColor: "#FE012D",
+      color: "#FFFFFF",
+    });
+    vivid.unmount();
+
+    render(<HaveQuestions contacts={[ctaContact]} brandColor="#FAFAF6" />);
+    expect(screen.getByRole("button", { name: "Schedule Appt." })).toHaveStyle({
+      backgroundColor: "#FAFAF6",
+      color: "#000000",
+    });
+  });
+
   it("draws exactly the CTA the advisor configured — and none without one", () => {
     const { container } = render(
       <HaveQuestions

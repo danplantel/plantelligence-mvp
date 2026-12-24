@@ -5,6 +5,7 @@ import Image from "next/image";
 import { motion, useInView } from "framer-motion";
 import { Clock, Pencil, Play } from "lucide-react";
 import { toNextImageSrc } from "@/lib/branding-image-url";
+import { onBrandTextColor } from "@/lib/color-utils";
 import { resolvePortalPrimaryContact } from "@/lib/portal-primary-contact";
 import { portalRadiusValue } from "@/lib/typography-themes";
 import { resolveJourneyImage } from "@/lib/benefits-video-fallback";
@@ -76,7 +77,7 @@ export function essentialsTitleFor(category?: string): string {
 
 interface BenefitsVideoSectionProps {
   brandColor?: string;
-  /** Accent colour for the subtitle and the Watch Now CTA. */
+  /** Accent colour handed to the webinar rail and its player. */
   secondaryColor?: string;
   /** Headline. Defaults to the category's copy when omitted. */
   mainTitle?: string;
@@ -354,7 +355,9 @@ export function BenefitsVideoSection({
               )}
               <h2
                 className="mb-3 text-lg font-medium font-dm-serif sm:text-xl md:text-2xl lg:text-[24px]"
-                style={{ color: secondaryColor }}
+                // The subtitle wears the plan's PRIMARY colour, like the Watch Now
+                // CTA beside it (it used to take the secondary accent).
+                style={{ color: brandColor }}
               >
                 {resolvedSubtitle}
               </h2>
@@ -410,9 +413,10 @@ export function BenefitsVideoSection({
                 <button
                   type="button"
                   onClick={handleWatchNow}
-                  className="inline-flex items-center gap-2 rounded-lg px-5 py-3 text-sm font-semibold text-white shadow-sm transition-all duration-200 hover:opacity-90"
+                  className="inline-flex items-center gap-2 rounded-lg px-5 py-3 text-sm font-semibold shadow-sm transition-all duration-200 hover:opacity-90"
                   style={{
                     background: brandColor,
+                    color: onBrandTextColor(brandColor),
                     borderRadius: portalRadiusValue(),
                   }}
                 >

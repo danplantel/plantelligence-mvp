@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { X } from "lucide-react";
 import { usePopUpAssets, shouldShowPopUpOnPage } from "@/hooks/useMarketingAssets";
 import { useBrandingImageUrl } from "@/hooks/useBrandingImageUrl";
+import { onBrandTextColor } from "@/lib/color-utils";
 import { cn } from "@/lib/utils";
 
 const DISMISSED_KEY = "plantelligence_popup_dismissed";
@@ -245,15 +246,21 @@ export function PortalPopUpOverlay({
                 href={ctaUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center rounded-lg px-5 py-2.5 text-sm font-semibold text-white shadow-sm"
-                style={{ background: brandColor }}
+                className="inline-flex items-center rounded-lg px-5 py-2.5 text-sm font-semibold shadow-sm"
+                style={{
+                  background: brandColor,
+                  color: onBrandTextColor(brandColor),
+                }}
               >
                 {ctaLabel}
               </a>
             ) : (
               <span
-                className="inline-flex items-center rounded-lg px-5 py-2.5 text-sm font-semibold text-white shadow-sm"
-                style={{ background: brandColor }}
+                className="inline-flex items-center rounded-lg px-5 py-2.5 text-sm font-semibold shadow-sm"
+                style={{
+                  background: brandColor,
+                  color: onBrandTextColor(brandColor),
+                }}
               >
                 {ctaLabel}
               </span>

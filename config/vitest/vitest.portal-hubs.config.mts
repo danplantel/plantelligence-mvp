@@ -39,6 +39,8 @@ const portalHubTests = [
   "components/pages/client-portal/sections/__tests__/portal-welcome-banner-default-copy.test.tsx",
   // "How Can We Help You Today?" cards and their CTA shapes
   "components/pages/client-portal/sections/__tests__/how-can-we-help-section.test.tsx",
+  // The Action Hub panel: one CTA when there is one row, a chooser when several
+  "components/pages/client-portal/sections/__tests__/action-hub-panel.test.tsx",
   // Quick Answers: grouping, search, deep links, and the phone answer sheet
   "components/pages/client-portal/sections/__tests__/quick-answers-section.test.tsx",
   // The card layout rules it renders from: primary edge, order, row packing

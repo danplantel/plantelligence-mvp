@@ -252,7 +252,9 @@ export function HaveQuestions({
                   brandColor={brandColor}
                   secondaryColor={secondaryColor}
                   // The support CTA wears the plan's PRIMARY colour, matching the
-                  // other buttons on the hub (the card's default is secondary).
+                  // other buttons on the hub (the card's default is secondary), and
+                  // its label takes that fill's on-brand colour — white on a coloured
+                  // brand (red included), dark only on a light neutral one.
                   ctaColor={brandColor}
                   appointmentLink={resolvedAppointmentLink}
                   companyName={resolvedCompanyName}

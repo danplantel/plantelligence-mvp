@@ -10,6 +10,7 @@ import { ContactAvatar } from "@/components/pages/my-benefits-team/contact-avata
 import { CopyContactValue } from "@/components/pages/my-benefits-team/copy-contact-value";
 import { formatPhone } from "@/components/pages/my-benefits-team/utils";
 import { cn } from "@/lib/utils";
+import { onBrandTextColor } from "@/lib/color-utils";
 import { readableColor, mix } from "polished";
 import {
   formatPhoneWithExtension,
@@ -285,8 +286,12 @@ export function SmallVerticalCard({
   const isPrimary = contact.isPrimary || false;
   const effectiveBrandColor = contact.cardPrimaryColor || brandColor;
   const effectiveSecondaryColor = contact.cardSecondaryColor || secondaryColor;
-  /** The colour everything ON a highlighted card is drawn in. */
-  const highlightFill = readableColor(effectiveBrandColor);
+  /**
+   * The colour everything ON a highlighted card is drawn in. The portal's on-brand
+   * rule: white on a dark or coloured brand fill (a red #FE012D included), dark only
+   * on a light neutral one — the same rule every other brand-filled button follows.
+   */
+  const highlightFill = onBrandTextColor(effectiveBrandColor);
   /**
    * Highlighted wins over the advisor's per-contact card colour: the whole point of
    * the style is that this card is the featured one, painted like the primary card
@@ -301,7 +306,7 @@ export function SmallVerticalCard({
       (backgroundColor &&
         backgroundColor !== "#ffffff" &&
         backgroundColor !== "white")
-    ? readableColor(backgroundColor)
+    ? onBrandTextColor(backgroundColor)
     : undefined;
   /** Names and the company line: the brand colour on a light card, and the fill's
    *  readable colour on a highlighted one. */
@@ -672,10 +677,14 @@ export function SmallVerticalCard({
             // On a HIGHLIGHTED card both buttons take the plan's primary colour as
             // their label (the second one used to be `readableColor(buttonBg)`,
             // i.e. near black). See the same rule on the desktop builder below.
+            // The label on the brand-filled CTA is the fill's on-brand colour (white
+            // for a coloured brand such as red, dark only for a near-white one) — the
+            // old hard-coded white broke on a light brand and disagreed with the rest
+            // of the hub.
             const buttonColor = highlighted
               ? effectiveBrandColor
               : isPrimaryButton
-                ? "#ffffff"
+                ? onBrandTextColor(buttonBg)
                 : readableColor(buttonBg);
             const contactFormInert =
               disableContactFormButton && button.isContactForm === true;
@@ -1382,7 +1391,7 @@ export function SmallVerticalCard({
             const buttonColor = highlighted
               ? effectiveBrandColor
               : isPrimaryButton
-                ? "#ffffff"
+                ? onBrandTextColor(buttonBg)
                 : readableColor(buttonBg);
             // A preview draws the Contact Form CTA but does not act on it, so an
             // advisor cannot navigate out of the wizard mid-edit.

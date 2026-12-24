@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { bestTextColor, lightSurfaceTextColor } from "../color-utils";
+import {
+  bestTextColor,
+  lightSurfaceTextColor,
+  onBrandTextColor,
+} from "../color-utils";
 
 /**
  * `lightSurfaceTextColor` is the rule the portal footer (and the Disclosures
@@ -42,6 +46,38 @@ describe("lightSurfaceTextColor", () => {
     // Callers pass hex (brand colours and the footer preference are stored that
     // way); anything else is treated as "no usable colour" rather than guessed.
     expect(lightSurfaceTextColor("rgb(255, 255, 255)")).toBe("#FFFFFF");
+  });
+});
+
+describe("onBrandTextColor", () => {
+  it("keeps the label white on a vivid brand red", () => {
+    // The reported case: a red brand (#FE012D) turned the chat FAB's label black,
+    // because polished's `readableColor` maximizes contrast. A brand-filled button
+    // reads as broken chrome with a black label next to a white-labelled one.
+    expect(onBrandTextColor("#FE012D")).toBe("#FFFFFF");
+    expect(onBrandTextColor("#FF0000")).toBe("#FFFFFF");
+  });
+
+  it("keeps the label white on every dark or coloured brand fill", () => {
+    expect(onBrandTextColor("#1F3A60")).toBe("#FFFFFF");
+    expect(onBrandTextColor("#0F3D2E")).toBe("#FFFFFF");
+    expect(onBrandTextColor("#FFD700")).toBe("#FFFFFF");
+  });
+
+  it("puts dark text on a light neutral fill", () => {
+    expect(onBrandTextColor("#FFFFFF")).toBe("#000000");
+    expect(onBrandTextColor("#EEEEEE")).toBe("#000000");
+  });
+
+  it("is the light-surface rule, so every brand surface agrees", () => {
+    for (const fill of ["#FE012D", "#1F3A60", "#FFFFFF", "#EEEEEE", "#FFD700"]) {
+      expect(onBrandTextColor(fill)).toBe(lightSurfaceTextColor(fill));
+    }
+  });
+
+  it("falls back to white text for a missing brand colour", () => {
+    expect(onBrandTextColor("")).toBe("#FFFFFF");
+    expect(onBrandTextColor(undefined)).toBe("#FFFFFF");
   });
 });
 

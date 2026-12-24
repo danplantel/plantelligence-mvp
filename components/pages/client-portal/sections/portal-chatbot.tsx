@@ -7,7 +7,7 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useVisualViewportBox } from "@/hooks/useVisualViewportBox";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowUp, MessageCircle, X } from "lucide-react";
-import { readableColor } from "polished";
+import { onBrandTextColor } from "@/lib/color-utils";
 import useSWR from "swr";
 
 import { useOptionalClientPortal } from "@/contexts/client-portal-context";
@@ -697,7 +697,7 @@ export function PortalChatbot({
               className="flex items-center justify-between gap-3 px-4 pb-3 pt-[calc(0.75rem_+_env(safe-area-inset-top,0px))]"
               style={{
                 backgroundColor: brandColor,
-                color: readableColor(brandColor),
+                color: onBrandTextColor(brandColor),
               }}
             >
               <div className="flex items-center gap-2">
@@ -716,7 +716,7 @@ export function PortalChatbot({
                   </p>
                   <p
                     className="truncate font-red-hat text-[12px] md:text-[11px]"
-                    style={{ color: readableColor(brandColor), opacity: 0.75 }}
+                    style={{ color: onBrandTextColor(brandColor), opacity: 0.75 }}
                   >
                     Ask about your plan
                   </p>
@@ -767,7 +767,7 @@ export function PortalChatbot({
                           isUser
                             ? {
                                 backgroundColor: brandColor,
-                                color: readableColor(brandColor),
+                                color: onBrandTextColor(brandColor),
                               }
                             : undefined
                         }
@@ -853,10 +853,10 @@ export function PortalChatbot({
                 type="submit"
                 disabled={!draft.trim() || typing}
                 aria-label="Send your question"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                 style={{
                   backgroundColor: secondaryColor,
-                  color: readableColor(secondaryColor),
+                  color: onBrandTextColor(secondaryColor),
                 }}
               >
                 <ArrowUp className="h-4 w-4" aria-hidden="true" />
@@ -889,7 +889,7 @@ export function PortalChatbot({
         // steps aside on a phone while the landing page's Ask field is focused, and
         // waits until the Mission Statement has been seen (the hero has its own Ask
         // bar). It stays out of the way while a modal owns the screen.
-        className={`fixed bottom-[calc(1.5rem_+_var(--portal-install-inset,0px))] z-[60] h-14 items-center justify-center gap-2 rounded-full text-white shadow-[0_10px_30px_rgba(15,23,42,0.28)] transition-transform hover:scale-105 print:hidden md:bottom-6 ${
+        className={`fixed bottom-[calc(1.5rem_+_var(--portal-install-inset,0px))] z-[60] h-14 items-center justify-center gap-2 rounded-full shadow-[0_10px_30px_rgba(15,23,42,0.28)] transition-transform hover:scale-105 print:hidden md:bottom-6 ${
           portalModalOpen
             ? "hidden"
             : open
@@ -903,7 +903,9 @@ export function PortalChatbot({
         style={{
           ...edgeStyle,
           backgroundColor: brandColor,
-          color: readableColor(brandColor),
+          // White on a dark or coloured brand fill (a red #FE012D included), dark only
+          // on a light neutral one — the same rule every brand button follows.
+          color: onBrandTextColor(brandColor),
           // Phone: measured from the visible bottom, so a toolbar that has
           // reappeared cannot park the pill behind itself. The install-prompt
           // inset the class adds is preserved.

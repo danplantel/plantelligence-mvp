@@ -34,6 +34,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { BenefitsCategory } from "@/types/new-client-wizard";
 import { formatUsDate } from "@/lib/date";
+import { onBrandTextColor } from "@/lib/color-utils";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -749,10 +750,23 @@ export function BenefitDocumentSection({
                             onClick={() => {
                               setLanguage(lang);
                             }}
+                            // The selected language wears the plan's primary colour with
+                            // the on-brand label (white on a coloured fill), the others
+                            // stay white with a brand-coloured label — like every other
+                            // button in the hub.
                             className={`rounded-full px-5 py-2 text-[16px] leading-tight font-red-hat font-semibold border ${isActive
-                              ? "bg-[#002B5B] text-white border-[#002B5B]"
-                              : "bg-white text-[#002B5B] border-[#D1D5DB]"
+                              ? ""
+                              : "bg-white border-[#D1D5DB]"
                               }`}
+                            style={
+                              isActive
+                                ? {
+                                    backgroundColor: brandColor,
+                                    borderColor: brandColor,
+                                    color: onBrandTextColor(brandColor),
+                                  }
+                                : { color: brandColor }
+                            }
                           >
                             {lang === "EN"
                               ? `ENGLISH (${languageCounts.EN})`
@@ -891,8 +905,11 @@ export function BenefitDocumentSection({
                       href={previewSrc}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex h-10 items-center justify-center rounded-md px-5 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-                      style={{ backgroundColor: brandColor }}
+                      className="inline-flex h-10 items-center justify-center rounded-md px-5 text-sm font-semibold transition-opacity hover:opacity-90"
+                      style={{
+                        backgroundColor: brandColor,
+                        color: onBrandTextColor(brandColor),
+                      }}
                     >
                       Open document
                     </a>
@@ -1265,19 +1282,23 @@ function SortableCard({
           <div className="mt-auto flex w-full gap-2 min-w-0">
             {!isEditing && (
               <Button
-                className="flex-1 flex items-center justify-center gap-2 text-xs font-semibold transition-all duration-200 hover:scale-105 min-w-0 overflow-hidden text-white"
-                // View/Document CTA uses the brand's primary color.
+                className="flex-1 flex items-center justify-center gap-2 text-xs font-semibold transition-all duration-200 hover:scale-105 min-w-0 overflow-hidden"
+                // View/Document CTA uses the brand's primary color, with the on-brand
+                // label (white on a coloured fill) rather than a hard-coded white.
                 style={{
                   backgroundColor: brandColor,
                   borderColor: brandColor,
+                  color: onBrandTextColor(brandColor),
                 }}
                 onMouseEnter={(e) => {
                   e.currentTarget.style.backgroundColor = accentColor;
                   e.currentTarget.style.borderColor = accentColor;
+                  e.currentTarget.style.color = onBrandTextColor(accentColor);
                 }}
                 onMouseLeave={(e) => {
                   e.currentTarget.style.backgroundColor = brandColor;
                   e.currentTarget.style.borderColor = brandColor;
+                  e.currentTarget.style.color = onBrandTextColor(brandColor);
                 }}
                 onClick={() => onPreview(doc)}
               >
@@ -1344,22 +1365,22 @@ function SortableCard({
             {isEditing && (
               <>
                 <Button
-                  className="flex-1 flex items-center justify-center gap-2 text-xs font-semibold transition-all duration-200 hover:scale-105 min-w-0 overflow-hidden text-white"
+                  className="flex-1 flex items-center justify-center gap-2 text-xs font-semibold transition-all duration-200 hover:scale-105 min-w-0 overflow-hidden"
                   style={{
                     backgroundColor: brandColor,
                     borderColor: brandColor,
-                    color: "#ffffff",
+                    color: onBrandTextColor(brandColor),
                     borderRadius: portalRadiusValue(),
                   }}
                   onMouseEnter={(e) => {
                     e.currentTarget.style.backgroundColor = accentColor;
                     e.currentTarget.style.borderColor = accentColor;
-                    e.currentTarget.style.color = "#ffffff";
+                    e.currentTarget.style.color = onBrandTextColor(accentColor);
                   }}
                   onMouseLeave={(e) => {
                     e.currentTarget.style.backgroundColor = brandColor;
                     e.currentTarget.style.borderColor = brandColor;
-                    e.currentTarget.style.color = "#ffffff";
+                    e.currentTarget.style.color = onBrandTextColor(brandColor);
                   }}
                   onClick={handleSave}
                   disabled={
@@ -1889,21 +1910,24 @@ export function DocsGrid({
               <div className="mt-auto flex w-full gap-2 min-w-0">
                 {!isEditing && (
                   <Button
-                    className="flex-1 flex items-center justify-center gap-2 text-[14px] leading-tight font-red-hat font-semibold tracking-wide transition-all duration-200 hover:scale-105 min-w-0 overflow-hidden text-white"
+                    className="flex-1 flex items-center justify-center gap-2 text-[14px] leading-tight font-red-hat font-semibold tracking-wide transition-all duration-200 hover:scale-105 min-w-0 overflow-hidden"
                     // View/Document CTA uses the brand's primary color.
                     // Its corners follow the typography theme, like the card's.
                     style={{
                       backgroundColor: brandColor,
                       borderColor: brandColor,
+                      color: onBrandTextColor(brandColor),
                       borderRadius: portalRadiusValue(),
                     }}
                     onMouseEnter={(e) => {
                       e.currentTarget.style.backgroundColor = accentColor;
                       e.currentTarget.style.borderColor = accentColor;
+                      e.currentTarget.style.color = onBrandTextColor(accentColor);
                     }}
                     onMouseLeave={(e) => {
                       e.currentTarget.style.backgroundColor = brandColor;
                       e.currentTarget.style.borderColor = brandColor;
+                      e.currentTarget.style.color = onBrandTextColor(brandColor);
                     }}
                     onClick={() => onPreview(doc)}
                   >
@@ -1959,22 +1983,22 @@ export function DocsGrid({
                 {isEditing ? (
                   <>
                     <Button
-                      className="flex-1 flex items-center justify-center gap-2 text-xs font-semibold transition-all duration-200 hover:scale-105 min-w-0 overflow-hidden text-white"
+                      className="flex-1 flex items-center justify-center gap-2 text-xs font-semibold transition-all duration-200 hover:scale-105 min-w-0 overflow-hidden"
                       style={{
                         backgroundColor: brandColor,
                         borderColor: brandColor,
-                        color: "#ffffff",
+                        color: onBrandTextColor(brandColor),
                         borderRadius: portalRadiusValue(),
                       }}
                       onMouseEnter={(e) => {
                         e.currentTarget.style.backgroundColor = accentColor;
                         e.currentTarget.style.borderColor = accentColor;
-                        e.currentTarget.style.color = "#ffffff";
+                        e.currentTarget.style.color = onBrandTextColor(accentColor);
                       }}
                       onMouseLeave={(e) => {
                         e.currentTarget.style.backgroundColor = brandColor;
                         e.currentTarget.style.borderColor = brandColor;
-                        e.currentTarget.style.color = "#ffffff";
+                        e.currentTarget.style.color = onBrandTextColor(brandColor);
                       }}
                       onClick={() => {
                         const title = editTitles.get(doc.id) || "";
@@ -2020,7 +2044,7 @@ export function DocsGrid({
                       onMouseEnter={(e) => {
                         e.currentTarget.style.backgroundColor = accentColor;
                         e.currentTarget.style.borderColor = accentColor;
-                        e.currentTarget.style.color = "#ffffff";
+                        e.currentTarget.style.color = onBrandTextColor(accentColor);
                       }}
                       onMouseLeave={(e) => {
                         e.currentTarget.style.backgroundColor = "transparent";

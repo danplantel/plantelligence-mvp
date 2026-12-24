@@ -118,6 +118,23 @@ describe("ActionHubPanel", () => {
     );
   });
 
+  it("labels the CTA white on a vivid brand colour, dark only on a light neutral one", () => {
+    const vivid = render(
+      <ActionHubPanel rows={[row()]} brandColor="#FE012D" ctaLabel="Update" />,
+    );
+    expect(
+      screen.getByRole("link", { name: /update/i }),
+    ).toHaveStyle({ backgroundColor: "#FE012D", color: "#FFFFFF" });
+    vivid.unmount();
+
+    render(
+      <ActionHubPanel rows={[row()]} brandColor="#FAFAF6" ctaLabel="Update" />,
+    );
+    expect(
+      screen.getByRole("link", { name: /update/i }),
+    ).toHaveStyle({ backgroundColor: "#FAFAF6", color: "#000000" });
+  });
+
   it("opens a mailto: row without a new tab", () => {
     render(
       <ActionHubPanel

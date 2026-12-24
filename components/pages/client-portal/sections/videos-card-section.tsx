@@ -24,6 +24,7 @@ import {
 } from "@/hooks/useWebinarHoverPreview";
 import { WebinarHoverPreviewLayer } from "@/components/webinars/webinar-hover-preview";
 import { cn } from "@/lib/utils";
+import { onBrandTextColor } from "@/lib/color-utils";
 import { portalRadiusValue } from "@/lib/typography-themes";
 import { PORTAL_MEETINGS_CHANGED } from "@/lib/portal-data-events";
 import { VideoCarousel } from "./video-carousel";
@@ -424,7 +425,8 @@ export function UpcomingWebinarCard({
         </div>
       </div>
 
-      {/* CTA footer */}
+      {/* CTA footer — the label takes the on-brand colour of the accent fill, so a
+          light accent gets a dark label and a coloured one white. */}
       <div className="px-6 pb-6 pt-0">
         {isPast ? (
           canReplay ? (
@@ -432,8 +434,11 @@ export function UpcomingWebinarCard({
               href={replayHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex w-full items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold uppercase tracking-wide text-white rounded-lg transition-opacity hover:opacity-90"
-              style={{ backgroundColor: accentColor }}
+              className="flex w-full items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold uppercase tracking-wide rounded-lg transition-opacity hover:opacity-90"
+              style={{
+                backgroundColor: accentColor,
+                color: onBrandTextColor(accentColor),
+              }}
             >
               <Clock className="w-4 h-4" />
               Watch replay
@@ -446,8 +451,11 @@ export function UpcomingWebinarCard({
             href={registerHref}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex w-full items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold uppercase tracking-wide text-white rounded-lg transition-opacity hover:opacity-90"
-            style={{ backgroundColor: accentColor }}
+            className="flex w-full items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold uppercase tracking-wide rounded-lg transition-opacity hover:opacity-90"
+            style={{
+              backgroundColor: accentColor,
+              color: onBrandTextColor(accentColor),
+            }}
           >
             <ArrowUpRight className="w-4 h-4" />
             Register for this Session
@@ -455,8 +463,11 @@ export function UpcomingWebinarCard({
         ) : (
           <button
             disabled
-            className="flex w-full items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold uppercase tracking-wide text-white rounded-lg opacity-50 cursor-not-allowed"
-            style={{ backgroundColor: accentColor }}
+            className="flex w-full items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold uppercase tracking-wide rounded-lg opacity-50 cursor-not-allowed"
+            style={{
+              backgroundColor: accentColor,
+              color: onBrandTextColor(accentColor),
+            }}
           >
             <ArrowUpRight className="w-4 h-4" />
             Register for this Session

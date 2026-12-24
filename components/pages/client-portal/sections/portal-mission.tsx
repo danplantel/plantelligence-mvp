@@ -3,7 +3,7 @@
 import { motion } from "framer-motion";
 import { useEffect, useRef, useState, KeyboardEvent } from "react";
 import { Pencil } from "lucide-react";
-import { readableColor } from "polished";
+import { onBrandTextColor } from "@/lib/color-utils";
 import { BrandingImage } from "@/components/ui/branding-image";
 import { PortalSectionEditButton } from "@/components/portal-editing/portal-section-edit-button";
 import { PORTAL_SECTION_IDS } from "@/lib/portal-editor-sections";
@@ -245,7 +245,7 @@ export function PortalMission({
               className="w-full sm:w-auto sm:self-start px-5 sm:px-6 py-2.5 sm:py-3 text-xs sm:text-sm md:text-base uppercase font-semibold rounded-md transition-colors duration-200 hover:opacity-90"
               style={{
                 backgroundColor: brandColor,
-                color: readableColor(brandColor),
+                color: onBrandTextColor(brandColor),
                 borderRadius: portalRadiusValue(),
               }}
               aria-label="Explore your benefits"

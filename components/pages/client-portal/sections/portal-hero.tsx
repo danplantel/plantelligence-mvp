@@ -25,7 +25,7 @@ import { useBrandingImageUrl } from "@/hooks/useBrandingImageUrl";
 import { isR2BrandingKey } from "@/lib/branding-image-url";
 import { PORTAL_SECTION_IDS } from "@/lib/portal-editor-sections";
 import { portalRadiusValue } from "@/lib/typography-themes";
-import { readableColor } from "polished";
+import { onBrandTextColor } from "@/lib/color-utils";
 
 interface PortalHeroProps {
   companyData?: {
@@ -833,7 +833,7 @@ export function PortalHero({
                   className="h-9 shrink-0 rounded-lg px-5 text-sm font-semibold shadow-none"
                   style={{
                     backgroundColor: brandColor,
-                    color: readableColor(brandColor),
+                    color: onBrandTextColor(brandColor),
                     borderRadius: portalRadiusValue(),
                   }}
                 >

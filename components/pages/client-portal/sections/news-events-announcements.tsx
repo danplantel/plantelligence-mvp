@@ -4,6 +4,7 @@ import Image from "next/image";
 import { Button } from "@/components/ui/button";
 import { ArrowRight } from "lucide-react";
 import { motion } from "framer-motion";
+import { onBrandTextColor } from "@/lib/color-utils";
 
 export interface Announcement {
   id: string;
@@ -132,7 +133,7 @@ export function NewsEventsAnnouncements({
                       className="px-6 py-5 text-sm font-red-hat font-semibold uppercase tracking-wide transition-all duration-300 hover:opacity-90 hover:scale-105"
                       style={{
                         backgroundColor: secondaryColor,
-                        color: "white",
+                        color: onBrandTextColor(secondaryColor),
                       }}
                     >
                       <a href={announcement.link}>

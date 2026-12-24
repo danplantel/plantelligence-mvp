@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { ChevronDown, Phone, Mail } from "lucide-react";
-import { readableColor } from "polished";
+import { onBrandTextColor } from "@/lib/color-utils";
 import { Headshot } from "@/components/ui/headshot";
 import { portalRadiusValue } from "@/lib/typography-themes";
 
@@ -125,7 +125,7 @@ function FAQAccordionGroup({
               className="w-full px-5 py-4 text-left flex items-center justify-between gap-4 bg-white hover:bg-gray-50/50 transition-colors duration-200"
               style={{
                 backgroundColor: brandColor,
-                color: readableColor(brandColor),
+                color: onBrandTextColor(brandColor),
               }}
             >
               <span
@@ -133,7 +133,7 @@ function FAQAccordionGroup({
                 // answer is what the reader came for.
                 className="text-[13px] uppercase font-red-hat font-semibold leading-snug tracking-[0.02em] transition-colors duration-200 sm:text-sm"
                 style={{
-                  color: readableColor(brandColor),
+                  color: onBrandTextColor(brandColor),
                 }}
               >
                 {item.question}
@@ -141,7 +141,7 @@ function FAQAccordionGroup({
               <ChevronDown
                 className="h-5 w-5 flex-shrink-0 transition-all duration-300"
                 style={{
-                  color: readableColor(brandColor),
+                  color: onBrandTextColor(brandColor),
                   transform: isOpen ? "rotate(180deg)" : "rotate(0deg)",
                 }}
               />

@@ -12,7 +12,8 @@ import {
   User,
   X,
 } from "lucide-react";
-import { mix, readableColor } from "polished";
+import { mix } from "polished";
+import { onBrandTextColor } from "@/lib/color-utils";
 import {
   HAVE_QUESTIONS_SECTION_ID,
   QUICK_ANSWERS_SECTION_ID,
@@ -74,7 +75,7 @@ import type {
  *
  * COLOUR: the handoff calls the reference look a "navy accordion", but navy is only
  * what that demo's brand happens to be. Every surface here is driven by the plan's own
- * tokens — a question bar is `brandColor` filled with `readableColor(brandColor)` on
+ * tokens — a question bar is `brandColor` filled with `onBrandTextColor(brandColor)` on
  * top, exactly like `components/faq-section.tsx`, and `secondaryColor` is used only
  * for the Action Hub note. Nothing is hard-coded.
  *
@@ -530,7 +531,7 @@ function TopicAnswer({
             className="inline-flex min-h-10 items-center justify-center px-5 py-2 text-xs font-semibold uppercase tracking-[0.1em] transition-opacity hover:opacity-90"
             style={{
               backgroundColor: brandColor,
-              color: readableColor(brandColor),
+              color: onBrandTextColor(brandColor),
               borderRadius: portalRadiusValue(),
             }}
           >
@@ -867,7 +868,7 @@ export function QuickAnswersSection({
         className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors duration-200 sm:px-5"
         style={{
           backgroundColor: isOpen ? brandColor : "#ffffff",
-          color: isOpen ? readableColor(brandColor) : brandColor,
+          color: isOpen ? onBrandTextColor(brandColor) : brandColor,
         }}
       >
         <span className="flex min-w-0 flex-wrap items-center gap-2">
@@ -884,7 +885,7 @@ export function QuickAnswersSection({
                 backgroundColor: isOpen
                   ? "rgba(255,255,255,0.18)"
                   : mix(0.9, "#ffffff", brandColor),
-                color: isOpen ? readableColor(brandColor) : brandColor,
+                color: isOpen ? onBrandTextColor(brandColor) : brandColor,
               }}
             >
               {chip}
@@ -1166,7 +1167,7 @@ export function QuickAnswersSection({
                         backgroundColor: collapsed ? "#ffffff" : brandColor,
                         color: collapsed
                           ? brandColor
-                          : readableColor(brandColor),
+                          : onBrandTextColor(brandColor),
                       }}
                     >
                       <span className="min-w-0 flex-1 truncate">
@@ -1282,7 +1283,7 @@ export function QuickAnswersSection({
               className="flex items-center gap-3 px-4 py-3"
               style={{
                 backgroundColor: brandColor,
-                color: readableColor(brandColor),
+                color: onBrandTextColor(brandColor),
               }}
             >
               <button
@@ -1335,7 +1336,7 @@ export function QuickAnswersSection({
                     className="inline-flex min-h-11 w-full items-center justify-center truncate whitespace-nowrap px-4 text-xs font-semibold uppercase tracking-[0.1em] transition-opacity hover:opacity-90"
                     style={{
                       backgroundColor: brandColor,
-                      color: readableColor(brandColor),
+                      color: onBrandTextColor(brandColor),
                       borderRadius: portalRadiusValue(),
                     }}
                   >

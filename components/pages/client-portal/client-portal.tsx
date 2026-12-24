@@ -13,7 +13,7 @@ import {
 import { LifeEventsSection } from "./sections/life-events-section";
 import { motion } from "framer-motion";
 import { ChevronRight } from "lucide-react";
-import { readableColor } from "polished";
+import { onBrandTextColor } from "@/lib/color-utils";
 import { KeyContact } from "@/types/new-client-wizard";
 import { resolveFooterBackgroundColor } from "@/lib/portal-footer-color";
 import { portalRadiusValue } from "@/lib/typography-themes";
@@ -167,7 +167,7 @@ function SomethingChanged({
               style={{
                 backgroundColor: brandColor,
                 borderColor: brandColor,
-                color: readableColor(brandColor),
+                color: onBrandTextColor(brandColor),
                 borderRadius: portalRadiusValue(1.5),
               }}
             >

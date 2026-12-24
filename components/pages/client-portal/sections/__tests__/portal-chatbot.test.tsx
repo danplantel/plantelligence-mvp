@@ -451,6 +451,29 @@ describe("PortalChatbot", () => {
     ).toHaveStyle({ backgroundColor: "#123456" });
   });
 
+  it("keeps the button's label white on a vivid brand colour", () => {
+    // A red brand (#FE012D) used to label this button in BLACK, because polished's
+    // `readableColor` maximizes contrast. A coloured brand fill keeps white text —
+    // the same rule as every other brand-filled button in the portal.
+    mocks.clientData = { ...BASE_CLIENT, brandColor: "#FE012D" };
+    render(<PortalChatbot />);
+
+    expect(
+      screen.getByRole("button", { name: "Ask a question" }),
+    ).toHaveStyle({ backgroundColor: "#FE012D", color: "#FFFFFF" });
+    mocks.clientData = { ...BASE_CLIENT };
+  });
+
+  it("puts dark text on the button only for a light neutral brand colour", () => {
+    mocks.clientData = { ...BASE_CLIENT, brandColor: "#FAFAF6" };
+    render(<PortalChatbot />);
+
+    expect(
+      screen.getByRole("button", { name: "Ask a question" }),
+    ).toHaveStyle({ backgroundColor: "#FAFAF6", color: "#000000" });
+    mocks.clientData = { ...BASE_CLIENT };
+  });
+
   it("falls back to the portal defaults outside a plan context", () => {
     mocks.clientData = undefined;
     render(<PortalChatbot />);

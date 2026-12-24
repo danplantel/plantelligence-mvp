@@ -428,3 +428,22 @@ export function lightSurfaceTextColor(background: string): "#FFFFFF" | "#000000"
     lightness >= 0.9 || (lightness >= 0.8 && saturation <= 0.25);
   return isLight ? "#000000" : "#FFFFFF";
 }
+
+/**
+ * The label/icon colour for something painted ON a brand colour — a filled button, a
+ * chip, the chat header, a card's CTA.
+ *
+ * Same rule as `lightSurfaceTextColor` (their own words: a LIGHT background takes dark
+ * text, every dark or COLOURED background keeps white), so every brand-filled button on
+ * the portal agrees with every other one.
+ *
+ * `polished`'s `readableColor` must NOT be used for this. It maximizes contrast, so a
+ * vivid brand red (#FE012D) or a hot pink resolves to BLACK — legible by the numbers, but
+ * a red brand button labelled in black next to the same button labelled in white reads as
+ * broken chrome.
+ */
+export function onBrandTextColor(
+  background: string | null | undefined,
+): "#FFFFFF" | "#000000" {
+  return lightSurfaceTextColor((background || "").trim());
+}

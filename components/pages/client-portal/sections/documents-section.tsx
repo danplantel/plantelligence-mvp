@@ -9,6 +9,7 @@ import { DocumentPreviewModal } from "@/components/ui/document-preview-modal";
 import { DocumentsUploadSection } from "@/components/wizard/new-client-steps/sections/documents-upload-section";
 import { Document as WizardDocument } from "@/types/new-client-wizard";
 import { isCategoryVisibleInPortal } from "@/lib/portal-category-visibility";
+import { onBrandTextColor } from "@/lib/color-utils";
 import {
   compareDocumentCategoriesHubOrder,
   resolvePersistedDocumentCategory,
@@ -760,7 +761,7 @@ export function DocumentsSection({
                     className="flex items-center gap-2"
                     style={{
                       background: brandColor || "#002B5B",
-                      color: "white",
+                      color: onBrandTextColor(brandColor || "#002B5B"),
                     }}
                   >
                     <Plus className="w-4 h-4" />
@@ -784,7 +785,7 @@ export function DocumentsSection({
                         className="flex items-center gap-2"
                         style={{
                           background: brandColor || "#002B5B",
-                          color: "white",
+                          color: onBrandTextColor(brandColor || "#002B5B"),
                         }}
                       >
                         {isSavingDocuments ? "Saving..." : "Save Documents"}
