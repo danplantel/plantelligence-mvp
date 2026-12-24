@@ -907,6 +907,11 @@ export default function MeetingsPage() {
    * labelled with the name the advisor gave it, never a generic "Custom
    * Benefit". That option is stored the way the rest of the app reads a custom
    * category (`benefitsCategory: "Other"` + `customBenefitsCategory: <name>`).
+   *
+   * The generic "Other" checkbox opens a name field of its own (see the dialog),
+   * which writes the same `customBenefitsCategory` — so when a meeting names its
+   * Custom benefit, that option is the one shown; a name typed for "Other" never
+   * grows an extra option.
    */
   const benefitsCategoryOptions = useMemo(() => {
     const options: {
@@ -919,12 +924,9 @@ export default function MeetingsPage() {
       { key: "retirement", label: "Retirement", category: "Retirement" },
       { key: "group-health", label: "Group Health", category: "Group Health" },
       { key: "group-life", label: "Group Life", category: "Group Life" },
-      { key: "other", label: "Other", category: "Other" },
     ];
-    // A meeting already naming its Custom benefit keeps the option on screen even
-    // before the plan's rows arrive (or after the benefit has been renamed).
-    const customLabel =
-      customBenefitName || formData.customBenefitsCategory.trim();
+    // The plan's own Custom benefit, under the name the advisor gave it.
+    const customLabel = customBenefitName.trim();
     if (customLabel) {
       options.push({
         key: "custom-benefit",
@@ -933,19 +935,28 @@ export default function MeetingsPage() {
         customName: customLabel,
       });
     }
+    // "Other" is the catch-all, so it sits LAST — after the plan's own Custom
+    // benefit — and its name field appears beneath the row.
+    options.push({ key: "other", label: "Other", category: "Other" });
     return options;
-  }, [customBenefitName, formData.customBenefitsCategory]);
+  }, [customBenefitName]);
 
-  /** Is this category option the ticked one? "Other" and the Custom benefit share
-   *  the stored "Other" value, so the custom name is what tells them apart. */
-  const isBenefitsCategoryChecked = (category: string, customName?: string) =>
-    customName
-      ? formData.benefitsCategory === "Other" &&
-        !!formData.customBenefitsCategory.trim()
-      : formData.benefitsCategory === category &&
-        !(
-          category === "Other" && !!formData.customBenefitsCategory.trim()
-        );
+  /**
+   * Is this category option the ticked one?
+   *
+   * "Other" and the plan's Custom benefit share the stored
+   * `benefitsCategory: "Other"`, so the custom name tells them apart: a name
+   * equal to the plan's Custom benefit is that option; anything else — a blank
+   * or a name typed for "Other" — is the generic "Other".
+   */
+  const isBenefitsCategoryChecked = (category: string, customName?: string) => {
+    if (formData.benefitsCategory !== category) return false;
+    if (category !== "Other") return true;
+    const custom = formData.customBenefitsCategory.trim();
+    if (customName) return custom === customName;
+    const planCustom = customBenefitName.trim();
+    return !planCustom || custom !== planCustom;
+  };
 
   const toggleBenefitsCategory = (category: string, customName?: string) => {
     // One category at a time: ticking another takes over. Ticking the chosen one
@@ -2059,6 +2070,21 @@ export default function MeetingsPage() {
                   </label>
                 ))}
               </div>
+              {/* Ticking "Other" lets the advisor name it. The name is stored in
+                  `customBenefitsCategory`, so the meeting card reads it in place
+                  of the bare word "Other". */}
+              {isBenefitsCategoryChecked("Other") && (
+                <Input
+                  id="meeting-benefits-category-other-name"
+                  aria-label="Other benefit category name"
+                  placeholder="Name this benefit category"
+                  value={formData.customBenefitsCategory}
+                  onChange={(e) =>
+                    handleInputChange("customBenefitsCategory", e.target.value)
+                  }
+                  className="max-w-sm"
+                />
+              )}
             </div>
 
             {/* Pinned to the bottom of the scrolling dialog: the form is long

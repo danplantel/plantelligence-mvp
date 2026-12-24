@@ -1903,6 +1903,14 @@ describe("Schedule meeting dialog", () => {
       name: "Mindfulness Program",
     });
 
+    // "Other" is the catch-all and sits at the end of the row — after the plan's
+    // own Custom benefit.
+    const otherBox = screen.getByRole("checkbox", { name: "Other" });
+    expect(
+      custom.compareDocumentPosition(otherBox) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
     await user.click(custom);
     expect(custom).toHaveAttribute("aria-checked", "true");
     await user.click(screen.getByRole("button", { name: "Schedule Meeting" }));
@@ -1912,6 +1920,51 @@ describe("Schedule meeting dialog", () => {
     expect(JSON.parse(init.body)).toMatchObject({
       benefitsCategory: "Other",
       customBenefitsCategory: "Mindfulness Program",
+    });
+  });
+
+  it("lets the advisor name Other once its checkbox is ticked", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Open Enrollment Session");
+
+    await fillRequiredVirtualMeeting(user);
+
+    // No name field until Other is chosen.
+    expect(
+      screen.queryByRole("textbox", { name: /Other benefit category name/i }),
+    ).not.toBeInTheDocument();
+
+    const other = screen.getByRole("checkbox", { name: "Other" });
+    await user.click(other);
+    expect(other).toHaveAttribute("aria-checked", "true");
+
+    // The field appears under the checkboxes, and typing keeps Other ticked.
+    const name = screen.getByRole("textbox", {
+      name: /Other benefit category name/i,
+    });
+    await user.type(name, "Wellness Stipend");
+    expect(other).toHaveAttribute("aria-checked", "true");
+
+    // Choosing another category takes the field (and its name) away.
+    await user.click(screen.getByRole("checkbox", { name: "Retirement" }));
+    expect(
+      screen.queryByRole("textbox", { name: /Other benefit category name/i }),
+    ).not.toBeInTheDocument();
+
+    // Back to Other, name it, and the submission carries the custom name.
+    await user.click(screen.getByRole("checkbox", { name: "Other" }));
+    await user.type(
+      screen.getByRole("textbox", { name: /Other benefit category name/i }),
+      "Wellness Stipend",
+    );
+    await user.click(screen.getByRole("button", { name: "Schedule Meeting" }));
+
+    await waitFor(() => expect(postCalls()).toHaveLength(1));
+    const [, init] = postCalls()[0];
+    expect(JSON.parse(init.body)).toMatchObject({
+      benefitsCategory: "Other",
+      customBenefitsCategory: "Wellness Stipend",
     });
   });
 
