@@ -36,6 +36,7 @@ import {
   blankBenefitScopedStep1Fields,
   draftTargetsBenefit,
   forgetDraftBenefit,
+  isSameBenefitCategory,
   purgeDraftBenefit,
 } from "@/lib/benefit-draft";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -315,11 +316,21 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
               current.benefitLogoEditedCategories ?? []
             ).filter((c) => !isThisCategory(c)),
           };
+      // A (re)entry is a fresh load, so let the baseline follow load-time writes again —
+      // and take it from the LIVE store after the seed, not from the render that scheduled
+      // this effect. Step 1 mounts with the plan and its Benefit rows already cached, so
+      // its pre-fill can write before the page's passive effects flush; a baseline taken
+      // from the stale render then disagreed with the store and the page reported
+      // "Saving automatically…" → "All changes saved" the moment it opened.
+      absorbingSeedsRef.current = true;
       useBenefitsWizardStore.getState().saveStepData(1, {
         ...seed,
         planId,
         benefitCategory: category,
       });
+      setSavedSignature(
+        benefitsDraftSignature(useBenefitsWizardStore.getState().stepData),
+      );
       persistPlanSelection("benefits", planId);
       setIsHydrated(true);
     })();
@@ -571,8 +582,16 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
   const [savedSignature, setSavedSignature] = useState<string | null>(null);
   useEffect(() => {
     if (!isHydrated || savedSignature !== null) return;
-    setSavedSignature(draftSignature);
-  }, [isHydrated, savedSignature, draftSignature]);
+    // Read the LIVE draft rather than this render's `draftSignature`: a step's load-time
+    // write can land between the render that hydrated the page and this effect, and its
+    // subscriber had no baseline to follow yet. Seeding the baseline from the stale render
+    // left the page dirty the instant it opened.
+    setSavedSignature((current) =>
+      current !== null
+        ? current
+        : benefitsDraftSignature(useBenefitsWizardStore.getState().stepData),
+    );
+  }, [isHydrated, savedSignature]);
 
   /**
    * Let the baseline follow the loading writes until the advisor does something.
@@ -642,6 +661,20 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
       : headerCtaNeedsScheduleDetails
         ? "Add the Portal Header Booking Link and Button Label to save"
         : null;
+  /**
+   * Is the page still loading the benefit it is about to show?
+   *
+   * Until hydration AND Step 1's pre-fill for this category have landed, a "hold" says
+   * nothing about the advisor's work: an empty draft has no Glance Card and no Portal
+   * Header fields, and the saved values arrive a beat later. Reporting the hold in that
+   * window flashed its warning on arrival — and, the instant the pre-fill cleared it, an
+   * "All changes saved" confirmation for a save nobody made. So the toast stays quiet
+   * while the draft is loading.
+   */
+  const prefillSettled = (
+    stepDataAll?.step1?.benefitFieldsLoadedCategories ?? []
+  ).some((c) => isSameBenefitCategory(c, category));
+  const draftLoading = !isHydrated || !prefillSettled;
 
   /** The advisor is looking at the Preview tab — and its Editing Panel. */
   const onPreviewTab = activeTab === "preview";
@@ -719,7 +752,7 @@ export function BenefitEditPage({ planId, category }: BenefitEditPageProps) {
     label: string;
     title?: string;
     action?: { label: string; onClick: () => void };
-  } = autosavePauseReason
+  } = autosavePauseReason && !draftLoading
     ? {
         status: "paused",
         label: autosavePauseReason,

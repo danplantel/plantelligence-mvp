@@ -55,6 +55,9 @@ const mocks = vi.hoisted(() => {
           planId: "plan-1",
           benefitCategory: "Retirement",
           benefitTitle: "Retirement Plan Benefits",
+          // Step 1's pre-fill has already adopted this category's Benefit row, so its
+          // Glance Card / Portal Header fields are settled and only a real hold shows.
+          benefitFieldsLoadedCategories: ["Retirement"],
           // The Landing Page Card is required, so the base draft carries it.
           landingCardImage: { url: "https://cdn.test/landing.png" },
           landingCardBody: "A short landing card body.",
@@ -330,6 +333,57 @@ describe("BenefitEditPage hydration and chrome", () => {
     expect(mocks.state.saveStepData).toHaveBeenCalledWith(
       1,
       expect.objectContaining({ benefitTitle: "My custom headline" }),
+    );
+  });
+
+  it("stays quiet on arrival until the category's pre-fill has landed", async () => {
+    // A draft whose category has not been pre-filled yet — the page has just opened, so
+    // the Glance Card is still blank. That hold is transient, and resolving it is not a
+    // save: neither toast may appear before the advisor changes something.
+    mocks.state.stepData.step1.benefitFieldsLoadedCategories = [];
+
+    await renderReady();
+
+    expect(mocks.toastWarning).not.toHaveBeenCalled();
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+
+    // Step 1's pre-fill arrives with the row's Glance Card and marks the category loaded.
+    act(() => {
+      mocks.writeStep(1, {
+        ...mocks.state.stepData.step1,
+        landingCardImage: { url: "https://cdn.test/landing.png" },
+        landingCardBody: "A short landing card body.",
+        benefitFieldsLoadedCategories: ["Retirement"],
+      });
+    });
+
+    expect(mocks.toastWarning).not.toHaveBeenCalled();
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    expect(mocks.saveBenefit).not.toHaveBeenCalled();
+  });
+
+  it("shows the Glance Card hold once the category has loaded and it is still missing", async () => {
+    mocks.state.stepData.step1.benefitFieldsLoadedCategories = [];
+    mocks.state.stepData.step1.landingCardBody = "";
+
+    await renderReady();
+
+    // Still loading: the blank body is the draft not having arrived yet.
+    expect(mocks.toastWarning).not.toHaveBeenCalled();
+
+    // The pre-fill lands and the Glance Card is genuinely missing, so the hold shows.
+    act(() => {
+      mocks.writeStep(1, {
+        ...mocks.state.stepData.step1,
+        benefitFieldsLoadedCategories: ["Retirement"],
+      });
+    });
+
+    await waitFor(() =>
+      expect(mocks.toastWarning).toHaveBeenCalledWith(
+        "Add your Glance Card image and body text to save",
+        expect.objectContaining({ duration: Infinity }),
+      ),
     );
   });
 
