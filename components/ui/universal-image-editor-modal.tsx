@@ -2878,10 +2878,11 @@ export function UniversalImageEditorModal({
       if (precomputed) {
         result = precomputed;
       } else if (isAiRemovalAvailable()) {
-        // The model first: it handles what a colour key cannot — a gradient, a shadow,
-        // a scene behind the mark. The colour pipeline is the fallback rather than the
-        // default, and when it takes over the card says so instead of quietly
-        // delivering a different result than the button promises.
+        // `removeBackgroundWithAi` keys a flat backdrop locally and only asks the model
+        // when there is none to key — a gradient, a shadow, a scene behind the mark. The
+        // colour pipeline is still the fallback if even that fails, and when it takes
+        // over the card says so instead of quietly delivering a different result than
+        // the button promises.
         try {
           result = await removeBackgroundWithAi(originalImageSrc);
           usedAi = true;

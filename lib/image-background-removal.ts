@@ -4,10 +4,16 @@
  * Browser-only — no server (Node) imports. Same rule as
  * [`lib/image-editor-crop.ts`](lib/image-editor-crop.ts:1).
  *
- * Pipeline: detect the backdrop colour from the image border, flood-fill it away
- * inward from the border (connectivity-scoped, so enclosed artwork pixels of the
- * same colour survive), soften the anti-aliased rim, then trim the transparent
- * margins.
+ * Pipeline: detect the backdrop colour from the image border, clear every pixel of
+ * that colour, solve the anti-aliased rim, then trim the transparent margins.
+ *
+ * The colour key is global, not connectivity-scoped: a pixel that matches the
+ * backdrop colour is background whether it touches the border or sits enclosed
+ * inside the artwork. That is what removes the counters of a wordmark's letters and
+ * the negative space inside a mark — the places where "it didn't remove all of the
+ * background" is actually noticed. The cost is that artwork drawn in the very same
+ * colour as its backdrop goes with it, which is what the `artworkRisk` warning is
+ * for, and why the editor keeps the original one press of Reset away.
  *
  * Nothing in here is invoked automatically. The caller runs
  * `removeImageBackground()` from an explicit button press — the editor must never
@@ -346,117 +352,58 @@ export function detectBorderColor(imageData: ImageData): BorderDetection {
 }
 
 /**
- * Flood-fill the backdrop away, seeded from the image border.
+ * Clear every pixel that matches the backdrop colour — the background, wherever it is.
  *
- * Connectivity scoping is the critical detail: a global colour key would erase
- * every pixel matching the backdrop colour, punching holes in white text inside
- * a coloured badge or a white highlight inside a mark. Growing the region from
- * the border instead means expansion stops at the artwork and every enclosed
- * region survives, no matter what colour it is.
+ * Deliberately a global colour key rather than a border-seeded flood fill. A fill only
+ * reaches matching pixels connected to the edge through matching pixels, which leaves
+ * the enclosed ones behind: the counters inside the A and O of a wordmark, the white
+ * negative space inside a mark. Those are exactly what people see when they say the
+ * background "wasn't all removed", and no amount of model assistance fixes them (the
+ * model reads a letter's counter as part of the letter). So anything within the
+ * tolerance of the backdrop colour goes, connected or not.
+ *
+ * What is *not* touched: pixels that are blends of artwork and backdrop. Those are not
+ * the backdrop colour, and the matte pass that runs next is what resolves them into a
+ * real anti-aliased edge.
+ *
+ * `clearedOut`, when given, receives the map — one byte per pixel, 1 where the pixel was
+ * cleared. It must arrive zeroed; pass a fresh array.
  *
  * Returns the number of pixels cleared.
  */
-export function floodFillBackground(
+export function clearBackdropColour(
   imageData: ImageData,
   colour: [number, number, number],
   maxDistance: number,
+  clearedOut?: Uint8Array,
 ): number {
   const { data, width, height } = imageData;
   const total = width * height;
   const maxDistanceSq = maxDistance * maxDistance;
 
-  // Only cleared pixels are marked, so the mask doubles as the visited set.
-  const cleared = new Uint8Array(total);
-
-  const matches = (x: number, y: number): boolean => {
-    const idx = y * width + x;
-    if (cleared[idx]) return false;
-    const o = idx * 4;
-    // Already-transparent pixels are not backdrop; leave them alone and do not
-    // count them as removals.
-    if (data[o + 3] < ALPHA_OPAQUE_MIN) return false;
-    return (
-      squaredDistance(data[o], data[o + 1], data[o + 2], colour) <= maxDistanceSq
-    );
-  };
-
-  // Seed from every border pixel that convinced us the border is uniform.
-  const seedDistance = Math.max(maxDistance, DETECT_DISTANCE);
-  const seedDistanceSq = seedDistance * seedDistance;
-  const isSeed = (x: number, y: number): boolean => {
-    const idx = y * width + x;
-    if (cleared[idx]) return false;
-    const o = idx * 4;
-    if (data[o + 3] < ALPHA_OPAQUE_MIN) return false;
-    return (
-      squaredDistance(data[o], data[o + 1], data[o + 2], colour) <= seedDistanceSq
-    );
-  };
-
-  // Span-based fill: the stack holds one seed per contiguous run, so memory
-  // stays bounded even on very large sources.
-  const stack: number[] = [];
-  const pushSeed = (x: number, y: number) => {
-    if (isSeed(x, y)) stack.push(x, y);
-  };
-
-  for (let x = 0; x < width; x++) {
-    pushSeed(x, 0);
-    pushSeed(x, height - 1);
-  }
-  for (let y = 0; y < height; y++) {
-    pushSeed(0, y);
-    pushSeed(width - 1, y);
-  }
-
   let removed = 0;
-
-  while (stack.length) {
-    const y = stack.pop()!;
-    const x = stack.pop()!;
-    if (!matches(x, y)) continue;
-
-    // Expand the run left and right from the seed.
-    let left = x;
-    while (left > 0 && matches(left - 1, y)) left--;
-    let right = x;
-    while (right < width - 1 && matches(right + 1, y)) right++;
-
-    const rowOffset = y * width;
-    for (let i = left; i <= right; i++) {
-      const idx = rowOffset + i;
-      if (cleared[idx]) continue;
-      cleared[idx] = 1;
-      data[idx * 4 + 3] = 0;
-      removed++;
+  for (let index = 0; index < total; index++) {
+    const o = index * 4;
+    // Already-transparent pixels are not backdrop; leave them alone and do not count
+    // them as removals.
+    if (data[o + 3] < ALPHA_OPAQUE_MIN) continue;
+    if (
+      squaredDistance(data[o], data[o + 1], data[o + 2], colour) > maxDistanceSq
+    ) {
+      continue;
     }
-
-    // Seed the runs that touch this span on the rows above and below.
-    for (const neighbourY of [y - 1, y + 1]) {
-      if (neighbourY < 0 || neighbourY >= height) continue;
-      let insideRun = false;
-      for (let i = left; i <= right; i++) {
-        if (matches(i, neighbourY)) {
-          if (!insideRun) {
-            stack.push(i, neighbourY);
-            insideRun = true;
-          }
-        } else {
-          insideRun = false;
-        }
-      }
-    }
-
-    if (removed === total) break;
+    data[o + 3] = 0;
+    if (clearedOut) clearedOut[index] = 1;
+    removed++;
   }
 
   return removed;
 }
 
 /**
- * Fade the anti-aliased rim the flood fill leaves behind.
+ * Fade the anti-aliased rim the colour key leaves behind.
  *
- * A hard fill leaves a ring of half-backdrop pixels that reads as a grey halo on
+ * A hard key leaves a ring of half-backdrop pixels that reads as a grey halo on
  * a white backdrop. For each cleared pixel with an opaque neighbour at distance
  * `d` from the backdrop colour:
  *
@@ -504,7 +451,7 @@ export function softenEdges(
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const o = (y * width + x) * 4;
-      // Only pixels the fill cleared are candidates for a softened rim.
+      // Only pixels the key cleared are candidates for a softened rim.
       if (data[o + 3] >= ALPHA_OPAQUE_MIN) continue;
 
       if (x > 0) inspect(y * width + (x - 1));
@@ -514,7 +461,7 @@ export function softenEdges(
     }
   }
 
-  // Applied after the scan so the ramp is derived from the state the fill left
+  // Applied after the scan so the ramp is derived from the state the key left
   // behind rather than from partially-updated pixels.
   for (const idx of toClear) {
     data[idx * 4 + 3] = 0;
@@ -542,7 +489,7 @@ export function softenEdges(
 /**
  * Solve the boundary ring as a real alpha matte.
  *
- * A fill can only clear what *is* the backdrop colour. What it leaves behind is the
+ * A colour key can only clear what *is* the backdrop colour. What it leaves behind is the
  * ring of pixels where artwork and backdrop are blended, and those blends can be
  * arbitrary — a 50/50 mix of dark navy and white sits ~180 from white, and even a
  * 95 %-artwork mix stays ~330 away — so colour distance cannot classify them, and
@@ -564,11 +511,12 @@ export function softenEdges(
  * Left alone, a heavily blended pixel keeps alpha 255 and a colour washed toward the
  * backdrop, and that is the "some of the background is still there" ring.
  *
- * Only opaque pixels touching transparency are touched, so enclosed regions (white
- * text inside a badge) and every interior pixel are untouched. Where no interior
- * reference exists — a 1 px wireframe, or artwork whose colour *is* the backdrop
- * colour — the pixel is left exactly as it was rather than guessed at; the
- * artwork-risk warning covers the latter.
+ * Only opaque pixels touching transparency are touched, and only those whose colour is
+ * a blend someone can be solved for; the key has already decided what the backdrop is,
+ * so nothing here ever clears a pixel the colour key kept. Where no interior reference
+ * exists — a 1 px wireframe, or artwork whose colour *is* the backdrop colour — the
+ * pixel is left exactly as it was rather than guessed at; the artwork-risk warning
+ * covers the latter.
  *
  * Mutates `imageData` in place.
  */
@@ -660,7 +608,7 @@ export function matteBoundaryRing(
               data[nO + 1],
               data[nO + 2],
             ];
-            // Backdrop-coloured neighbours are background the fill could not reach,
+            // Backdrop-coloured neighbours are background the key could not reach,
             // not artwork.
             if (
               squaredDistance(
@@ -748,7 +696,7 @@ export function matteBoundaryRing(
       const alpha = Math.round(coverage * 255);
       data[o + 3] = alpha;
       solved[index] = 1;
-      // Fully backdrop: the fill simply could not reach it. Its colour no longer
+      // Fully backdrop: the key simply could not reach it. Its colour no longer
       // matters, and dividing by a coverage this small would only amplify noise.
       if (alpha < ALPHA_OPAQUE_MIN) continue;
 
@@ -851,6 +799,109 @@ export function dominantOpaqueColor(
 }
 
 /**
+ * Whether the artwork that survived is close in colour to the backdrop it was just
+ * removed from — the warning's condition, lifted out so both engines ask it the same
+ * way instead of each carrying its own copy of the threshold.
+ */
+export function artworkRiskFor(
+  imageData: ImageData,
+  backdrop: [number, number, number],
+): boolean {
+  const survivingColour = dominantOpaqueColor(imageData);
+  return (
+    survivingColour != null &&
+    Math.sqrt(
+      squaredDistance(
+        survivingColour[0],
+        survivingColour[1],
+        survivingColour[2],
+        backdrop,
+      ),
+    ) < ARTWORK_RISK_DISTANCE
+  );
+}
+
+/** What a backdrop pass found and did, in the terms its callers report. */
+export interface BackdropPassResult {
+  /** The backdrop colour the pass removed. */
+  backdrop: [number, number, number];
+  /** The border's modal colour, reported even when it was too mixed to be trusted. */
+  candidate: [number, number, number];
+  /** Share of border samples matching the backdrop colour, 0-1. */
+  uniformity: number;
+  /** Pixels the pass cleared. */
+  removed: number;
+  /** `removed` / total pixels, 0-1. */
+  removedRatio: number;
+  /**
+   * True when the pass cleared (essentially) every opaque pixel it was given.
+   *
+   * That is not a logo with a backdrop — it is a flat block of colour, or an image
+   * whose subject is the same colour as its backdrop and went with it. The
+   * model-assisted caller uses this as the veto that hands that case to the model
+   * instead; the colour-only caller reports it as a failure.
+   */
+  swallowedEverything: boolean;
+}
+
+export interface BackdropPassOptions {
+  /** 0-100 tolerance, same meaning as RemovalOptions.tolerance. */
+  tolerance: number;
+  /** Fade the anti-aliased rim. Default true. */
+  softEdge?: boolean;
+  /** Manual backdrop colour; skips the border detection. */
+  colorOverride?: [number, number, number] | null;
+}
+
+/**
+ * Detect the backdrop and remove it, matte and all, IN PLACE on `imageData`.
+ *
+ * The one implementation of that sequence, shared by the colour-only engine
+ * (`removeImageBackground`) and the model-assisted path, which runs it first and only
+ * falls back to the model when it has no answer (no flat backdrop, or a backdrop that
+ * swallowed the artwork). Returns null when the border is not one flat colour and no
+ * override was given.
+ */
+export function runBackdropPass(
+  imageData: ImageData,
+  options: BackdropPassOptions,
+): BackdropPassResult | null {
+  const { tolerance, softEdge = true, colorOverride = null } = options;
+
+  const detection = detectBorderColor(imageData);
+  const backdrop = colorOverride ?? detection.color;
+  if (!backdrop) return null;
+
+  const total = imageData.width * imageData.height;
+  let opaque = 0;
+  for (let index = 0; index < total; index++) {
+    if (imageData.data[index * 4 + 3] >= ALPHA_OPAQUE_MIN) opaque++;
+  }
+
+  const maxDistance = toleranceToDistance(tolerance);
+  const removed = clearBackdropColour(imageData, backdrop, maxDistance);
+
+  if (removed > 0) {
+    // Matte first: it resolves the blend ring exactly, and the soft edge below then
+    // only has to deal with what the matte deliberately skipped — the pixels with no
+    // interior reference to solve against.
+    matteBoundaryRing(imageData, backdrop, maxDistance, EDGE_MATTE_PASSES);
+    if (softEdge) {
+      softenEdges(imageData, backdrop, maxDistance);
+    }
+  }
+
+  return {
+    backdrop,
+    candidate: detection.candidate ?? backdrop,
+    uniformity: detection.uniformity,
+    removed,
+    removedRatio: removed / total,
+    swallowedEverything: opaque > 0 && removed / opaque >= 0.995,
+  };
+}
+
+/**
  * Run the full pipeline over `src` and return a PNG data URL of the result.
  *
  * Call this only from an explicit user action.
@@ -882,17 +933,20 @@ export async function removeImageBackground(
   const alreadyTransparent = detectTransparency(canvas);
 
   const detection = detectBorderColor(imageData);
-  const backdrop = colorOverride ?? detection.color;
+  const pass = runBackdropPass(imageData, {
+    tolerance,
+    softEdge,
+    colorOverride: colorOverride ?? detection.color,
+  });
 
-  if (!backdrop) {
+  if (!pass) {
     throw new Error(
       "No solid background detected. This logo's edges are not a single colour, so there is nothing to remove automatically.",
     );
   }
 
-  const maxDistance = toleranceToDistance(tolerance);
-  const removed = floodFillBackground(imageData, backdrop, maxDistance);
-  const removedRatio = removed / (width * height);
+  const removed = pass.removed;
+  const removedRatio = pass.removedRatio;
 
   if (removedRatio >= 0.999) {
     throw new Error(
@@ -900,33 +954,11 @@ export async function removeImageBackground(
     );
   }
 
-  if (removed > 0) {
-    // Matte first: it resolves the blend ring exactly, and the soft edge below then
-    // only has to deal with what the matte deliberately skipped — the pixels with no
-    // interior reference to solve against.
-    matteBoundaryRing(imageData, backdrop, maxDistance, EDGE_MATTE_PASSES);
-
-    if (softEdge) {
-      softenEdges(imageData, backdrop, maxDistance);
-    }
-  }
-
   // Write the alpha changes back before measuring the trim box, so the box
   // reflects the softened edges too.
   ctx.putImageData(imageData, 0, 0);
 
-  const survivingColour = dominantOpaqueColor(imageData);
-  const artworkRisk =
-    removed > 0 &&
-    survivingColour != null &&
-    Math.sqrt(
-      squaredDistance(
-        survivingColour[0],
-        survivingColour[1],
-        survivingColour[2],
-        backdrop,
-      ),
-    ) < ARTWORK_RISK_DISTANCE;
+  const artworkRisk = removed > 0 && artworkRiskFor(imageData, pass.backdrop);
 
   let outputCanvas = canvas;
   let trimmed = false;
@@ -961,7 +993,7 @@ export async function removeImageBackground(
     dataUrl: outputCanvas.toDataURL("image/png"),
     width: outputCanvas.width,
     height: outputCanvas.height,
-    detectedColor: detection.candidate,
+    detectedColor: pass.candidate,
     removedRatio,
     trimmed,
     alreadyTransparent,
@@ -1014,10 +1046,10 @@ export async function detectImageBackground(
       };
     }
 
-    // Measure the backdrop by running the real fill. `floodFillBackground` clears
-    // alpha inside `imageData`, which belongs to this throwaway canvas and is never
-    // written back — so the source image, and the caller's copy of it, are untouched.
-    const removed = floodFillBackground(
+    // Measure the backdrop by running the real key. `clearBackdropColour` clears alpha
+    // inside `imageData`, which belongs to this throwaway canvas and is never written
+    // back — so the source image, and the caller's copy of it, are untouched.
+    const removed = clearBackdropColour(
       imageData,
       detection.color,
       toleranceToDistance(tolerance),
@@ -1026,7 +1058,7 @@ export async function detectImageBackground(
 
     return {
       // A backdrop worth offering covers some of the frame but is not the whole of
-      // it — a fully-flooded image is a flat block of colour, not a logo.
+      // it — an image dissolved into one flat colour is a block, not a logo.
       hasBackground:
         coverage >= OFFER_MIN_COVERAGE && coverage <= OFFER_MAX_COVERAGE,
       color: detection.color,

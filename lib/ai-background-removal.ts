@@ -13,15 +13,28 @@
  * a few hundred kilobytes — comfortably inside the platform's body limit, which the
  * original file would not be.
  *
- * The colour pipeline in [`lib/image-background-removal.ts`](lib/image-background-removal.ts:1)
- * stays as the instant, offline-capable fallback: if this route is unreachable, refuses
- * the caller, or fails, the editor falls back to it and *says so*.
+ * Flat backdrop first
+ * -------------------
+ * A segmentation model is the right tool for a photo, a gradient or a scene behind the
+ * mark, and the wrong one for a logo on a flat white or black field. There it smears the
+ * backdrop into the gaps between letters, thins the letters themselves, and reads a
+ * letter's counter as part of the letter — its 1024² matte is simply coarser than the
+ * artwork. The colour key in [`lib/image-background-removal.ts`](lib/image-background-removal.ts:1)
+ * is exact about a flat backdrop: it keys the backdrop colour everywhere (enclosed or
+ * not) and solves the anti-aliased rim from the blend, so the artwork keeps full alpha.
+ *
+ * So this module tries the colour key FIRST, locally and without a request. The model is
+ * called only when the colour key has no answer: the border is not one flat colour, or
+ * the key swallowed the artwork because the subject is the same colour as its backdrop.
+ * A flat-backdrop logo therefore comes back in a frame instead of a round trip.
  */
 
 import { detectTransparency } from "@/lib/image-editor-crop";
 import {
   MEANINGFUL_REMOVAL_RATIO,
+  artworkRiskFor,
   loadSourceCanvas,
+  runBackdropPass,
   trimTransparent,
   type RemovalResult,
 } from "@/lib/image-background-removal";
@@ -48,6 +61,16 @@ const MAX_WORKING_DIMENSION = 2048;
  * the model notices.
  */
 const UPLOAD_PNG_LIMIT_BYTES = 3 * 1024 * 1024;
+
+/**
+ * Tolerance for the flat-backdrop key, matching the editor's
+ * `BACKGROUND_REMOVAL_TOLERANCE` so every path through the feature agrees on what "the
+ * backdrop colour" means.
+ */
+const FLAT_BACKDROP_TOLERANCE = 12;
+
+/** Guard added around the trimmed artwork, matching the colour pipeline. */
+const TRIM_PADDING_PX = 2;
 
 /** The route this module talks to. */
 export const REMOVE_BACKGROUND_ENDPOINT = "/api/remove-background";
@@ -155,25 +178,16 @@ async function describeFailure(response: Response): Promise<string> {
 }
 
 /**
- * Remove the background with the server-side model.
+ * Ask the route for the matte and read it back as pixels.
  *
- * Returns the same [`RemovalResult`](lib/image-background-removal.ts:88) the colour
- * pipeline returns, so the editor cannot tell which engine ran: the offer dialog's
- * precomputed result, the re-seed, the auto-size and the save path are all unchanged.
- *
- * `detectedColor` is null — a segmentation model has no single backdrop colour to report
- * — and `artworkRisk` is always false, because a model that segments by content does not
- * confuse white artwork with a white background.
- *
- * @throws Error with a user-safe message; the caller falls back to the colour pipeline.
+ * Only called once the colour key has come up empty, so a failure here is a real
+ * failure of the feature and the caller is expected to fall back to the colour pipeline
+ * and say so.
  */
-export async function removeBackgroundWithAi(
-  src: string,
-  options: { signal?: AbortSignal } = {},
-): Promise<RemovalResult> {
-  const source = await loadSourceCanvas(src, MAX_WORKING_DIMENSION);
-  const alreadyTransparent = detectTransparency(source);
-
+async function fetchMask(
+  source: HTMLCanvasElement,
+  signal?: AbortSignal,
+): Promise<{ canvas: HTMLCanvasElement; data: ImageData }> {
   const { blob, fileName } = await buildUpload(source);
 
   const form = new FormData();
@@ -182,7 +196,7 @@ export async function removeBackgroundWithAi(
   const response = await fetch(REMOVE_BACKGROUND_ENDPOINT, {
     method: "POST",
     body: form,
-    signal: options.signal,
+    signal,
   });
 
   if (!response.ok) {
@@ -191,30 +205,154 @@ export async function removeBackgroundWithAi(
 
   const maskImage = await loadBlobImage(await response.blob());
 
-  const maskCanvas = document.createElement("canvas");
-  maskCanvas.width = maskImage.naturalWidth || MODEL_INPUT_SIZE;
-  maskCanvas.height = maskImage.naturalHeight || MODEL_INPUT_SIZE;
-  const maskCtx = maskCanvas.getContext("2d", { willReadFrequently: true });
-  if (!maskCtx) throw new Error("Could not read the mask the server returned.");
-  maskCtx.drawImage(maskImage, 0, 0);
+  const canvas = document.createElement("canvas");
+  canvas.width = maskImage.naturalWidth || MODEL_INPUT_SIZE;
+  canvas.height = maskImage.naturalHeight || MODEL_INPUT_SIZE;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) throw new Error("Could not read the mask the server returned.");
+  ctx.drawImage(maskImage, 0, 0);
 
-  const maskData = maskCtx.getImageData(
-    0,
-    0,
-    maskCanvas.width,
-    maskCanvas.height,
+  return {
+    canvas,
+    data: ctx.getImageData(0, 0, canvas.width, canvas.height),
+  };
+}
+
+/**
+ * Crop a canvas to the artwork's box, plus a small guard for the Fabric selection
+ * border, and report whether anything was actually cut.
+ */
+function cropToBox(
+  canvas: HTMLCanvasElement,
+  box: { x: number; y: number; width: number; height: number } | null,
+): { canvas: HTMLCanvasElement; trimmed: boolean } {
+  if (!box) return { canvas, trimmed: false };
+
+  const cropX = Math.max(0, Math.floor(box.x) - TRIM_PADDING_PX);
+  const cropY = Math.max(0, Math.floor(box.y) - TRIM_PADDING_PX);
+  const cropRight = Math.min(
+    canvas.width,
+    Math.ceil(box.x + box.width) + TRIM_PADDING_PX,
   );
+  const cropBottom = Math.min(
+    canvas.height,
+    Math.ceil(box.y + box.height) + TRIM_PADDING_PX,
+  );
+  const cropWidth = cropRight - cropX;
+  const cropHeight = cropBottom - cropY;
 
-  // Measured on the mask rather than the full result: it is 1024² in any case, and the
-  // proportion it gives is the same one the user is being told about.
+  if (
+    cropWidth <= 0 ||
+    cropHeight <= 0 ||
+    (cropWidth >= canvas.width && cropHeight >= canvas.height)
+  ) {
+    return { canvas, trimmed: false };
+  }
+
+  const cropped = document.createElement("canvas");
+  cropped.width = cropWidth;
+  cropped.height = cropHeight;
+  const croppedCtx = cropped.getContext("2d");
+  if (!croppedCtx) return { canvas, trimmed: false };
+
+  croppedCtx.drawImage(
+    canvas,
+    cropX,
+    cropY,
+    cropWidth,
+    cropHeight,
+    0,
+    0,
+    cropWidth,
+    cropHeight,
+  );
+  return { canvas: cropped, trimmed: true };
+}
+
+/**
+ * Remove the background: flat backdrop by colour key, everything else by the model.
+ *
+ * Returns the same [`RemovalResult`](lib/image-background-removal.ts:88) either way, so
+ * the editor cannot tell which engine ran: the offer dialog's precomputed result, the
+ * re-seed, the auto-size and the save path are all unchanged.
+ *
+ * On a flat backdrop `detectedColor` and `artworkRisk` are the colour pipeline's own
+ * values, because the colour key really did the work. Where the border is not flat the
+ * model's matte is used and `detectedColor` is null, because a segmentation model has no
+ * single backdrop colour to report.
+ *
+ * @throws Error with a user-safe message when the colour key has no answer and the model
+ * cannot provide one; the caller falls back to the colour pipeline then.
+ */
+export async function removeBackgroundWithAi(
+  src: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<RemovalResult> {
+  const source = await loadSourceCanvas(src, MAX_WORKING_DIMENSION);
+  const alreadyTransparent = detectTransparency(source);
+
+  const width = source.width;
+  const height = source.height;
+  const sourceCtx = source.getContext("2d", { willReadFrequently: true });
+  const sourceData = sourceCtx
+    ? sourceCtx.getImageData(0, 0, width, height)
+    : null;
+
+  // ---- 1. A flat backdrop: keyed exactly, locally, with no request at all ----------
+  if (sourceData) {
+    // A private copy: the pass writes alphas into it in place.
+    const work = new ImageData(
+      new Uint8ClampedArray(sourceData.data),
+      width,
+      height,
+    );
+    const pass = runBackdropPass(work, { tolerance: FLAT_BACKDROP_TOLERANCE });
+
+    // `swallowedEverything` is the veto: the frame dissolved into one colour, so the
+    // "backdrop" was really artwork (a white subject on a white field). Only the model's
+    // subject knowledge can separate those, so that case goes on to the model below.
+    if (pass && pass.removed > 0 && !pass.swallowedEverything) {
+      const output = document.createElement("canvas");
+      output.width = width;
+      output.height = height;
+      const outputCtx = output.getContext("2d");
+      if (!outputCtx) throw new Error("Could not build the removed background.");
+      outputCtx.putImageData(work, 0, 0);
+
+      const { canvas, trimmed } = cropToBox(
+        output,
+        trimTransparent(work, 0),
+      );
+
+      return {
+        dataUrl: canvas.toDataURL("image/png"),
+        width: canvas.width,
+        height: canvas.height,
+        detectedColor: pass.candidate,
+        removedRatio: pass.removedRatio,
+        trimmed,
+        alreadyTransparent,
+        noChange:
+          alreadyTransparent &&
+          pass.removedRatio < MEANINGFUL_REMOVAL_RATIO,
+        artworkRisk: artworkRiskFor(work, pass.backdrop),
+      };
+    }
+  }
+
+  // ---- 2. No flat backdrop to key: the model's matte is the answer ----------------
+  const mask = await fetchMask(source, options.signal);
+  const maskData = mask.data;
+
+  // Measured on the mask rather than the full result: it is the model's own output size
+  // in any case, and the proportion it gives is the same one the user is being told
+  // about.
   let removed = 0;
   for (let index = 3; index < maskData.data.length; index += 4) {
     if (maskData.data[index] < 128) removed++;
   }
-  const removedRatio = removed / (maskCanvas.width * maskCanvas.height);
+  const removedRatio = removed / (mask.canvas.width * mask.canvas.height);
 
-  const width = source.width;
-  const height = source.height;
   const output = document.createElement("canvas");
   output.width = width;
   output.height = height;
@@ -225,62 +363,29 @@ export async function removeBackgroundWithAi(
   outputCtx.globalCompositeOperation = "destination-in";
   outputCtx.imageSmoothingEnabled = true;
   outputCtx.imageSmoothingQuality = "high";
-  outputCtx.drawImage(maskCanvas, 0, 0, width, height);
+  outputCtx.drawImage(mask.canvas, 0, 0, width, height);
   outputCtx.globalCompositeOperation = "source-over";
 
-  const box = trimTransparent(maskData, 0);
-
-  let trimmed = false;
-  let result = output;
-
-  if (box) {
-    const scaleX = width / maskCanvas.width;
-    const scaleY = height / maskCanvas.height;
-    const padding = 2;
-    const cropX = Math.max(0, Math.floor(box.x * scaleX) - padding);
-    const cropY = Math.max(0, Math.floor(box.y * scaleY) - padding);
-    const cropRight = Math.min(
-      width,
-      Math.ceil((box.x + box.width) * scaleX) + padding,
-    );
-    const cropBottom = Math.min(
-      height,
-      Math.ceil((box.y + box.height) * scaleY) + padding,
-    );
-    const cropWidth = cropRight - cropX;
-    const cropHeight = cropBottom - cropY;
-
-    if (
-      cropWidth > 0 &&
-      cropHeight > 0 &&
-      (cropWidth < width || cropHeight < height)
-    ) {
-      const cropped = document.createElement("canvas");
-      cropped.width = cropWidth;
-      cropped.height = cropHeight;
-      const croppedCtx = cropped.getContext("2d");
-      if (croppedCtx) {
-        croppedCtx.drawImage(
-          output,
-          cropX,
-          cropY,
-          cropWidth,
-          cropHeight,
-          0,
-          0,
-          cropWidth,
-          cropHeight,
-        );
-        result = cropped;
-        trimmed = true;
-      }
-    }
-  }
+  // The trim box is measured on the mask and scaled into source coordinates.
+  const maskBox = trimTransparent(maskData, 0);
+  const scaleX = width / mask.canvas.width;
+  const scaleY = height / mask.canvas.height;
+  const { canvas, trimmed } = cropToBox(
+    output,
+    maskBox
+      ? {
+          x: maskBox.x * scaleX,
+          y: maskBox.y * scaleY,
+          width: maskBox.width * scaleX,
+          height: maskBox.height * scaleY,
+        }
+      : null,
+  );
 
   return {
-    dataUrl: result.toDataURL("image/png"),
-    width: result.width,
-    height: result.height,
+    dataUrl: canvas.toDataURL("image/png"),
+    width: canvas.width,
+    height: canvas.height,
     detectedColor: null,
     removedRatio,
     trimmed,

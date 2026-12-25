@@ -44,8 +44,14 @@ import { pipeline } from "node:stream/promises";
 import * as ort from "onnxruntime-node";
 import sharp from "sharp";
 
+import {
+  MODEL_INPUT_SIZE,
+  computeLetterbox,
+  type Letterbox,
+} from "@/lib/background-removal-geometry";
+
 /** The model's fixed input, from the repo's `preprocessor_config.json`. */
-const INPUT_SIZE = 1024;
+const INPUT_SIZE = MODEL_INPUT_SIZE;
 /** Normalisation: `(v - mean) / std` over 0-255 channels, no rescale step. */
 const INPUT_MEAN = 128;
 const INPUT_STD = 256;
@@ -157,7 +163,14 @@ function getSession(): Promise<ort.InferenceSession> {
 }
 
 /**
- * Build the model's input tensor: one 1024² RGB frame, NCHW, normalised.
+ * Build the model's input tensor: one 1024² RGB frame, NCHW, normalised, letterboxed.
+ *
+ * The image is scaled to fit — aspect ratio intact — and centred, with the leftover frame
+ * filled with the image's own corner colour. Stretching to fill was the old behaviour and
+ * is what the reference notebooks do for photographs, but on a wide wordmark it squashes
+ * the letters by the aspect ratio and the matte comes back blurred and smeared between
+ * them. Padding with the border colour means the model still sees one continuous backdrop
+ * instead of an artificial frame painted around the artwork.
  *
  * Transparency is flattened onto white first. The model was trained on opaque images,
  * and a logo that already carries alpha would otherwise be segmented with its
@@ -165,12 +178,42 @@ function getSession(): Promise<ort.InferenceSession> {
  * background ends up with holes in it. Flattening is safe because the client applies the
  * returned mask to its own original, whose alpha is still there.
  */
-async function buildInput(input: Buffer): Promise<Float32Array> {
+async function buildInput(
+  input: Buffer,
+): Promise<{ tensor: Float32Array; letterbox: Letterbox }> {
+  const metadata = await sharp(input).metadata();
+  const sourceWidth = metadata.width ?? 0;
+  const sourceHeight = metadata.height ?? 0;
+  if (!sourceWidth || !sourceHeight) {
+    throw new Error("The uploaded image could not be read.");
+  }
+
+  const letterbox = computeLetterbox(sourceWidth, sourceHeight);
+  const { x: offsetX, y: offsetY, width: contentWidth, height: contentHeight } =
+    letterbox;
+
+  // The corner pixel is the backdrop colour, so it is what the padding continues.
+  const { data: corner } = await sharp(input)
+    .flatten({ background: "#ffffff" })
+    .toColourspace("srgb")
+    .extract({ left: 0, top: 0, width: 1, height: 1 })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const pad = { r: corner[0], g: corner[1], b: corner[2] };
+
   const { data, info } = await sharp(input)
     .flatten({ background: "#ffffff" })
     .toColourspace("srgb")
-    .resize(INPUT_SIZE, INPUT_SIZE, { fit: "fill" })
+    .resize(contentWidth, contentHeight, { fit: "fill" })
     .removeAlpha()
+    .extend({
+      top: offsetY,
+      bottom: INPUT_SIZE - contentHeight - offsetY,
+      left: offsetX,
+      right: INPUT_SIZE - contentWidth - offsetX,
+      background: pad,
+    })
     .raw()
     .toBuffer({ resolveWithObject: true });
 
@@ -185,7 +228,7 @@ async function buildInput(input: Buffer): Promise<Float32Array> {
     tensor[pixels * 2 + index] = (data[offset + 2] - INPUT_MEAN) / INPUT_STD;
   }
 
-  return tensor;
+  return { tensor, letterbox };
 }
 
 /**
@@ -224,19 +267,23 @@ function selectMaskOutput(
  * composites with — a greyscale PNG would come back fully opaque and do nothing. The
  * RGB channels are white: they are never read, and white makes the mask legible if
  * anyone opens the response by hand.
+ *
+ * The matte is cropped to the letterboxed content rect before encoding. The padding was
+ * ours, not the image's, and cropping it back out means the mask the client receives
+ * already has the upload's aspect ratio — so `destination-in` lines it up with the
+ * source without either side having to know what the padding was.
  */
 export async function computeBackgroundMask(input: Buffer): Promise<Buffer> {
   const session = await getSession();
 
-  const tensor = new ort.Tensor("float32", await buildInput(input), [
-    1,
-    3,
-    INPUT_SIZE,
-    INPUT_SIZE,
-  ]);
-
+  const { tensor, letterbox } = await buildInput(input);
   const outputs = await session.run({
-    [session.inputNames[0]]: tensor,
+    [session.inputNames[0]]: new ort.Tensor("float32", tensor, [
+      1,
+      3,
+      INPUT_SIZE,
+      INPUT_SIZE,
+    ]),
   });
   const mask = selectMaskOutput(session, outputs);
 
@@ -258,18 +305,22 @@ export async function computeBackgroundMask(input: Buffer): Promise<Buffer> {
   }
   const span = max - min;
 
-  const rgba = Buffer.allocUnsafe(pixels * 4);
-  for (let index = 0; index < pixels; index++) {
-    const offset = index * 4;
-    const alpha = span > 0 ? ((data[index] - min) / span) * 255 : 255;
-    rgba[offset] = 255;
-    rgba[offset + 1] = 255;
-    rgba[offset + 2] = 255;
-    rgba[offset + 3] = Math.max(0, Math.min(255, Math.round(alpha)));
+  const { x, y, width, height } = letterbox;
+  const rgba = Buffer.allocUnsafe(width * height * 4);
+  for (let row = 0; row < height; row++) {
+    for (let column = 0; column < width; column++) {
+      const index = (y + row) * INPUT_SIZE + (x + column);
+      const offset = (row * width + column) * 4;
+      const alpha = span > 0 ? ((data[index] - min) / span) * 255 : 255;
+      rgba[offset] = 255;
+      rgba[offset + 1] = 255;
+      rgba[offset + 2] = 255;
+      rgba[offset + 3] = Math.max(0, Math.min(255, Math.round(alpha)));
+    }
   }
 
   return sharp(rgba, {
-    raw: { width: INPUT_SIZE, height: INPUT_SIZE, channels: 4 },
+    raw: { width, height, channels: 4 },
   })
     .png({ compressionLevel: 9 })
     .toBuffer();
