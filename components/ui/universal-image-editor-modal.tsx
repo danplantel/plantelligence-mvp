@@ -49,6 +49,7 @@ import {
   HEADER_LOGO_OUTLINE_RATIO,
 } from "@/lib/header-logo-band";
 import { Headshot } from "@/components/ui/headshot";
+import { ScanCard, ScanLine } from "@/components/ui/scanning-indicator";
 import {
   isZipFile,
   extractZipContents,
@@ -146,6 +147,17 @@ const AUTO_SIZE_OVERSHOOT = 0.04;
  */
 const BACKGROUND_REMOVAL_TOLERANCE = 12;
 const BACKGROUND_REMOVAL_TRIM = true;
+
+/**
+ * Floor on how long the scanning pass stays on screen.
+ *
+ * A flat backdrop is keyed locally, so a removal can land in a few milliseconds — far
+ * faster than the eye reads a sweep, which would leave the scan flickering in and out
+ * in a single frame. This holds the result back until the pass has been seen once, the
+ * same reason the Brand Colors extraction floors its own sequence
+ * (`EXTRACTION_MIN_MS`). The work is not slowed down, only the hand-over is paced.
+ */
+const BG_REMOVAL_SCAN_MIN_MS = 900;
 
 /**
  * Plain-language name for a backdrop colour — "white", "dark blue", "light gray".
@@ -2860,6 +2872,8 @@ export function UniversalImageEditorModal({
   const handleRemoveBackground = async (precomputed?: RemovalResult) => {
     if (!originalImageSrc || bgRemoval.isProcessing) return;
 
+    const startedAt = Date.now();
+
     setBgRemoval((prev) => ({
       ...prev,
       isProcessing: true,
@@ -2903,6 +2917,13 @@ export function UniversalImageEditorModal({
           tolerance: BACKGROUND_REMOVAL_TOLERANCE,
           trim: BACKGROUND_REMOVAL_TRIM,
         });
+      }
+
+      // Let the scan be seen before the artwork changes under it — see
+      // BG_REMOVAL_SCAN_MIN_MS. Applying first would swap the picture mid-sweep.
+      const stillToScan = BG_REMOVAL_SCAN_MIN_MS - (Date.now() - startedAt);
+      if (stillToScan > 0) {
+        await new Promise((resolve) => setTimeout(resolve, stillToScan));
       }
 
       applySourceImage(result.dataUrl);
@@ -3071,6 +3092,7 @@ export function UniversalImageEditorModal({
     });
 
     let cancelled = false;
+    const startedAt = Date.now();
     void (async () => {
       // The model when the route is reachable — its result is exactly what the confirm
       // will apply, so the pair shows the real thing — and the colour pass otherwise.
@@ -3088,6 +3110,15 @@ export function UniversalImageEditorModal({
               tolerance: BACKGROUND_REMOVAL_TOLERANCE,
               trim: BACKGROUND_REMOVAL_TRIM,
             });
+
+        // One pass of the sweep before the result replaces it — see
+        // BG_REMOVAL_SCAN_MIN_MS. A flat backdrop keys in milliseconds, and without
+        // the floor the "After" pane spends a single frame on "Scanning…".
+        const stillToScan = BG_REMOVAL_SCAN_MIN_MS - (Date.now() - startedAt);
+        if (stillToScan > 0) {
+          await new Promise((resolve) => setTimeout(resolve, stillToScan));
+        }
+
         if (cancelled) return;
         setBgPromptPreview({
           before: originalImageSrc,
@@ -3709,19 +3740,48 @@ export function UniversalImageEditorModal({
                   {imageSrc && (
                     <div className="w-full h-full flex items-center justify-center">
                       <div
+                        className="relative"
                         style={{
-                          background: TRANSPARENCY_CHECKERBOARD,
-                          padding: "2px",
                           width: `${responsiveCanvasWidth}px`,
                           height: `${responsiveCanvasHeight}px`,
-                          display: "inline-block",
                         }}
                       >
-                        <canvas
-                          ref={canvasRef}
-                          className="w-full h-full"
-                          style={{ border: "1px solid #ddd" }}
-                        />
+                        <div
+                          style={{
+                            background: TRANSPARENCY_CHECKERBOARD,
+                            padding: "2px",
+                            width: "100%",
+                            height: "100%",
+                            display: "inline-block",
+                          }}
+                        >
+                          <canvas
+                            ref={canvasRef}
+                            className="w-full h-full"
+                            style={{ border: "1px solid #ddd" }}
+                          />
+                        </div>
+
+                        {/* Scanning pass over the artwork while a removal is in
+                            flight — the same sweep the Brand Colors extraction
+                            runs over the logo, so a wait here reads as the same
+                            kind of wait. It sits above the canvas but takes no
+                            pointer events, so the image can still be dragged
+                            while the server works. */}
+                        {bgRemoval.isProcessing && (
+                          <div
+                            data-testid="bg-removal-scan"
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 overflow-hidden rounded-sm bg-accent-blue/[0.06] ring-2 ring-inset ring-accent-blue/50"
+                          >
+                            <ScanLine />
+                            <span className="absolute inset-x-0 bottom-3 flex justify-center">
+                              <span className="rounded-full bg-white/90 px-2.5 py-1 text-[10px] font-medium text-accent-blue shadow-sm dark:bg-gray-900/90">
+                                Scanning for background…
+                              </span>
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -3766,17 +3826,30 @@ export function UniversalImageEditorModal({
                               itself.
                             </p>
 
-                            {/* The model runs on the server, so a removal is a request
-                                rather than a local computation. Saying so is the honest
-                                version of a spinner: it explains the wait on the first
-                                run of a cold instance, when the weights are still being
-                                loaded. Nothing is downloaded here — that was the point of
-                                moving it. */}
+                            {/* The scan over the artwork being examined. The note under
+                                it stays because the model runs on the server, so a
+                                removal really is a request: saying so is the honest
+                                version of the wait, on the first run of a cold instance
+                                most of all. Nothing is downloaded here — that was the
+                                point of moving it. */}
                             {bgRemoval.isProcessing && (
-                              <p className="text-[9px] sm:text-[10px] md:text-xs text-muted-foreground">
-                                Removing the background on the server — this can
-                                take a few seconds the first time.
-                              </p>
+                              <div className="space-y-1.5" role="status">
+                                <ScanCard
+                                  compact
+                                  src={originalImageSrc}
+                                  label="Scanning your logo…"
+                                  placeholder={
+                                    <Eraser
+                                      className="h-6 w-6 text-blue-400"
+                                      aria-hidden="true"
+                                    />
+                                  }
+                                />
+                                <p className="text-[9px] sm:text-[10px] md:text-xs text-muted-foreground text-center">
+                                  This runs on the server — the first one can
+                                  take a few seconds.
+                                </p>
+                              </div>
                             )}
 
                             {bgRemoval.artworkRisk && (
@@ -4216,7 +4289,7 @@ export function UniversalImageEditorModal({
                           {bgRemoval.isProcessing ? (
                             <span className="flex items-center gap-1">
                               <Loader2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 animate-spin flex-shrink-0" />
-                              <span>Removing…</span>
+                              <span>Scanning…</span>
                             </span>
                           ) : bgRemoval.isRemoved ? (
                             <span className="flex items-center gap-1">
@@ -4425,7 +4498,7 @@ export function UniversalImageEditorModal({
               </figure>
               <figure className="m-0 space-y-1.5">
                 <div
-                  className="flex h-28 items-center justify-center overflow-hidden rounded-lg border border-gray-200 p-2 dark:border-gray-700"
+                  className="relative flex h-28 items-center justify-center overflow-hidden rounded-lg border border-gray-200 p-2 dark:border-gray-700"
                   style={{ background: TRANSPARENCY_CHECKERBOARD }}
                 >
                   {bgPromptPreview.status === "ready" &&
@@ -4440,11 +4513,22 @@ export function UniversalImageEditorModal({
                       Preview unavailable
                     </span>
                   ) : (
-                    <Loader2 className="h-4 w-4 animate-spin text-accent-blue" />
+                    // Scanning the upload while the matte is built: the same sweep
+                    // the editor shows over the canvas, with the image it is reading
+                    // dimmed under it rather than a bare spinner.
+                    <>
+                      <img
+                        src={bgPromptPreview.before}
+                        alt=""
+                        aria-hidden="true"
+                        className="max-h-full max-w-full object-contain opacity-40"
+                      />
+                      <ScanLine />
+                    </>
                   )}
                 </div>
                 <figcaption className="text-center text-xs font-medium text-gray-600 dark:text-gray-400">
-                  After
+                  {bgPromptPreview.status === "loading" ? "Scanning…" : "After"}
                 </figcaption>
               </figure>
             </div>

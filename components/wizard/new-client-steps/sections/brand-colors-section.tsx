@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { ColorPicker } from "@/components/ui/color-picker";
+import { ScanLine } from "@/components/ui/scanning-indicator";
 import {
   Palette,
   CheckCircle2,
@@ -416,7 +417,9 @@ export function BrandColorsSection({
                     />
                   </span>
                 )}
-                <span className="pointer-events-none absolute inset-x-0 h-[2px] bg-gradient-to-r from-transparent via-accent-blue to-transparent animate-logo-scan motion-reduce:animate-none" />
+                {/* The sweep is shared with the image editor's Remove Background
+                    scan — see `ScanLine`. */}
+                <ScanLine />
               </div>
 
               {/* 2 — Checking your website: the browser outline draws itself on. */}
