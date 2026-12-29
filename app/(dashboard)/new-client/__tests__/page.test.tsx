@@ -247,16 +247,25 @@ vi.mock("@/lib/duplicate-plan-name-error", () => ({
   isDuplicatePlanNameError: mocks.isDuplicatePlanNameError,
 }));
 
-vi.mock("@/lib/new-client-wizard-resume", () => ({
-  clearWizardBrowserState: mocks.clearWizardBrowserState,
-  formatSavedAt: mocks.formatSavedAt,
-  hasMeaningfulLocalWork: mocks.hasMeaningfulLocalWork,
-  lookupDraft: mocks.lookupDraft,
-  peekPendingDraftId: mocks.peekPendingDraftId,
-  readLocalSavedAt: mocks.readLocalSavedAt,
-  rememberWizardOwner: mocks.rememberWizardOwner,
-  wizardBlobBelongsTo: mocks.wizardBlobBelongsTo,
-}));
+// The browser-state helpers are stubbed, but `mergeResumeStepData` stays REAL —
+// the resume merge (and its own unit tests in
+// `lib/__tests__/new-client-wizard-resume.test.ts`) is what these tests are
+// asserting through.
+vi.mock("@/lib/new-client-wizard-resume", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/lib/new-client-wizard-resume")>();
+  return {
+    ...actual,
+    clearWizardBrowserState: mocks.clearWizardBrowserState,
+    formatSavedAt: mocks.formatSavedAt,
+    hasMeaningfulLocalWork: mocks.hasMeaningfulLocalWork,
+    lookupDraft: mocks.lookupDraft,
+    peekPendingDraftId: mocks.peekPendingDraftId,
+    readLocalSavedAt: mocks.readLocalSavedAt,
+    rememberWizardOwner: mocks.rememberWizardOwner,
+    wizardBlobBelongsTo: mocks.wizardBlobBelongsTo,
+  };
+});
 
 function jsonResponse(body: unknown, ok = true, status = ok ? 200 : 500) {
   return {

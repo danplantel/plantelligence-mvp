@@ -44,6 +44,7 @@ import {
   formatSavedAt,
   hasMeaningfulLocalWork,
   lookupDraft,
+  mergeResumeStepData,
   peekPendingDraftId,
   readLocalSavedAt,
   rememberWizardOwner,
@@ -1012,46 +1013,6 @@ function draftSignatureOf(value: unknown): string {
   });
 }
 
-/**
- * Merge the saved draft (the server's copy) under the browser snapshot.
- *
- * The row supplies every value that was written; the snapshot supplies anything
- * typed after the last write. Objects merge recursively, arrays prefer a
- * non-empty local list, and an empty local field never blanks a saved one — so a
- * refresh shows the saved draft in full without discarding unsaved typing.
- */
-function mergeResumeStepData(local: unknown, server: unknown): any {
-  const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-    !!value && typeof value === "object" && !Array.isArray(value);
-
-  if (!isPlainObject(server)) return local ?? server;
-  if (!isPlainObject(local)) return server;
-
-  const merged: Record<string, unknown> = { ...server };
-  for (const [key, localValue] of Object.entries(local)) {
-    const serverValue = merged[key];
-
-    if (isPlainObject(localValue) && isPlainObject(serverValue)) {
-      merged[key] = mergeResumeStepData(localValue, serverValue);
-      continue;
-    }
-
-    if (Array.isArray(localValue)) {
-      merged[key] = localValue.length > 0 ? localValue : serverValue;
-      continue;
-    }
-
-    if (localValue === undefined || localValue === null) continue;
-    if (typeof localValue === "string" && localValue.trim() === "") {
-      // An empty local field must not overwrite the saved value.
-      if (serverValue !== undefined && serverValue !== null) continue;
-    }
-
-    merged[key] = localValue;
-  }
-
-  return merged;
-}
 
 /**
  * The user's most recently touched Draft plan, or null.

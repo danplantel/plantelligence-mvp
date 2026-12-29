@@ -669,24 +669,62 @@ export function NewClientStep1({
     updateField("companyLogo", logoData);
   };
 
+  /**
+   * The draft row an R2 key needs for its `plans/{planId}/…` path.
+   *
+   * A crop can arrive before the first autosave beat, so the draft is created
+   * here rather than leaving a multi-megabyte data URL in the saved payload.
+   * Returns undefined when the draft could not be created — callers then keep
+   * the inline crop, which the localStorage snapshot can carry across a refresh.
+   */
+  const ensureDraftClientId = async (): Promise<string | undefined> => {
+    if (draftClientId) return draftClientId;
+    try {
+      const saved = await saveAsDraft({ showDuplicatePlanDialog: false });
+      return (
+        (saved as { clientId?: string } | null)?.clientId ||
+        useNewClientWizardStore.getState().draftClientId ||
+        undefined
+      );
+    } catch {
+      return useNewClientWizardStore.getState().draftClientId || undefined;
+    }
+  };
+
+  /**
+   * Store a freshly cropped logo under `plans/{planId}/branding/logo/…`.
+   *
+   * The editor modal used to upload the logo itself, into the ADVISOR folder
+   * (`uploads/advisor/logo/…`), so a plan's logo was saved outside the plan and
+   * its second `onChange` overwrote the plan-scoped key this caller had just
+   * stored. The modal is now told `uploadToR2={false}` for this slot and the
+   * plan owns the upload, exactly like the brand images below.
+   */
+  const uploadLogoImageToR2 = async (
+    dataUrl: string,
+    fileName?: string,
+  ): Promise<string | null> => {
+    const clientId = await ensureDraftClientId();
+    if (!clientId) return null;
+    try {
+      const { uploadBrandingToR2 } = await import("@/lib/branding-r2");
+      return await uploadBrandingToR2({
+        dataUrlOrFile: dataUrl,
+        fileName: fileName || "logo.png",
+        clientId,
+        slot: "logo",
+      });
+    } catch {
+      return null;
+    }
+  };
+
   const handleBrandImagesChange = async (brandImages: BrandImagesData) => {
     // Uploads need a draft client id to build their R2 key. If the first draft
     // save hasn't happened yet (e.g. an image is uploaded before the autosave
     // beat), create the draft now rather than leaving a large base64 image in
     // the save-draft payload.
-    let clientId: string | undefined = draftClientId;
-    if (!clientId) {
-      try {
-        const saved = await saveAsDraft({ showDuplicatePlanDialog: false });
-        clientId =
-          (saved as { clientId?: string } | null)?.clientId ||
-          useNewClientWizardStore.getState().draftClientId ||
-          undefined;
-      } catch {
-        clientId =
-          useNewClientWizardStore.getState().draftClientId || undefined;
-      }
-    }
+    const clientId = await ensureDraftClientId();
     if (!clientId) {
       updateField("brandImages", brandImages);
       return;
@@ -728,6 +766,49 @@ export function NewClientStep1({
     }
     updateField("brandImages", updated);
   };
+
+  /**
+   * Finish the uploads a refresh interrupted.
+   *
+   * A crop is handed to state as a data URL and only becomes a storage key once
+   * its upload lands. Refreshing in between leaves that data URL in the
+   * localStorage snapshot (kept there within SNAPSHOT_INLINE_IMAGE_BUDGET so the
+   * image, not the draft row's older one, is what comes back), so Step 1
+   * re-uploads it once on mount and swaps in the key.
+   */
+  const resumedInlineUploadsRef = useRef(false);
+  useEffect(() => {
+    if (resumedInlineUploadsRef.current) return;
+    resumedInlineUploadsRef.current = true;
+
+    const brandImages = companyData.brandImages;
+    const hasInlineBrandImage = brandImages
+      ? Object.values(brandImages as Record<string, any>).some(
+          (slot) =>
+            typeof slot?.url === "string" && slot.url.startsWith("data:"),
+        )
+      : false;
+    if (hasInlineBrandImage && brandImages) {
+      void handleBrandImagesChange(brandImages);
+    }
+
+    const logoUrl = companyData.companyLogo?.url;
+    if (typeof logoUrl === "string" && logoUrl.startsWith("data:")) {
+      void (async () => {
+        const logoFileName = companyData.companyLogo?.fileName;
+        const r2Key = await uploadLogoImageToR2(logoUrl, logoFileName);
+        if (!r2Key) return;
+        const latest =
+          useNewClientWizardStore.getState().stepData.companyBasics
+            ?.companyLogo;
+        // Only replace the crop this upload started for.
+        if (!latest || latest.url !== logoUrl) return;
+        handleLogoChange({ ...latest, url: r2Key });
+      })();
+    }
+    // Runs once per mount — the snapshot is only read at startup.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleMissionFieldChange = (
     field: "missionHeadline" | "missionBody",
@@ -1102,6 +1183,10 @@ export function NewClientStep1({
               {/* UniversalImageEditorModal (controlled via isOpen/onClose) */}
               <UniversalImageEditorModal
                 type="logo"
+                // The plan owns this upload (plans/{planId}/branding/logo/…): the
+                // modal's own upload targets the advisor folder and used to fire a
+                // second onChange that overwrote the plan-scoped key.
+                uploadToR2={false}
                 icon={<ImageIcon className="w-4 h-4" />}
                 value={companyData.companyLogo?.url || ""}
                 fileName={companyData.companyLogo?.fileName || ""}
@@ -1110,11 +1195,19 @@ export function NewClientStep1({
                 onChange={async (value, fileName, headshotData) => {
                   const previewDataUrl: string | undefined =
                     (headshotData as any)?.previewDataUrl;
-                  const previewSrc = previewDataUrl || (value?.startsWith("data:") ? value : undefined);
 
                   // Store the preview data URL for display
                   if (previewDataUrl) {
                     setLogoPreviewDataUrl(previewDataUrl);
+                  }
+
+                  // Store the crop under the plan's own branding folder. When the
+                  // upload cannot run (no draft yet, offline) the crop stays inline
+                  // and the snapshot carries it across a refresh.
+                  let logoUrl = value;
+                  if (value.startsWith("data:")) {
+                    const r2Key = await uploadLogoImageToR2(value, fileName);
+                    if (r2Key) logoUrl = r2Key;
                   }
 
                   // Note: Brand color extraction is triggered manually by the
@@ -1123,7 +1216,7 @@ export function NewClientStep1({
 
                   // Save the logo data
                   const logoData: CompanyLogoData = {
-                    url: value,
+                    url: logoUrl,
                     fileName: fileName,
                     fileSize: 0,
                     width: 0,

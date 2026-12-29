@@ -188,3 +188,72 @@ export function hasMeaningfulLocalWork(
     !!(stepData.keyContacts?.contacts && stepData.keyContacts.contacts.length > 0)
   );
 }
+
+/**
+ * Merge the saved draft (the server's copy) under the browser snapshot.
+ *
+ * The row supplies every value that was written; the snapshot supplies anything
+ * typed after the last write. Objects merge recursively, arrays prefer a
+ * non-empty local list, and an empty local field never blanks a saved one — so a
+ * refresh shows the saved draft in full without discarding unsaved typing.
+ *
+ * Step 1 IMAGES are the exception. Every snapshot carries the complete set
+ * (`companyLogo` and every `brandImages` slot, including the ones the advisor
+ * removed), because the wizard writes it on each change — so that set is taken
+ * as-is. Merging it value-by-value is what put the draft row's image back over a
+ * crop whose upload had not finished, and resurrected an image the advisor had
+ * deleted (the slot is `null`/absent locally, and the empty-value guard skipped
+ * it).
+ */
+export function mergeResumeStepData(
+  local: unknown,
+  server: unknown,
+  path: string[] = [],
+): any {
+  const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+    !!value && typeof value === "object" && !Array.isArray(value);
+
+  if (!isPlainObject(server)) return local ?? server;
+  if (!isPlainObject(local)) return server;
+
+  const here = path.join(".");
+
+  // The brand-image set is complete in the snapshot: a deleted slot is simply
+  // absent (or null) there and must stay that way.
+  if (here === "companyBasics.brandImages") return local;
+
+  const merged: Record<string, unknown> = { ...server };
+  for (const [key, localValue] of Object.entries(local)) {
+    const serverValue = merged[key];
+
+    // The Step 1 logo likewise: a null (removed) or a fresh crop in the
+    // snapshot is the advisor's last word, not "no opinion".
+    if (here === "companyBasics" && key === "companyLogo") {
+      merged[key] = localValue;
+      continue;
+    }
+
+    if (isPlainObject(localValue) && isPlainObject(serverValue)) {
+      merged[key] = mergeResumeStepData(localValue, serverValue, [
+        ...path,
+        key,
+      ]);
+      continue;
+    }
+
+    if (Array.isArray(localValue)) {
+      merged[key] = localValue.length > 0 ? localValue : serverValue;
+      continue;
+    }
+
+    if (localValue === undefined || localValue === null) continue;
+    if (typeof localValue === "string" && localValue.trim() === "") {
+      // An empty local field must not overwrite the saved value.
+      if (serverValue !== undefined && serverValue !== null) continue;
+    }
+
+    merged[key] = localValue;
+  }
+
+  return merged;
+}

@@ -707,3 +707,64 @@ describe("PUT /api/clients/[id] write resilience", () => {
     expect(body.data.companyName).toBe("Acme Holdings");
   });
 });
+
+/**
+ * Deleting an image in the Branding editor.
+ *
+ * A removed slot arrives as `null` — what `BrandImagesSection` writes when the
+ * advisor deletes an image. Two bugs lived in the mapping:
+ *   - a cleared slot fell back to the stored column, so the delete never stuck;
+ *   - the hero fell back to the Featured Image's URL, so deleting the Hero Banner
+ *     Image saved the thumbnail as the hero.
+ */
+describe("PUT /api/clients/[id] brand images", () => {
+  const stored = ownedPlan({
+    backgroundImg: "org/u/plans/plan-1/branding/background/old.jpg",
+    thumbnailImg: "org/u/plans/plan-1/branding/thumbnail/old.png",
+  });
+
+  beforeEach(() => {
+    mocks.prisma.client.findFirst.mockResolvedValue(stored);
+  });
+
+  it("clears the hero instead of promoting the Featured Image into it", async () => {
+    await callPut({
+      brandImages: {
+        header: null,
+        thumbnail: { url: "org/u/plans/plan-1/branding/thumbnail/new.png" },
+      },
+    });
+
+    expect(updateData().backgroundImg).toBeNull();
+    expect(updateData().thumbnailImg).toBe(
+      "org/u/plans/plan-1/branding/thumbnail/new.png",
+    );
+  });
+
+  it("clears a deleted Featured Image", async () => {
+    await callPut({
+      brandImages: {
+        header: { url: "org/u/plans/plan-1/branding/background/new.jpg" },
+        thumbnail: null,
+      },
+    });
+
+    expect(updateData().thumbnailImg).toBeNull();
+    expect(updateData().backgroundImg).toBe(
+      "org/u/plans/plan-1/branding/background/new.jpg",
+    );
+  });
+
+  it("keeps the stored images when the slots are simply not sent", async () => {
+    await callPut({
+      brandImages: { secondaryBanner: { url: "org/u/banner.png" } },
+    });
+
+    expect(updateData().backgroundImg).toBe(
+      "org/u/plans/plan-1/branding/background/old.jpg",
+    );
+    expect(updateData().thumbnailImg).toBe(
+      "org/u/plans/plan-1/branding/thumbnail/old.png",
+    );
+  });
+});

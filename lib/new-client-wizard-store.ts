@@ -382,6 +382,20 @@ const keepSmallDataUrl = (value: unknown, maxChars: number): string => {
   return value.length <= maxChars ? value : "";
 };
 
+/**
+ * Characters of inline (`data:` URL) Step 1 image bytes the localStorage snapshot
+ * may hold IN TOTAL.
+ *
+ * An inline image is the only copy of a crop that has not reached R2 yet: the
+ * editor hands the crop over as a data URL and the upload swaps in the storage
+ * key afterwards. Dropping those bytes from the snapshot (which the per-slot caps
+ * used to do above 10 000 / 120 000 chars) meant a refresh lost the image the
+ * advisor had just chosen and put the draft row's PREVIOUS image back. A single
+ * crop is kept whole while it fits the budget; localStorage is ~5 MB per origin,
+ * so this leaves room for the rest of the draft alongside it.
+ */
+export const SNAPSHOT_INLINE_IMAGE_BUDGET = 2_500_000;
+
 // Remove originalImage from cropData (it can be a large base64 string).
 const stripOriginalFromCropData = (cropData: any): any => {
   if (!cropData || typeof cropData !== "object") return cropData;
@@ -2759,115 +2773,83 @@ export const useNewClientWizardStore = create<NewClientWizardState>()(
           };
         }
 
-        // Remove base64 URLs from companyBasics (companyLogo and brandImages)
+        // Step 1 images (companyLogo + brandImages): the snapshot keeps an inline
+        // `data:` URL while it still fits the budget, and R2 keys always.
+        //
+        // These bytes are the only copy of a crop that has not reached R2 yet, so
+        // they must survive a refresh — see SNAPSHOT_INLINE_IMAGE_BUDGET. The
+        // duplicate copies the editor keeps (`previewUrl`, `originalUrl`,
+        // `cropData.originalImage`) are still dropped: only `url` renders.
         if (cleanedStepData.companyBasics) {
+          const basics = cleanedStepData.companyBasics;
+          let inlineBudget = SNAPSHOT_INLINE_IMAGE_BUDGET;
+          const keepInlineUrl = (
+            value: unknown,
+          ): { url: string; dropped: boolean } => {
+            if (typeof value !== "string" || !value) {
+              return { url: "", dropped: false };
+            }
+            if (!value.startsWith("data:image/")) {
+              return { url: value, dropped: false }; // R2 key or http/path URL
+            }
+            if (value.length > inlineBudget) {
+              return { url: "", dropped: true };
+            }
+            inlineBudget -= value.length;
+            return { url: value, dropped: false };
+          };
+          const snapshotSlot = (slot: any): any | null => {
+            if (!slot || typeof slot !== "object") return null;
+            const { url, dropped } = keepInlineUrl(slot.url);
+            // A crop too large for the budget is dropped as a WHOLE slot: leaving
+            // an empty `url` behind would render as a slot that has a value but
+            // no image, and the draft row's old image must not fill it either.
+            if (dropped) return null;
+            return {
+              ...slot,
+              url,
+              previewUrl: "",
+              originalUrl: "",
+              cropData: stripOriginalFromCropData(slot.cropData),
+            };
+          };
+
+          const logo = basics.companyLogo;
+          const logoUrl = keepInlineUrl(logo?.url);
+          const brandImages = basics.brandImages as
+            | Record<string, any>
+            | undefined;
+          const snapshotBrandImages = brandImages
+            ? Object.fromEntries(
+                Object.entries(brandImages).flatMap(([key, slot]) => {
+                  if (key === "_meta") return [[key, slot]];
+                  const next = snapshotSlot(slot);
+                  return next ? [[key, next]] : [];
+                }),
+              )
+            : undefined;
+
           cleanedStepData.companyBasics = {
-            ...cleanedStepData.companyBasics,
-            // Remove companyLogo base64 URL
-            companyLogo: cleanedStepData.companyBasics.companyLogo
-              ? {
-                  ...cleanedStepData.companyBasics.companyLogo,
-                  // Keep small CROPPED preview locally (helps reopen modal after refresh),
-                  // but don't store large base64 blobs in localStorage.
-                  url: keepSmallDataUrl(
-                    cleanedStepData.companyBasics.companyLogo.url,
-                    120_000,
-                  ),
-                  previewUrl: "",
-                  originalUrl: "",
-                  cropData: stripOriginalFromCropData(
-                    cleanedStepData.companyBasics.companyLogo.cropData,
-                  ),
-                  normalizedData: cleanedStepData.companyBasics.companyLogo
-                    .normalizedData
-                    ? {
-                        ...cleanedStepData.companyBasics.companyLogo
-                          .normalizedData,
-                        horizontal: "", // Remove base64 content
-                        square: "", // Remove base64 content
-                      }
-                    : undefined,
-                }
+            ...basics,
+            companyLogo: logo
+              ? logoUrl.dropped
+                ? null
+                : {
+                    ...logo,
+                    url: logoUrl.url,
+                    previewUrl: "",
+                    originalUrl: "",
+                    cropData: stripOriginalFromCropData(logo.cropData),
+                    normalizedData: logo.normalizedData
+                      ? {
+                          ...logo.normalizedData,
+                          horizontal: "", // Remove base64 content
+                          square: "", // Remove base64 content
+                        }
+                      : undefined,
+                  }
               : null,
-            // Remove base64 data URLs from brandImages but preserve R2 keys
-            // (R2 keys are short strings like "org/.../branding/background/..." — safe to persist)
-            brandImages: cleanedStepData.companyBasics.brandImages
-              ? {
-                  ...cleanedStepData.companyBasics.brandImages,
-                  header: cleanedStepData.companyBasics.brandImages.header
-                    ? {
-                        ...cleanedStepData.companyBasics.brandImages.header,
-                        url: keepSmallDataUrl(
-                          cleanedStepData.companyBasics.brandImages.header.url,
-                          10_000,
-                        ),
-                        previewUrl: "",
-                        originalUrl: "",
-                        cropData: stripOriginalFromCropData(
-                          cleanedStepData.companyBasics.brandImages.header.cropData,
-                        ),
-                      }
-                    : undefined,
-                  thumbnail: cleanedStepData.companyBasics.brandImages.thumbnail
-                    ? {
-                        ...cleanedStepData.companyBasics.brandImages.thumbnail,
-                        url: keepSmallDataUrl(
-                          cleanedStepData.companyBasics.brandImages.thumbnail.url,
-                          10_000,
-                        ),
-                        previewUrl: "",
-                        originalUrl: "",
-                        cropData: stripOriginalFromCropData(
-                          cleanedStepData.companyBasics.brandImages.thumbnail.cropData,
-                        ),
-                      }
-                    : undefined,
-                  secondaryBanner: cleanedStepData.companyBasics.brandImages
-                    .secondaryBanner
-                    ? {
-                        ...cleanedStepData.companyBasics.brandImages
-                          .secondaryBanner,
-                        url: keepSmallDataUrl(
-                          cleanedStepData.companyBasics.brandImages.secondaryBanner.url,
-                          10_000,
-                        ),
-                        previewUrl: "",
-                        originalUrl: "",
-                        cropData: stripOriginalFromCropData(
-                          cleanedStepData.companyBasics.brandImages.secondaryBanner.cropData,
-                        ),
-                      }
-                    : undefined,
-                  favicon: cleanedStepData.companyBasics.brandImages.favicon
-                    ? {
-                        ...cleanedStepData.companyBasics.brandImages.favicon,
-                        url: keepSmallDataUrl(
-                          cleanedStepData.companyBasics.brandImages.favicon.url,
-                          10_000,
-                        ),
-                        previewUrl: "",
-                        originalUrl: "",
-                        cropData: stripOriginalFromCropData(
-                          cleanedStepData.companyBasics.brandImages.favicon.cropData,
-                        ),
-                      }
-                    : undefined,
-                  logo: cleanedStepData.companyBasics.brandImages.logo
-                    ? {
-                        ...cleanedStepData.companyBasics.brandImages.logo,
-                        url: keepSmallDataUrl(
-                          cleanedStepData.companyBasics.brandImages.logo.url,
-                          10_000,
-                        ),
-                        previewUrl: "",
-                        originalUrl: "",
-                        cropData: stripOriginalFromCropData(
-                          cleanedStepData.companyBasics.brandImages.logo.cropData,
-                        ),
-                      }
-                    : undefined,
-                }
-              : undefined,
+            brandImages: snapshotBrandImages,
           };
         }
 

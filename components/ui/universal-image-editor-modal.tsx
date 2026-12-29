@@ -508,6 +508,20 @@ interface UniversalImageEditorModalProps {
   previewDataUrl?: string;
   /** Fired when the modal starts/finishes uploading the edited image to R2. */
   onUploadStateChange?: (uploading: boolean) => void;
+
+  /**
+   * Whether the modal should upload the crop itself, to the ADVISOR folder
+   * (`uploads/advisor/…`), and hand the caller that key with a second `onChange`.
+   *
+   * Plan branding (a plan's Company Logo) must NOT take that key: its caller
+   * uploads through `uploadBrandingToR2` into `plans/{planId}/branding/logo/…`,
+   * and the modal's second `onChange` used to overwrite that plan-scoped key
+   * with the advisor-folder one. Those callers pass `false` and own the upload.
+   *
+   * Default `true` — a contact logo or an advisor headshot/logo has no plan, so
+   * the modal is the only thing that can store it.
+   */
+  uploadToR2?: boolean;
 }
 
 async function validateImage(
@@ -592,6 +606,7 @@ export function UniversalImageEditorModal({
   normalizeLogoForHeader: normalizeLogoForHeaderProp,
   previewDataUrl,
   onUploadStateChange,
+  uploadToR2 = true,
 }: UniversalImageEditorModalProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -2333,8 +2348,12 @@ export function UniversalImageEditorModal({
 
     const finalize = async () => {
       try {
+        // `uploadToR2={false}` hands the upload to the caller (plan branding, which
+        // must land in plans/{planId}/branding/{slot}/… rather than the advisor's
+        // own folder). See UniversalImageEditorModalProps.uploadToR2.
         const shouldStoreInR2 =
-          type === "headshot" || type === "logo" || type === "custom";
+          uploadToR2 &&
+          (type === "headshot" || type === "logo" || type === "custom");
 
         /**
          * Hand the crop over NOW, as the data URL the editor just produced.

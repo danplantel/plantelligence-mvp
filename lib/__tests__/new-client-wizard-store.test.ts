@@ -381,3 +381,78 @@ describe("saveAsDraft", () => {
     expect(mocks.fetch).toHaveBeenCalledTimes(2);
   });
 });
+
+/**
+ * What the localStorage snapshot carries for Step 1 images.
+ *
+ * An inline crop is the ONLY copy of an image whose upload has not landed yet.
+ * The snapshot used to blank every data URL over 10 000 chars (120 000 for the
+ * logo), so a refresh mid-upload restored the draft row's PREVIOUS image and a
+ * deleted image came back.
+ */
+describe("Step 1 image snapshot", () => {
+  function snapshotCompanyBasics() {
+    const raw = localStorage.getItem("new-client-wizard");
+    if (!raw) throw new Error("no snapshot was written");
+    return JSON.parse(raw).state.stepData.companyBasics;
+  }
+
+  it("keeps a freshly cropped Featured Image that has not reached R2 yet", () => {
+    const crop = `data:image/png;base64,${"A".repeat(1_500_000)}`;
+    useNewClientWizardStore.setState({
+      stepData: {
+        companyBasics: {
+          companyName: "Ayres Hotel",
+          brandImages: {
+            thumbnail: {
+              url: crop,
+              previewUrl: crop,
+              originalUrl: crop,
+              cropData: { originalImage: crop },
+            },
+          },
+        },
+      } as any,
+    });
+
+    const basics = snapshotCompanyBasics();
+    expect(basics.brandImages.thumbnail.url).toBe(crop);
+    // The duplicate copies of the same bytes are still dropped.
+    expect(basics.brandImages.thumbnail.previewUrl).toBe("");
+    expect(basics.brandImages.thumbnail.originalUrl).toBe("");
+    expect(basics.brandImages.thumbnail.cropData.originalImage).toBeUndefined();
+  });
+
+  it("drops a crop too large for the whole budget as a slot, not as an empty image", () => {
+    const huge = `data:image/png;base64,${"A".repeat(2_600_000)}`;
+    useNewClientWizardStore.setState({
+      stepData: {
+        companyBasics: {
+          companyName: "Ayres Hotel",
+          brandImages: { thumbnail: { url: huge } },
+        },
+      } as any,
+    });
+
+    expect(snapshotCompanyBasics().brandImages.thumbnail).toBeUndefined();
+  });
+
+  it("keeps a storage key however much inline image data precedes it", () => {
+    useNewClientWizardStore.setState({
+      stepData: {
+        companyBasics: {
+          companyName: "Ayres Hotel",
+          brandImages: {
+            header: {
+              url: "org/u/plans/p/branding/background/hero.jpg",
+            },
+          },
+        },
+      } as any,
+    });
+
+    expect(snapshotCompanyBasics().brandImages.header.url).toBe(
+      "org/u/plans/p/branding/background/hero.jpg",
+    );
+  });
+});

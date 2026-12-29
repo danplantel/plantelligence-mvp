@@ -642,35 +642,49 @@ export async function PUT(
       }
     }
 
-    // Extract brand images from brandImages object
-    let backgroundImg =
-      (brandImages as any)?.header?.url ||
-      (brandImages as any)?.thumbnail?.url ||
-      existingClient.backgroundImg;
-    let backgroundImgName =
-      (brandImages as any)?.header?.fileName ||
-      existingClient.backgroundImgName;
-    let thumbnailImg =
-      (brandImages as any)?.thumbnail?.url || existingClient.thumbnailImg;
-    let thumbnailImgName =
-      (brandImages as any)?.thumbnail?.fileName ||
-      existingClient.thumbnailImgName;
-    let secondaryBannerImg =
-      (brandImages as any)?.secondaryBanner?.url ||
-      existingClient.secondaryBannerImg;
-    let secondaryBannerImgName =
-      (brandImages as any)?.secondaryBanner?.fileName ||
-      existingClient.secondaryBannerImgName;
+    // Extract brand images from brandImages object.
+    //
+    // A slot the advisor DELETED arrives as `null` (the branding editor writes one
+    // for a removed image). Two bugs lived here:
+    //   - the hero fell back to the Featured Image's URL, so deleting the Hero
+    //     Banner Image saved the thumbnail as the hero; and
+    //   - a cleared slot fell back to the stored column, so a delete never stuck
+    //     and the image came back on the next load.
+    // Absent (undefined) still means "not sent" and keeps the stored value, so a
+    // narrow payload that carries no images cannot wipe them.
+    const imageSlot = (key: string) => (brandImages as any)?.[key];
+    const cleared = (key: string) => imageSlot(key) === null;
+    let backgroundImg = cleared("header")
+      ? null
+      : imageSlot("header")?.url || existingClient.backgroundImg;
+    let backgroundImgName = cleared("header")
+      ? null
+      : imageSlot("header")?.fileName || existingClient.backgroundImgName;
+    let thumbnailImg = cleared("thumbnail")
+      ? null
+      : imageSlot("thumbnail")?.url || existingClient.thumbnailImg;
+    let thumbnailImgName = cleared("thumbnail")
+      ? null
+      : imageSlot("thumbnail")?.fileName || existingClient.thumbnailImgName;
+    let secondaryBannerImg = cleared("secondaryBanner")
+      ? null
+      : imageSlot("secondaryBanner")?.url || existingClient.secondaryBannerImg;
+    let secondaryBannerImgName = cleared("secondaryBanner")
+      ? null
+      : imageSlot("secondaryBanner")?.fileName ||
+        existingClient.secondaryBannerImgName;
     // The Employee Resources hub's header band has no Client column — it lives in
     // `employeePortalPreview` (below), because that hub is opt-in and does not own a
     // Benefit row. Read here so the Brand Images slot saves with the other images.
     const employeeResourcesHeroUrl = String(
       (brandImages as any)?.employeeResourcesHero?.url || "",
     ).trim();
-    let faviconImg =
-      (brandImages as any)?.favicon?.url || existingClient.faviconImg;
-    let faviconImgName =
-      (brandImages as any)?.favicon?.fileName || existingClient.faviconImgName;
+    let faviconImg = cleared("favicon")
+      ? null
+      : imageSlot("favicon")?.url || existingClient.faviconImg;
+    let faviconImgName = cleared("favicon")
+      ? null
+      : imageSlot("favicon")?.fileName || existingClient.faviconImgName;
 
     if (brandImages && typeof brandImages === "object") {
       const headerCropData = (brandImages as any)?.header?.cropData as

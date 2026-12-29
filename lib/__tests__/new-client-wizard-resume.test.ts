@@ -9,6 +9,7 @@ import {
   formatSavedAt,
   hasMeaningfulLocalWork,
   lookupDraft,
+  mergeResumeStepData,
   peekPendingDraftId,
   readLocalSavedAt,
   readWizardOwner,
@@ -282,5 +283,90 @@ describe("hasMeaningfulLocalWork", () => {
     expect(
       hasMeaningfulLocalWork({ keyContacts: { contacts: [{ id: "c1" }] } }),
     ).toBe(true);
+  });
+});
+
+/**
+ * Merging the draft row under the browser snapshot.
+ *
+ * Step 1 images are the set the advisor is actively editing: a deleting click or
+ * a crop still being uploaded is in the snapshot and NOT yet in the row, so the
+ * snapshot has to win for them. Every other field keeps the old rule — an empty
+ * local value must not blank a saved one.
+ */
+describe("mergeResumeStepData", () => {
+  const serverBasics = {
+    companyName: "Ayres Hotel",
+    companyLogo: { url: "org/u/plans/p/branding/logo/old.png" },
+    brandImages: {
+      header: { url: "org/u/plans/p/branding/background/old.jpg" },
+      thumbnail: { url: "org/u/plans/p/branding/thumbnail/old.png" },
+    },
+  };
+
+  it("does not resurrect a brand image the advisor deleted", () => {
+    const merged = mergeResumeStepData(
+      {
+        companyBasics: {
+          brandImages: {
+            // `header` was removed (null → dropped from the snapshot)
+            header: null,
+            thumbnail: { url: "org/u/plans/p/branding/thumbnail/old.png" },
+          },
+        },
+      },
+      { companyBasics: serverBasics },
+    );
+
+    expect(merged.companyBasics.brandImages.header ?? null).toBeNull();
+    expect(merged.companyBasics.brandImages.thumbnail.url).toBe(
+      "org/u/plans/p/branding/thumbnail/old.png",
+    );
+  });
+
+  it("keeps the crop whose upload had not finished over the row's old image", () => {
+    const crop = "data:image/png;base64,AAAA";
+    const merged = mergeResumeStepData(
+      { companyBasics: { brandImages: { thumbnail: { url: crop } } } },
+      { companyBasics: serverBasics },
+    );
+
+    expect(merged.companyBasics.brandImages.thumbnail.url).toBe(crop);
+  });
+
+  it("keeps a removed logo removed", () => {
+    const merged = mergeResumeStepData(
+      { companyBasics: { companyLogo: null } },
+      { companyBasics: serverBasics },
+    );
+
+    expect(merged.companyBasics.companyLogo).toBeNull();
+  });
+
+  it("keeps a fresh logo over the row's", () => {
+    const merged = mergeResumeStepData(
+      { companyBasics: { companyLogo: { url: "data:image/png;base64,BBBB" } } },
+      { companyBasics: serverBasics },
+    );
+
+    expect(merged.companyBasics.companyLogo.url).toBe(
+      "data:image/png;base64,BBBB",
+    );
+  });
+
+  it("still lets the saved row fill in what the snapshot does not carry", () => {
+    const merged = mergeResumeStepData(
+      { companyBasics: { companyName: "", heroTitle: "Typed after the save" } },
+      { companyBasics: serverBasics },
+    );
+
+    // An empty local field never blanks a saved one.
+    expect(merged.companyBasics.companyName).toBe("Ayres Hotel");
+    // …and typing the row has not seen yet still wins.
+    expect(merged.companyBasics.heroTitle).toBe("Typed after the save");
+    // A snapshot with no images at all leaves the row's images alone.
+    expect(merged.companyBasics.brandImages.header.url).toBe(
+      "org/u/plans/p/branding/background/old.jpg",
+    );
   });
 });

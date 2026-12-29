@@ -113,6 +113,10 @@ function putFileToPresignedUrl(
       reject(new Error(`Upload failed: ${xhr.status}`));
     };
     xhr.onerror = () => reject(new Error("Upload network error"));
+    // An aborted PUT fires `onabort`, never `onerror` — without this the promise
+    // stayed pending forever, so the caller's upload never settled and the wizard
+    // kept waiting on it (its saved state, its pending-upload counter).
+    xhr.onabort = () => reject(new Error("Upload aborted"));
     xhr.send(file);
   });
 }

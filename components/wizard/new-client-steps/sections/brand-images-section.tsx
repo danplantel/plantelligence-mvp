@@ -200,9 +200,13 @@ export function BrandImagesSection({
         // Ignore if already revoked
       }
     }
+    // `null` — not `undefined` — is "removed" in this data model: `undefined` is
+    // dropped by JSON.stringify on the way to the API, which then kept the image
+    // it had stored, and skipped by the resume merge, which resurrected a deleted
+    // image from the draft row. A null is an explicit clear all the way down.
     const updatedBrandImages = {
       ...brandImages,
-      [slotKey]: undefined,
+      [slotKey]: null,
     };
     // Await the parent's removal chain (R2 delete + persistence) so the Delete
     // button's spinner stays visible until the image is actually gone.

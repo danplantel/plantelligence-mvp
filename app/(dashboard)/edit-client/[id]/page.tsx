@@ -5378,6 +5378,10 @@ export default function EditClientPage() {
                   <UniversalImageEditorModal
                     type="logo"
                     allowBackgroundRemoval
+                    // The plan owns the logo upload (plans/{planId}/branding/logo/…):
+                    // the modal's own upload targets the advisor folder and used to
+                    // fire a second onChange that overwrote this plan-scoped key.
+                    uploadToR2={false}
                     icon={<ImageIcon className="w-4 h-4" />}
                     value={companyData.companyLogo?.url || ""}
                     fileName={companyData.companyLogo?.fileName || ""}
