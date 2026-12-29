@@ -4,6 +4,16 @@ import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
 import { R2_FILEURL_PLACEHOLDER, isR2Configured } from "@/lib/r2";
 import { resolvePersistedDocumentCategory } from "@/lib/document-category";
+import {
+  capacityBenefitOf,
+  documentCapacityKey,
+  normalizeDocumentLanguage,
+} from "@/lib/documents/document-capacity";
+import {
+  checkPlanDocumentCapacity,
+  documentCapacityErrorBody,
+  loadPlanCapacityState,
+} from "@/lib/documents/document-capacity.server";
 import { resolvePlanAccess } from "@/lib/teammates/access.server";
 import { detachDocumentFromPlanTopics } from "@/lib/topics/detach-document.server";
 
@@ -228,6 +238,53 @@ export async function PATCH(
       fileName: updateData.fileName,
       hasLanguage: updateData.language !== undefined,
     });
+
+    // The cap follows the document: moving it to another benefit or language, or taking
+    // it out of the archive, can push the destination bucket past nine. The document
+    // itself is excluded from the count — it is moving, not being added.
+    const resultingCategory =
+      updateData.category !== undefined ? updateData.category : document.category;
+    const resultingLanguage =
+      updateData.language !== undefined ? updateData.language : document.language;
+    const resultingArchivedAt =
+      updateData.archivedAt !== undefined ? updateData.archivedAt : document.archivedAt;
+    const afterRow = {
+      type: document.type,
+      category: resultingCategory,
+      language: resultingLanguage,
+      storageKey:
+        updateData.storageKey !== undefined
+          ? updateData.storageKey
+          : document.storageKey,
+    };
+    const bucketChanged =
+      documentCapacityKey(
+        capacityBenefitOf(afterRow),
+        normalizeDocumentLanguage(resultingLanguage),
+      ) !==
+      documentCapacityKey(
+        capacityBenefitOf(document),
+        normalizeDocumentLanguage(document.language),
+      );
+    const isBeingRestored = document.archivedAt != null && resultingArchivedAt == null;
+
+    if (
+      document.clientId &&
+      resultingArchivedAt == null &&
+      (bucketChanged || isBeingRestored)
+    ) {
+      const capacityState = await loadPlanCapacityState(document.clientId);
+      const capacityViolations = checkPlanDocumentCapacity(
+        capacityState,
+        [afterRow],
+        { excludeDocumentIds: [documentId] },
+      );
+      if (capacityViolations.length > 0) {
+        return NextResponse.json(documentCapacityErrorBody(capacityViolations), {
+          status: 409,
+        });
+      }
+    }
 
     const updatedDocument = await prisma.document.update({
       where: { id: documentId },

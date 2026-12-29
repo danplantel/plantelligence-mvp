@@ -9,7 +9,17 @@ import {
 } from "@/lib/teammates/access.server";
 import { getAuthorizedClient } from "@/lib/teammates/plan-guard.server";
 import { resolvePersistedDocumentCategory } from "@/lib/document-category";
+import {
+  CUSTOM_BENEFIT_CATEGORY,
+  customBenefitTitleFromHubs,
+} from "@/lib/benefit-custom-name";
 import { sortDocumentRowsByCustomOrder } from "@/lib/documents/document-sort";
+import { normalizeDocumentLanguage } from "@/lib/documents/document-capacity";
+import {
+  checkPlanDocumentCapacity,
+  documentCapacityErrorBody,
+  loadPlanCapacityState,
+} from "@/lib/documents/document-capacity.server";
 
 export async function GET(request: NextRequest) {
   try {
@@ -128,9 +138,33 @@ export async function GET(request: NextRequest) {
       viewUrl: `/api/documents/${doc.id}/view`,
     }));
 
+    // The plan's Custom benefit is stored under "Company / Plan Sponsor" with the
+    // advisor's own name in `title`. The Documents page's capacity strip shows that
+    // name where "Other Benefits" would otherwise stand, so it needs the name — and
+    // only when one plan was asked for, since a plan-less list has no single Custom
+    // benefit to name. A placeholder title reads as no name at all (the helper decides),
+    // which leaves the strip on its generic wording.
+    let customBenefitTitle: string | null = null;
+    if (clientId && typeof whereClause.clientId === "string") {
+      const customBenefit = await prisma.benefit.findFirst({
+        where: {
+          clientId: whereClause.clientId,
+          category: CUSTOM_BENEFIT_CATEGORY,
+        },
+        select: { title: true },
+      });
+      customBenefitTitle = customBenefitTitleFromHubs([
+        {
+          category: CUSTOM_BENEFIT_CATEGORY,
+          title: customBenefit?.title ?? null,
+        },
+      ]);
+    }
+
     return NextResponse.json({
       success: true,
       data: documents,
+      customBenefitTitle,
     });
   } catch (error) {
     console.error("Error fetching documents:", error);
@@ -253,6 +287,29 @@ export async function POST(request: NextRequest) {
         });
       }
 
+      // Hard cap: nine active documents per benefit and language for this plan. The
+      // idempotency guard above runs first, so retrying a document that is already
+      // stored never reads as a tenth.
+      const docLanguage = normalizeDocumentLanguage(language);
+      const capacityState = await loadPlanCapacityState(client.id);
+      const capacityViolations = checkPlanDocumentCapacity(
+        capacityState,
+        [
+          {
+            type: docType,
+            category: categoryHub,
+            language: docLanguage,
+            storageKey: storageKey.trim(),
+          },
+        ],
+        { skipStoredKeys: true },
+      );
+      if (capacityViolations.length > 0) {
+        return NextResponse.json(documentCapacityErrorBody(capacityViolations), {
+          status: 409,
+        });
+      }
+
       const doc = await prisma.document.create({
         data: {
           title: (title ?? fileName.replace(/\.[^.]+$/, "")) || "Document",
@@ -261,7 +318,7 @@ export async function POST(request: NextRequest) {
           storageKey: storageKey.trim(),
           type: docType,
           shortDescription: shortDescription ?? null,
-          language: language ?? "EN",
+          language: docLanguage,
           clientId: client.id,
           category: categoryHub,
           categorySuggested: suggested,

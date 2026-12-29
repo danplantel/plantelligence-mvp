@@ -56,6 +56,7 @@ vi.mock("@/lib/gemini-suggest-doc-name", () => ({
 
 vi.mock("@/lib/upload-to-r2", () => ({
   uploadFileToR2: vi.fn(async () => null),
+  deleteFromR2: vi.fn(async () => true),
 }));
 
 vi.mock("@/hooks/useProfileLibraryAvailability", () => ({
@@ -580,5 +581,52 @@ describe("DocumentsUploadSection review list", () => {
     expect(
       screen.getByDisplayValue("Explica los beneficios del plan."),
     ).toBeInTheDocument();
+  });
+
+  it("stops a review row that would take its benefit and language past the cap", async () => {
+    const onDocumentsChange = vi.fn();
+    // Nine Retirement documents already in English: that bucket is full.
+    const existing = Array.from({ length: 9 }, (_, index) => ({
+      id: `cm-retirement-en-${index}`,
+      name: `Retirement Document ${index + 1}`,
+      file: "r2:stored",
+      type: "other",
+      size: 10,
+      status: "success",
+      originalFileName: `retirement-english-${index + 1}.pdf`,
+      category: "Retirement",
+      language: "EN",
+    }));
+
+    render(
+      <DocumentsUploadSection
+        documents={existing as any}
+        onDocumentsChange={onDocumentsChange}
+      />,
+    );
+
+    dropFile("tenth.pdf");
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Start uploading 1 file/i }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(/Review 1 file\s+before adding/i),
+      ).toBeInTheDocument(),
+    );
+
+    // The review list says which bucket is full, in the same words the API uses.
+    const warning = await screen.findByTestId("review-capacity-warning");
+    expect(warning).toHaveTextContent(
+      "Retirement · English is at its limit of 9 documents",
+    );
+
+    // Confirming is refused even with the attestation ticked, and nothing is added.
+    fireEvent.click(screen.getByRole("checkbox"));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Add document" })).toBeDisabled(),
+    );
+    expect(onDocumentsChange).not.toHaveBeenCalled();
   });
 });

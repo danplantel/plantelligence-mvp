@@ -27,6 +27,8 @@ import { BenefitDocumentSection, RetirementDocumentItem } from "@/components/pag
 import { DocumentPreviewModal } from "@/components/pages/documents/components/document-preview-modal";
 import { DocumentEditModal } from "@/components/pages/documents/components/document-edit-modal";
 import { DocumentUploadTab } from "@/components/pages/documents/tabs/document-upload-tab";
+import { DocumentCapacityStrip } from "@/components/pages/documents/components/document-capacity-strip";
+import { documentCapacityBenefits } from "@/lib/documents/document-capacity";
 import type { SaveStatus } from "@/components/layout/save-status-badge";
 import { SaveStatusToast } from "@/components/layout/save-status-toast";
 import { DocumentsCalendarView } from "@/components/pages/documents/views/documents-calendar-view";
@@ -146,6 +148,13 @@ export default function DocumentsPage() {
   // Plan-scoped documents loaded explicitly (brute-force) for the selected plan.
   // `isLoadingDocs` drives a spinner dialog while a plan switch reloads docs.
   const [documents, setDocuments] = useState<Document[]>([]);
+  /**
+   * The selected plan's Custom benefit name, as the documents API reports it — the
+   * advisor's own name for the benefit stored under "Company / Plan Sponsor". Empty
+   * when the plan has no Custom benefit, or has never named it; the capacity strip
+   * then falls back to "Other Benefits".
+   */
+  const [customBenefitTitle, setCustomBenefitTitle] = useState("");
   const [isLoadingDocs, setIsLoadingDocs] = useState(false);
   const [docsLoadedForPlan, setDocsLoadedForPlan] = useState<string | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -247,6 +256,8 @@ export default function DocumentsPage() {
         // never linger while the new plan's documents are being fetched.
         setDocuments([]);
         setDocsLoadedForPlan(null);
+        // A Custom benefit name belongs to the plan it was loaded for.
+        setCustomBenefitTitle("");
         setIsLoadingDocs(true);
       }
       setIsLoading(true);
@@ -265,10 +276,16 @@ export default function DocumentsPage() {
           (doc, idx, arr) => arr.findIndex((d) => d.id === doc.id) === idx,
         );
         setDocuments(deduped);
+        setCustomBenefitTitle(
+          typeof json?.customBenefitTitle === "string"
+            ? json.customBenefitTitle
+            : "",
+        );
         setDocsLoadedForPlan(planId);
       } catch (error) {
         console.error("Error fetching documents:", error);
         setDocuments([]);
+        setCustomBenefitTitle("");
         setDocsLoadedForPlan(null);
         toast.error("Failed to fetch documents");
       } finally {
@@ -395,6 +412,7 @@ export default function DocumentsPage() {
     // under the new plan header while the brute-force fetch runs. The
     // docFetchKey effect below performs the actual load (with a spinner).
     setDocuments([]);
+    setCustomBenefitTitle("");
     setDocsLoadedForPlan(null);
     setDocPreviews({});
     setExpandedRow("");
@@ -505,6 +523,17 @@ export default function DocumentsPage() {
     sortedDocuments.forEach((doc) => { const lang = (doc as any).language; if (lang === "ES" || lang === "EN") languages.add(lang); else languages.add("EN"); });
     return Array.from(languages).sort((a, b) => (a === "EN" && b === "ES" ? -1 : a === "ES" && b === "EN" ? 1 : 0));
   }, [sortedDocuments]);
+
+  /**
+   * The rows the capacity strip accounts for. A plan's Custom benefit takes the
+   * "Other Benefits" slot under its own name, counting the "Company / Plan Sponsor"
+   * bucket its documents are filed in — the advisor reads the benefit they named, not
+   * a catch-all.
+   */
+  const capacityBenefits = useMemo(
+    () => documentCapacityBenefits(customBenefitTitle),
+    [customBenefitTitle],
+  );
 
   const retirementDocs = useMemo<RetirementDocumentItem[]>(() => {
     const mappedDocs = sortedDocuments.map((doc) => {
@@ -789,6 +818,14 @@ export default function DocumentsPage() {
                         You can upload up to 10 files at once. For larger batches, upload in groups of 10 or fewer.
                       </AlertDescription>
                     </DismissibleAlert>
+                    {/* Where this plan stands against the cap, on the tab where it is
+                        spent: nine documents per benefit, per language. */}
+                    <DocumentCapacityStrip
+                      documents={documents}
+                      benefits={capacityBenefits}
+                      data-testid="upload-capacity-strip"
+                      className="mb-4"
+                    />
                     <DocumentUploadTab
                       selectedPlan={selectedPlan}
                       companyName={
@@ -821,6 +858,10 @@ export default function DocumentsPage() {
                   <div className="space-y-4">
                     <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Documents List</h3>
                     <p className="text-sm text-muted-foreground">Review and manage all documents for this plan. Use the filters to narrow results, click column headers to sort, and expand rows to preview.</p>
+                    <DocumentCapacityStrip
+                      documents={documents}
+                      benefits={capacityBenefits}
+                    />
                     <div className="flex flex-wrap items-center gap-3 justify-between">
                       <div className="flex items-center gap-3 flex-wrap">
                         <Select value={categoryFilter} onValueChange={(v) => setCategoryFilter(v)}><SelectTrigger className="h-8 w-[160px] text-xs"><SelectValue placeholder="Category" /></SelectTrigger><SelectContent><SelectItem value="all" disabled={viewMode === "preview"}>All Categories</SelectItem><SelectItem value="Retirement">Retirement</SelectItem><SelectItem value="Group Health">Group Health</SelectItem><SelectItem value="Group Life">Group Life</SelectItem><SelectItem value="Multiple" disabled={viewMode === "preview"}>Multiple</SelectItem><SelectItem value="Other Benefits" disabled={viewMode === "preview"}>Other</SelectItem>{uniqueCategories.filter((c) => !["Retirement","Group Health","Group Life","Multiple","Other Benefits"].includes(c)).map((cat) => (<SelectItem key={cat} value={cat}>{cat}</SelectItem>))}</SelectContent></Select>

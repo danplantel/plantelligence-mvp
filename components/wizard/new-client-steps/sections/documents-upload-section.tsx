@@ -76,6 +76,15 @@ import {
   type BulkCategoryAssignmentHint,
   type BulkSuggestInputDoc,
 } from "@/lib/document-bulk-category-suggest";
+import {
+  capacityBenefitOf,
+  describeDocumentCapacityViolation,
+  documentCapacityFor,
+  documentLanguageLabel,
+  findDocumentCapacityViolations,
+  normalizeDocumentLanguage,
+} from "@/lib/documents/document-capacity";
+import { deleteFromR2 } from "@/lib/upload-to-r2";
 
 const MAX_BATCH_FILE_COUNT = 10;
 const MAX_BATCH_PDF_COUNT = 25;
@@ -228,6 +237,22 @@ export function DocumentsUploadSection({
    *  `documents` snapshot captured when the upload began. */
   const documentsRef = useRef<Document[]>(documents);
   documentsRef.current = documents;
+
+  /**
+   * Review rows that would push their benefit+language bucket past the nine-document
+   * cap once added.
+   *
+   * Checked here rather than only by the API so the advisor is stopped in the list
+   * where they can still fix it — change the category, or remove a row — instead of
+   * watching a save fail with nothing to point at. Category edits inside the review
+   * rows recompute this, so moving a document to a benefit with room clears the warning
+   * immediately. The API enforces the same rule regardless: this is the explanation,
+   * not the gate.
+   */
+  const reviewCapacityViolations = useMemo(
+    () => findDocumentCapacityViolations(documents, reviewDocuments),
+    [documents, reviewDocuments],
+  );
   /** Scroll target for the review list when uploads finish. */
   const reviewSectionRef = useRef<HTMLDivElement>(null);
   /** Scroll target for the "Uploading…" status card shown while files upload/naming. */
@@ -1353,6 +1378,44 @@ export function DocumentsUploadSection({
               ?.confidence,
           };
 
+          // The hard cap, per benefit and language. Refused before the row is added so
+          // the advisor keeps the form open and can change the category, and the file
+          // just uploaded is removed from R2 rather than left orphaned.
+          const capacity = documentCapacityFor(
+            documentsRef.current,
+            capacityBenefitOf(newDocument),
+            normalizeDocumentLanguage(newDocument.language),
+          );
+          if (capacity.full) {
+            toast.error(
+              `${capacity.benefit} · ${documentLanguageLabel(capacity.language)} is at its limit`,
+              {
+                description: describeDocumentCapacityViolation({
+                  benefit: capacity.benefit,
+                  language: capacity.language,
+                  used: capacity.used,
+                  incoming: 1,
+                  limit: capacity.limit,
+                }),
+              },
+            );
+            if (storageKeyPayload) {
+              void deleteFromR2(storageKeyPayload).catch(() => {});
+            }
+            setUploadProgress({
+              total: 1,
+              completed: 1,
+              currentFile: null,
+              currentFileBytes: undefined,
+              fileStatuses: [{ fileName, status: "error" }],
+            });
+            setTimeout(() => {
+              setIsUploading(false);
+              setUploadProgress(null);
+            }, 400);
+            return;
+          }
+
           const sameFile = documents.some((d) => {
             const sameName =
               (d.originalFileName || d.name || "").toLowerCase() ===
@@ -1442,6 +1505,19 @@ export function DocumentsUploadSection({
   const handleReviewConfirm = () => {
     // Prevent double-clicks / duplicate submissions (same pattern as handleAddDocument)
     if (isAddingRef.current) return;
+
+    // The hard cap, refused before anything is committed. The API would refuse the
+    // write as well; catching it here keeps the review list open so the advisor can
+    // change a category or remove a row instead of losing the batch.
+    if (reviewCapacityViolations.length > 0) {
+      toast.error("Document limit reached", {
+        description: describeDocumentCapacityViolation(
+          reviewCapacityViolations[0],
+        ),
+      });
+      return;
+    }
+
     isAddingRef.current = true;
 
     try {
@@ -1986,6 +2062,22 @@ export function DocumentsUploadSection({
                 </AccordionItem>
               ))}
             </Accordion>
+            {reviewCapacityViolations.length > 0 && (
+              <div
+                role="alert"
+                data-testid="review-capacity-warning"
+                className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 p-2.5 text-xs text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300"
+              >
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />
+                <div className="space-y-1">
+                  {reviewCapacityViolations.map((violation) => (
+                    <p key={`${violation.benefit}-${violation.language}`}>
+                      {describeDocumentCapacityViolation(violation)}
+                    </p>
+                  ))}
+                </div>
+              </div>
+            )}
             <label className="flex items-start gap-3 pt-3 pb-1 cursor-pointer">
               <Checkbox
                 checked={confirmedReview}
@@ -2007,6 +2099,7 @@ export function DocumentsUploadSection({
                   isAddingRef.current ||
                   isUploading ||
                   !confirmedReview ||
+                  reviewCapacityViolations.length > 0 ||
                   reviewDocuments.some(
                     (d) => !d.category?.trim() && !fixedCategory,
                   )

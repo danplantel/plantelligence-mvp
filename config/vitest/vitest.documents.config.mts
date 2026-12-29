@@ -23,6 +23,9 @@ const documentsTests = [
   "components/pages/documents/views/__tests__/documents-cards-view.test.tsx",
   "components/pages/documents/views/__tests__/documents-table-view.test.tsx",
   "lib/__tests__/compliance-document-utils.test.ts",
+  // The nine-per-benefit-per-language cap: the rules, and the strip that shows them
+  "lib/__tests__/document-capacity.test.ts",
+  "components/pages/documents/components/__tests__/document-capacity-strip.test.tsx",
   // The advisor's .zip library: what a document/image uploader keeps for reuse
   "lib/__tests__/profile-library.test.ts",
   // Reading one .zip for both pickers ("2 Documents are present in this .zip")

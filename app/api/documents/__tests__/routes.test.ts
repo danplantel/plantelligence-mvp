@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   resolveCategory: vi.fn(),
   prisma: {
     client: { findFirst: vi.fn(), findUnique: vi.fn() },
+    benefit: { findFirst: vi.fn() },
     document: {
       findMany: vi.fn(),
       findFirst: vi.fn(),
@@ -136,6 +137,7 @@ beforeEach(() => {
 
   mocks.prisma.client.findFirst.mockResolvedValue(null);
   mocks.prisma.client.findUnique.mockResolvedValue(null);
+  mocks.prisma.benefit.findFirst.mockResolvedValue(null);
   mocks.prisma.document.findMany.mockResolvedValue([]);
   mocks.prisma.document.findFirst.mockResolvedValue(null);
   mocks.prisma.document.findUnique.mockResolvedValue(null);
@@ -354,6 +356,45 @@ describe("GET /api/documents", () => {
     const response = await getDocuments(request("/api/documents"));
 
     expect(response.status).toBe(500);
+  });
+
+  it("names the plan's Custom benefit for the capacity strip", async () => {
+    mocks.prisma.benefit.findFirst.mockResolvedValue({
+      title: "Mindfulness and Me",
+    });
+
+    const body = await (
+      await getDocuments(request(`/api/documents?clientId=${PLAN_ID}`))
+    ).json();
+
+    expect(mocks.prisma.benefit.findFirst).toHaveBeenCalledWith({
+      where: { clientId: PLAN_ID, category: "Company / Plan Sponsor" },
+      select: { title: true },
+    });
+    expect(body.customBenefitTitle).toBe("Mindfulness and Me");
+  });
+
+  it("leaves the Custom benefit name empty when the plan has none, or only a placeholder", async () => {
+    const withoutBenefit = await (
+      await getDocuments(request(`/api/documents?clientId=${PLAN_ID}`))
+    ).json();
+    expect(withoutBenefit.customBenefitTitle).toBeNull();
+
+    // The hub's storage label is not a name — the strip keeps "Other Benefits".
+    mocks.prisma.benefit.findFirst.mockResolvedValue({
+      title: "Company / Plan Sponsor",
+    });
+    const placeholder = await (
+      await getDocuments(request(`/api/documents?clientId=${PLAN_ID}`))
+    ).json();
+    expect(placeholder.customBenefitTitle).toBeNull();
+  });
+
+  it("does not look for a Custom benefit when no single plan was asked for", async () => {
+    const body = await (await getDocuments(request("/api/documents"))).json();
+
+    expect(mocks.prisma.benefit.findFirst).not.toHaveBeenCalled();
+    expect(body.customBenefitTitle).toBeNull();
   });
 });
 
@@ -1659,5 +1700,197 @@ describe("POST /api/documents/reorder", () => {
         )
       ).status,
     ).toBe(500);
+  });
+});
+
+describe("document cap: nine per benefit, per language, per plan", () => {
+  /** Stored rows that fill one benefit+language bucket. */
+  function stored(
+    count: number,
+    category: string,
+    language: "EN" | "ES",
+    archived = false,
+  ) {
+    return Array.from({ length: count }, (_, index) => ({
+      id: `doc-${category}-${language}-${index}`,
+      type: "Document",
+      category,
+      language,
+      storageKey: `org/plans/docs/${category}-${language}-${index}.pdf`,
+      archivedAt: archived ? new Date("2026-01-01") : null,
+    }));
+  }
+
+  it("refuses the tenth document for a benefit and language (POST)", async () => {
+    mocks.prisma.document.findMany.mockResolvedValue(stored(9, "Retirement", "EN"));
+
+    const response = await postDocument(
+      jsonRequest("/api/documents", "POST", {
+        clientId: PLAN_ID,
+        storageKey: "org/plans/docs/tenth.pdf",
+        fileName: "tenth.pdf",
+        category: "Retirement",
+        language: "EN",
+      }),
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(409);
+    expect(body.code).toBe("DOCUMENT_CAP_REACHED");
+    expect(body.error).toContain(
+      "Retirement · English is at its limit of 9 documents",
+    );
+    expect(mocks.prisma.document.create).not.toHaveBeenCalled();
+  });
+
+  it("gives the same benefit its own room in Spanish (POST)", async () => {
+    mocks.prisma.document.findMany.mockResolvedValue(stored(9, "Retirement", "EN"));
+
+    const response = await postDocument(
+      jsonRequest("/api/documents", "POST", {
+        clientId: PLAN_ID,
+        storageKey: "org/plans/docs/retirement-es.pdf",
+        fileName: "retirement-es.pdf",
+        category: "Retirement",
+        language: "ES",
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.prisma.document.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ category: "Retirement", language: "ES" }),
+    });
+  });
+
+  it("does not count archived documents toward the cap (POST)", async () => {
+    mocks.prisma.document.findMany.mockResolvedValue(
+      stored(9, "Retirement", "EN", true),
+    );
+
+    const response = await postDocument(
+      jsonRequest("/api/documents", "POST", {
+        clientId: PLAN_ID,
+        storageKey: "org/plans/docs/ninth.pdf",
+        fileName: "ninth.pdf",
+        category: "Retirement",
+        language: "EN",
+      }),
+    );
+
+    expect(response.status).toBe(200);
+  });
+
+  it("refuses a batch that would tip a benefit past nine", async () => {
+    mocks.prisma.client.findFirst.mockResolvedValue({ id: PLAN_ID });
+    mocks.prisma.document.findMany.mockResolvedValue(stored(8, "Retirement", "EN"));
+
+    const response = await postBatch(
+      jsonRequest("/api/documents/batch", "POST", {
+        clientId: PLAN_ID,
+        items: [
+          {
+            storageKey: "org/plans/docs/a.pdf",
+            fileName: "a.pdf",
+            category: "Retirement",
+            language: "EN",
+          },
+          {
+            storageKey: "org/plans/docs/b.pdf",
+            fileName: "b.pdf",
+            category: "Retirement",
+            language: "EN",
+          },
+        ],
+      }),
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(409);
+    expect(body.code).toBe("DOCUMENT_CAP_REACHED");
+    expect(body.violations).toEqual([
+      { benefit: "Retirement", language: "EN", used: 8, incoming: 2, limit: 9 },
+    ]);
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("does not count a retried batch row whose file is already stored", async () => {
+    mocks.prisma.client.findFirst.mockResolvedValue({ id: PLAN_ID });
+    const nine = stored(9, "Retirement", "EN");
+    mocks.prisma.document.findMany.mockResolvedValue(nine);
+    mocks.tx.document.findMany.mockResolvedValue([
+      { storageKey: nine[8].storageKey },
+    ]);
+
+    const response = await postBatch(
+      jsonRequest("/api/documents/batch", "POST", {
+        clientId: PLAN_ID,
+        items: [
+          {
+            storageKey: nine[8].storageKey,
+            fileName: "ninth.pdf",
+            category: "Retirement",
+            language: "EN",
+          },
+        ],
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.tx.document.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses moving a document into a full benefit and language (PATCH)", async () => {
+    mocks.prisma.document.findFirst.mockResolvedValue({
+      id: DOC_ID,
+      clientId: PLAN_ID,
+      title: "Moving",
+      type: "Document",
+      category: "Group Life",
+      language: "EN",
+      storageKey: null,
+      archivedAt: null,
+    });
+    mocks.prisma.document.findMany.mockResolvedValue(stored(9, "Group Health", "EN"));
+
+    const response = await patchDocument(
+      jsonRequest(`/api/documents/${DOC_ID}`, "PATCH", {
+        title: "Moving",
+        category: "Group Health",
+      }),
+      ctx(),
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(409);
+    expect(body.code).toBe("DOCUMENT_CAP_REACHED");
+    expect(mocks.prisma.document.update).not.toHaveBeenCalled();
+  });
+
+  it("allows moving a document into a benefit that still has room (PATCH)", async () => {
+    mocks.prisma.document.findFirst.mockResolvedValue({
+      id: DOC_ID,
+      clientId: PLAN_ID,
+      title: "Moving",
+      type: "Document",
+      category: "Group Life",
+      language: "EN",
+      storageKey: null,
+      archivedAt: null,
+    });
+    mocks.prisma.document.findMany.mockResolvedValue(stored(8, "Group Health", "EN"));
+
+    const response = await patchDocument(
+      jsonRequest(`/api/documents/${DOC_ID}`, "PATCH", {
+        title: "Moving",
+        category: "Group Health",
+      }),
+      ctx(),
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.prisma.document.update).toHaveBeenCalledWith({
+      where: { id: DOC_ID },
+      data: expect.objectContaining({ category: "Group Health" }),
+    });
   });
 });

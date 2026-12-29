@@ -26,6 +26,8 @@ const mocks = vi.hoisted(() => ({
   uploadFileToR2: vi.fn(),
   clientsData: { data: [] } as any,
   documents: [] as any[],
+  /** What `GET /api/documents` reports as the plan's Custom benefit name. */
+  customBenefitTitle: "",
   viewBlob: null as Blob | null,
   editFile: null as File | null,
   editCategory: "Retirement",
@@ -402,6 +404,7 @@ beforeEach(() => {
   mocks.searchParams = new URLSearchParams();
   mocks.clientsData = { data: CLIENTS };
   mocks.documents = [];
+  mocks.customBenefitTitle = "";
   mocks.viewBlob = new Blob(["x".repeat(200)], { type: "application/pdf" });
   mocks.editFile = null;
   mocks.editCategory = "Retirement";
@@ -448,7 +451,10 @@ beforeEach(() => {
     }
     if (method === "DELETE") return jsonResponse({ success: true });
     if (method === "PATCH") return jsonResponse({ success: true });
-    return jsonResponse({ data: mocks.documents });
+    return jsonResponse({
+      data: mocks.documents,
+      customBenefitTitle: mocks.customBenefitTitle,
+    });
   });
 
   Object.defineProperty(window.URL, "createObjectURL", {
@@ -1798,5 +1804,90 @@ describe("Documents page edge cases", () => {
     expect(
       screen.queryByRole("button", { name: "Upload Documents" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows how much of the nine-per-benefit-per-language cap the plan has used", async () => {
+    const retirementEnglish = Array.from({ length: 9 }, (_, index) =>
+      makeDoc({
+        id: `ret-en-${index}`,
+        title: `Retirement ${index + 1}`,
+        type: "Document",
+        category: "Retirement",
+        language: "EN",
+      }),
+    );
+    const retirementSpanish = Array.from({ length: 2 }, (_, index) =>
+      makeDoc({
+        id: `ret-es-${index}`,
+        title: `Jubilación ${index + 1}`,
+        type: "Document",
+        category: "Retirement",
+        language: "ES",
+      }),
+    );
+
+    await renderReady([...retirementEnglish, ...retirementSpanish]);
+    await screen.findByText("Retirement 1");
+
+    // The strip renders on both tabs (the upload panel stays mounted while hidden),
+    // so the assertions are scoped to the View Documents one.
+    const strip = screen.getByTestId("document-capacity-strip");
+    expect(
+      within(strip).getByTestId("document-capacity-Retirement-EN"),
+    ).toHaveTextContent("EN 9/9");
+    expect(
+      within(strip).getByTestId("document-capacity-Retirement-ES"),
+    ).toHaveTextContent("ES 2/9");
+    // The same plan's other benefits are counted separately, so they are still empty.
+    expect(
+      within(strip).getByTestId("document-capacity-Group Health-EN"),
+    ).toHaveTextContent("EN 0/9");
+  });
+
+  it("names the plan's Custom benefit in the capacity strip instead of Other Benefits", async () => {
+    mocks.customBenefitTitle = "Mindfulness and Me";
+    const customDocs = Array.from({ length: 3 }, (_, index) =>
+      makeDoc({
+        id: `custom-${index}`,
+        title: `Mindful ${index + 1}`,
+        type: "Document",
+        // Custom benefit documents are filed under the hub's storage key.
+        category: "Company / Plan Sponsor",
+        language: "EN",
+      }),
+    );
+
+    await renderReady(customDocs);
+    await screen.findByText("Mindful 1");
+
+    const strip = screen.getByTestId("document-capacity-strip");
+    expect(within(strip).getByText("Mindfulness and Me")).toBeInTheDocument();
+    expect(within(strip).queryByText("Other Benefits")).not.toBeInTheDocument();
+    expect(
+      within(strip).getByTestId("document-capacity-Mindfulness and Me-EN"),
+    ).toHaveTextContent("EN 3/9");
+  });
+
+  it("shows the cap on the Upload tab too, where the slots are spent", async () => {
+    const user = userEvent.setup();
+    const groupHealthEnglish = Array.from({ length: 9 }, (_, index) =>
+      makeDoc({
+        id: `gh-en-${index}`,
+        title: `Health ${index + 1}`,
+        type: "Document",
+        category: "Group Health",
+        language: "EN",
+      }),
+    );
+
+    await renderReady(groupHealthEnglish);
+    await screen.findByText("Health 1");
+
+    await user.click(screen.getByRole("button", { name: "Upload Documents" }));
+
+    const strip = screen.getByTestId("upload-capacity-strip");
+    expect(
+      within(strip).getByTestId("document-capacity-Group Health-EN"),
+    ).toHaveTextContent("EN 9/9");
   });
 });

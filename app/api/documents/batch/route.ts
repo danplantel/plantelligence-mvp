@@ -4,6 +4,11 @@ import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
 import { R2_FILEURL_PLACEHOLDER } from "@/lib/r2";
 import { resolvePersistedDocumentCategory } from "@/lib/document-category";
+import {
+  checkPlanDocumentCapacity,
+  documentCapacityErrorBody,
+  loadPlanCapacityState,
+} from "@/lib/documents/document-capacity.server";
 
 type BatchItem = {
   storageKey?: string;
@@ -141,6 +146,21 @@ export async function POST(request: NextRequest) {
         },
         { status: 400 },
       );
+    }
+
+    // Hard cap: nine active documents per benefit and language for this plan. Rows
+    // whose R2 object is already stored are skipped by the idempotency guard below, so
+    // they are skipped here too — a retry must not read as extra documents.
+    const capacityState = await loadPlanCapacityState(client.id);
+    const capacityViolations = checkPlanDocumentCapacity(
+      capacityState,
+      normalized,
+      { skipStoredKeys: true },
+    );
+    if (capacityViolations.length > 0) {
+      return NextResponse.json(documentCapacityErrorBody(capacityViolations), {
+        status: 409,
+      });
     }
 
     const created = await prisma.$transaction(
