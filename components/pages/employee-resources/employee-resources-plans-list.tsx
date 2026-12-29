@@ -16,8 +16,8 @@ import {
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
-import { BrandingImage } from "@/components/ui/branding-image";
 import { Button } from "@/components/ui/button";
+import { PlanLogo } from "@/components/ui/plan-logo";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
@@ -431,14 +431,10 @@ export function EmployeeResourcesListPage() {
                             <TableCell className="px-3 py-4 font-medium">
                               <div className="flex items-center space-x-2">
                                 {plan.companyLogo ? (
-                                  <div className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg">
-                                    <BrandingImage
-                                      src={plan.companyLogo}
-                                      alt={planName}
-                                      fillContainer
-                                      objectFit="contain"
-                                    />
-                                  </div>
+                                  <PlanLogo
+                                    src={plan.companyLogo}
+                                    alt={planName}
+                                  />
                                 ) : (
                                   <div
                                     className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-sm font-semibold text-white"

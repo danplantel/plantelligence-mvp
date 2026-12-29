@@ -39,7 +39,7 @@ import {
 import { formNow } from "@/lib/date";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
-import { BrandingImage } from "@/components/ui/branding-image";
+import { PlanLogo } from "@/components/ui/plan-logo";
 import { useRouter } from "next/navigation";
 import { useState, useMemo, useRef, useEffect } from "react";
 import { useDebounceValue } from "usehooks-ts";
@@ -600,14 +600,10 @@ export function ClientsListDashboardPage() {
                             <TableCell className="font-medium px-3 py-4">
                               <div className="flex items-center space-x-2">
                                 {client.companyLogo ? (
-                                  <div className="relative h-10 w-10 rounded-lg overflow-hidden shrink-0 flex items-center justify-center">
-                                    <BrandingImage
-                                      src={client.companyLogo}
-                                      alt={planName}
-                                      fillContainer
-                                      objectFit="contain"
-                                    />
-                                  </div>
+                                  <PlanLogo
+                                    src={client.companyLogo}
+                                    alt={planName}
+                                  />
                                 ) : (
                                   <div
                                     className="h-10 w-10 rounded-lg flex items-center justify-center text-white text-sm font-semibold shrink-0"

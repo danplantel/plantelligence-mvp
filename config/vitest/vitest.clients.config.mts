@@ -13,6 +13,9 @@ const clientsTests = [
   "app/(dashboard)/clients/__tests__/page.test.tsx",
   // Real search debounce (this file does not mock usehooks-ts)
   "app/(dashboard)/clients/__tests__/page.debounce.test.tsx",
+  // Plan logo contrast plate: pixel classification and the tile that draws it
+  "lib/__tests__/logo-contrast.test.ts",
+  "components/ui/__tests__/plan-logo.test.tsx",
   // GET /api/clients contract (scoping, table projection, filters, paging)
   "app/api/clients/__tests__/route.test.ts",
   // DELETE /api/clients/[id] authorization and cleanup
