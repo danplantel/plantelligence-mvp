@@ -9,12 +9,15 @@ import { BrandingSetupCard } from "../sections/branding-setup-card/branding-setu
 const extractColorsFromImage = vi.hoisted(() =>
   vi.fn(async () => ({ primary: "#111111", secondary: "#222222" })),
 );
-const deleteFromR2 = vi.hoisted(() => vi.fn(async () => undefined));
+const releaseBrandingObject = vi.hoisted(() => vi.fn(async () => true));
 
 vi.mock("@/lib/extract-colors-from-image", () => ({
   extractColorsFromImage,
 }));
-vi.mock("@/lib/upload-to-r2", () => ({ deleteFromR2 }));
+// A removed advisor logo/background is RELEASED, not blindly deleted: a plan or
+// benefit may still point at the same R2 object (it is seeded as the Hero Banner
+// Image default), and `/api/r2/release` keeps anything still referenced.
+vi.mock("@/lib/upload-to-r2", () => ({ releaseBrandingObject }));
 
 vi.mock("@/components/ui/universal-image-editor-modal", () => ({
   UniversalImageEditorModal: ({
@@ -122,7 +125,7 @@ describe("BrandingSetupCard", () => {
       primary: "#111111",
       secondary: "#222222",
     });
-    deleteFromR2.mockClear();
+    releaseBrandingObject.mockClear();
   });
 
   it("renders the organization fields, logo, colors, and background", () => {
@@ -238,14 +241,14 @@ describe("BrandingSetupCard", () => {
     expect(props.onLogoPreview).toHaveBeenCalled();
   });
 
-  it("removes the logo through R2 and notifies the parent", async () => {
+  it("releases the logo through R2 and notifies the parent", async () => {
     const { props } = renderCard();
 
     await userEvent.click(
       screen.getByRole("button", { name: "remove-logo" }),
     );
 
-    expect(deleteFromR2).toHaveBeenCalledWith("r2/logo-old.png");
+    expect(releaseBrandingObject).toHaveBeenCalledWith("r2/logo-old.png");
     expect(props.onDataChange).toHaveBeenCalledWith("logo", "");
     expect(props.onDataChange).toHaveBeenCalledWith("logoFileName", "");
     expect(props.onFileRemove).toHaveBeenCalledWith("logo");
@@ -272,14 +275,14 @@ describe("BrandingSetupCard", () => {
     );
   });
 
-  it("removes the background through R2", async () => {
+  it("releases the background through R2", async () => {
     const { props } = renderCard();
 
     await userEvent.click(
       screen.getByRole("button", { name: "remove-background" }),
     );
 
-    expect(deleteFromR2).toHaveBeenCalledWith("r2/background-old.jpg");
+    expect(releaseBrandingObject).toHaveBeenCalledWith("r2/background-old.jpg");
     expect(props.onDataChange).toHaveBeenCalledWith("backgroundImage", "");
     expect(props.onFileRemove).toHaveBeenCalledWith("backgroundImage");
   });

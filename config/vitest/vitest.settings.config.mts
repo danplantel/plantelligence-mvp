@@ -16,6 +16,11 @@ const settingsTests = [
   // People & Access — the Team card's status badge: accent-blue Active tick,
   // yellow Invited clock
   "components/pages/settings/__tests__/team-status-badge.test.tsx",
+
+  // Branding objects: adopting a borrowed image into the plan, and releasing the
+  // advisor's own background only when nothing still points at it
+  "lib/__tests__/branding-rehome.test.ts",
+  "app/api/r2/release/__tests__/route.test.ts",
 ];
 
 const baseTest = (baseConfig as { test?: Record<string, unknown> }).test ?? {};

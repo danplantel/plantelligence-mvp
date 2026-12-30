@@ -34,6 +34,7 @@ import {
 } from "@/lib/branding-image-url";
 import { getPresignedReadUrl, isR2Configured } from "@/lib/r2";
 import { normalizeContactImagesToR2 } from "@/lib/branding-r2";
+import { adoptBrandingKeyIntoPlan } from "@/lib/branding-rehome.server";
 import { getOrCreateOrganizationForUser } from "@/lib/organization";
 import { buildPortalKeyContacts } from "@/lib/teammates/hub-contacts.server";
 import { mirrorPlanContacts } from "@/lib/teammates/contact-mirror.server";
@@ -685,6 +686,50 @@ export async function PUT(
     let faviconImgName = cleared("favicon")
       ? null
       : imageSlot("favicon")?.fileName || existingClient.faviconImgName;
+
+    // ── Adopt borrowed images ──────────────────────────────────────────────
+    // A plan can hold a key it does not OWN — most often the advisor's shared
+    // brand background, which the Benefit editor seeds the Hero Banner Image
+    // from and the plan then stores. That object belongs to the advisor's
+    // profile: changing it in Settings deletes it, leaving this plan (and every
+    // benefit that copied the key) with a broken hero. Copy it into
+    // `plans/{clientId}/branding/…` on the way through, so the plan owns its
+    // object and the advisor's profile can change freely. Keys already plan-
+    // scoped, `data:` URLs and `https:` URLs are returned untouched.
+    logoUrl = await adoptBrandingKeyIntoPlan({
+      source: logoUrl,
+      planId: clientId,
+      slot: "logo",
+      fileName: (companyLogo as { fileName?: string } | null)?.fileName,
+    });
+    backgroundImg =
+      (await adoptBrandingKeyIntoPlan({
+        source: backgroundImg,
+        planId: clientId,
+        slot: "background",
+        fileName: backgroundImgName,
+      })) ?? null;
+    thumbnailImg =
+      (await adoptBrandingKeyIntoPlan({
+        source: thumbnailImg,
+        planId: clientId,
+        slot: "thumbnail",
+        fileName: thumbnailImgName,
+      })) ?? null;
+    secondaryBannerImg =
+      (await adoptBrandingKeyIntoPlan({
+        source: secondaryBannerImg,
+        planId: clientId,
+        slot: "secondaryBanner",
+        fileName: secondaryBannerImgName,
+      })) ?? null;
+    faviconImg =
+      (await adoptBrandingKeyIntoPlan({
+        source: faviconImg,
+        planId: clientId,
+        slot: "favicon",
+        fileName: faviconImgName,
+      })) ?? null;
 
     if (brandImages && typeof brandImages === "object") {
       const headerCropData = (brandImages as any)?.header?.cropData as

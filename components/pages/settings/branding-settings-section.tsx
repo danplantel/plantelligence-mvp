@@ -9,7 +9,7 @@ import { BrandingSetupCard } from "@/components/wizard/steps/sections/branding-s
 import { BrandColorsSection } from "@/components/wizard/new-client-steps/sections/brand-colors-section";
 import { BrandImagesSection } from "@/components/wizard/new-client-steps/sections/brand-images-section";
 import type { BrandImagesData, BrandImageData } from "@/types/new-client-wizard";
-import { deleteFromR2 } from "@/lib/upload-to-r2";
+import { releaseBrandingObject } from "@/lib/upload-to-r2";
 
 // Upload a (cropped) background data URL to R2 at the advisor scope, matching the
 // existing settings persistence model where backgroundImage is an R2 storage key.
@@ -115,7 +115,11 @@ export function BrandingSettingsSection({
           shouldTouch: true,
         });
         if (persistedKey) {
-          deleteFromR2(persistedKey).catch(() => {});
+          // Release, not delete: the advisor's background may have been adopted
+          // by a plan or benefit (it is seeded as the Hero Banner Image
+          // default), and those rows keep the key. The endpoint keeps an object
+          // anything still references.
+          releaseBrandingObject(persistedKey).catch(() => {});
         }
         return;
       }

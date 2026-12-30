@@ -57,8 +57,28 @@ export function BrandingImage({
     refetchAttempted.current = false;
   }, [src]);
 
+  /**
+   * A stored image that used to render and now does not (the intermittent
+   * "Hero Banner Image is broken" report): once the retry is spent, say WHICH
+   * value failed — the stored value and the resolved URL — so the next
+   * occurrence is readable from the console. Contains no image bytes.
+   */
+  const reportLoadFailure = () => {
+    // eslint-disable-next-line no-console
+    console.warn("[branding-image] failed to load", {
+      stored: typeof src === "string" ? src : src ?? null,
+      resolved: resolvedSrc
+        ? resolvedSrc.startsWith("data:")
+          ? `data:(${Math.round(resolvedSrc.length / 1024)}KB)`
+          : resolvedSrc
+        : null,
+      storedIsR2Key: isR2,
+    });
+  };
+
   const handleError = () => {
     if (!resolvedSrc || !refetch) {
+      reportLoadFailure();
       setLoadError(true);
       return;
     }
@@ -66,6 +86,7 @@ export function BrandingImage({
       refetchAttempted.current = true;
       refetch().then(() => setLoadError(false));
     } else {
+      reportLoadFailure();
       setLoadError(true);
     }
   };

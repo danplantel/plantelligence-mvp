@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { normalizeKeyContactCardStyle } from "@/lib/key-contact-card-style";
 import { uploadBrandingToR2 } from "@/lib/branding-r2";
+import { adoptBrandingKeyIntoPlan } from "@/lib/branding-rehome.server";
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth-options";
@@ -376,8 +377,19 @@ export async function PUT(
     ): Promise<string | null | undefined> => {
       if (value === undefined) return undefined;
       if (value === null || value === "") return value;
-      if (typeof value !== "string" || !value.startsWith("data:")) {
-        return typeof value === "string" ? value : undefined;
+      if (typeof value !== "string") return undefined;
+      if (!value.startsWith("data:")) {
+        // A key the plan does not own yet — the advisor's shared brand
+        // background, typically seeded as the Hero Banner Image default — is
+        // COPIED into this plan's branding folder, so the benefit owns the
+        // object and a later change in Settings cannot break this hub. Keys
+        // already under `plans/{clientId}/` pass straight through.
+        return await adoptBrandingKeyIntoPlan({
+          source: value,
+          planId: clientId,
+          slot,
+          fileName,
+        });
       }
       const key = await uploadBrandingToR2({
         dataUrlOrFile: value,

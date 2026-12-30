@@ -15,7 +15,7 @@ import {
    Info,
  } from "lucide-react";
 import { useEffect, useState, useRef } from "react";
-import { deleteFromR2 } from "@/lib/upload-to-r2";
+import { releaseBrandingObject } from "@/lib/upload-to-r2";
 import { extractColorsFromImage } from "@/lib/extract-colors-from-image";
 
 const DEFAULT_WELCOME_STATEMENT = `Welcome to <Organization_Name>!
@@ -269,7 +269,9 @@ export function BrandingSetupCard({
             }
           }}
           onRemove={async () => {
-            await deleteFromR2(logo);
+            // Release, not delete — plans/benefits may have adopted the logo,
+            // and `/api/r2/release` keeps an object anything still references.
+            await releaseBrandingObject(logo);
             onDataChange("logo", "");
             onDataChange("logoFileName", "");
             onFileRemove("logo");
@@ -377,7 +379,10 @@ export function BrandingSetupCard({
           }}
           onRemove={async () => {
             if (data.backgroundImage) {
-              await deleteFromR2(data.backgroundImage);
+              // Release, not delete: this background is seeded as the Hero
+              // Banner Image default for benefits, so a plan may still point
+              // at it even after the advisor clears their own copy.
+              await releaseBrandingObject(data.backgroundImage);
             }
             onDataChange("backgroundImage", "");
             onDataChange("backgroundFileName", "");

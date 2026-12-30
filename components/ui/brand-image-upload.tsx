@@ -27,6 +27,21 @@ import { ZipFilePickerModal } from "@/components/ui/zip-file-picker-modal";
 import { useProfileLibraryAvailability } from "@/hooks/useProfileLibraryAvailability";
 import { toast } from "sonner";
 
+/**
+ * One-line, copyable description of an image value for diagnostics — a data URL
+ * is reported by mime type and size, never by its bytes.
+ */
+function summarizeImageValue(value: string | null | undefined): string {
+  if (!value) return "EMPTY";
+  if (value.startsWith("data:")) {
+    const semi = value.indexOf(";");
+    const mime = value.slice(5, semi > 0 ? semi : 30);
+    const kb = Math.round(value.length / 1024);
+    return `data:${mime}(${kb}KB)`;
+  }
+  return value.length > 160 ? `${value.slice(0, 160)}…` : value;
+}
+
 interface BrandImageUploadProps {
   slotKey: string;
   slot: {
@@ -163,6 +178,23 @@ export function BrandImageUpload({
   } | null>(null);
 
   const storedLogoUrl = currentImage?.url ?? null;
+
+  /**
+   * Diagnostic for the intermittent "my Hero Banner Image used to work and now
+   * does not" report: when the preview fails to decode, record WHICH value broke
+   * (the stored key / data URL and the src actually requested) so the next
+   * occurrence is readable from the console instead of guessed at. Contains no
+   * image bytes.
+   */
+  const reportPreviewFailure = (src: string | undefined) => {
+    // eslint-disable-next-line no-console
+    console.warn("[brand-image] preview failed to load", {
+      slot: (slot as { title?: string }).title ?? "",
+      stored: summarizeImageValue(storedLogoUrl),
+      src: summarizeImageValue(src),
+      storedIsR2Key: toR2BrandingKey(storedLogoUrl) != null,
+    });
+  };
   const { url: displayUrl } = useBrandingImageUrl(storedLogoUrl);
   // Never fall back to raw org/… keys in <img src> — the browser resolves them as /org/… (404).
   const isStoredR2Key = toR2BrandingKey(storedLogoUrl) != null;
@@ -666,7 +698,10 @@ export function BrandImageUpload({
                           setIsPreviewLoading(false);
                           onPreviewLoaded?.();
                         }}
-                        onError={() => setIsPreviewLoading(false)}
+                        onError={() => {
+                          setIsPreviewLoading(false);
+                          reportPreviewFailure(previewSrc);
+                        }}
                         className={`max-h-full max-w-full transition-opacity duration-200 ${
                           universalModalType === "headshot"
                             ? "h-full w-full object-cover rounded-full"

@@ -340,6 +340,37 @@ export async function uploadDataUrlToR2(
 }
 
 /**
+ * Release an advisor-owned BRANDING object the advisor no longer wants, without
+ * deleting one that a plan or benefit still points at.
+ *
+ * The advisor's brand background is seeded as a plan/benefit Hero Banner Image
+ * default, so the same key can be referenced by plan rows long after the
+ * advisor clears it. `/api/r2/release` checks those references first and keeps
+ * a referenced object. For objects nothing points at it behaves like
+ * `deleteFromR2`.
+ *
+ * Returns true when the caller can forget the key (deleted, R2 off, or still
+ * referenced); false on a transport/API error.
+ */
+export async function releaseBrandingObject(
+  key: string | null | undefined,
+): Promise<boolean> {
+  const canonical = toR2BrandingKey(key);
+  if (!canonical) return true;
+  try {
+    const res = await fetch("/api/r2/release", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: canonical }),
+      credentials: "include",
+    });
+    return res.ok || res.status === 503;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Delete an object from R2 by key (client-side). Call when user removes logo/headshot so the file is removed from Cloudflare.
  * Returns true if delete succeeded or R2 not configured; false on API error.
  */
