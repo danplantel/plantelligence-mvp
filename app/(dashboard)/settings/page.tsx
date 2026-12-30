@@ -2209,7 +2209,9 @@ export default function SettingsPage() {
               }
               disabled={isDeleting}
               variant="destructive"
-              className="flex-1 bg-red-600 text-white hover:bg-red-700"
+              // `whitespace-nowrap` keeps the label on one line: the footer's two buttons are
+              // `flex-1` in a 480px dialog, so this string used to wrap onto two lines.
+              className="flex-1 whitespace-nowrap bg-red-600 text-white hover:bg-red-700"
             >
               {isDeleting && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
               {isDeleting ? "Deleting..." : "Delete everything and my profile"}
