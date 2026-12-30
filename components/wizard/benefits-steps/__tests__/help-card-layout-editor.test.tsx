@@ -523,3 +523,61 @@ describe("HelpCardLayoutEditor with the plan's own cards", () => {
     expect(layout.map((entry) => entry.id)).toContain("find-care-providers");
   });
 });
+
+/**
+ * "Edit Topic" belongs to the HOST, not to this editor.
+ *
+ * The button edits the topic behind a card, so it is drawn only when the host
+ * hands over `onSaveText`. Create/Edit Benefit omits it — a benefit hub's topic
+ * copy is edited from the Employee Resources page — while Employee Resources
+ * keeps the control.
+ */
+describe("HelpCardLayoutEditor — Edit Topic", () => {
+  const catalog: HelpCardContent[] = [
+    {
+      id: "find-care-providers",
+      title: "Find Care",
+      paragraphs: [],
+      cta: "",
+    },
+  ];
+  const topics = [
+    {
+      topicId: "t-find-care",
+      slug: "sys.find-care-providers",
+      title: "Find Care",
+      location: "group-health",
+      bodyBlocks: [],
+      tags: [],
+    } as unknown as import("@/types/topic").EffectiveTopic,
+  ];
+
+  it("hides the control when the host cannot save a topic's text", () => {
+    render(
+      <HelpCardLayoutEditor
+        catalog={catalog}
+        topics={topics}
+        onChange={() => {}}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("button", { name: /Edit Topic/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers the control when the host can save a topic's text", () => {
+    render(
+      <HelpCardLayoutEditor
+        catalog={catalog}
+        topics={topics}
+        onSaveText={vi.fn()}
+        onChange={() => {}}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: /Edit Topic/ }),
+    ).toBeInTheDocument();
+  });
+});

@@ -7,21 +7,17 @@ import { HelpCardLayoutEditor } from "./help-card-layout-editor";
 import {
   MOVEMENT_TOAST_DURATION,
   QuickAnswersBuilder,
-  QuickAnswersDestinationDialog,
   demoteFeaturedCard,
   reorderFeaturedCards,
   restoreTopicBoard,
-  saveTopicText,
   scrollToQuickAnswersTopic,
   useTopicBoard,
   type BoardPayload,
 } from "./quick-answers-builder";
 import {
-  overridesFromTextValues,
-  previewTopicFromValues,
-  replaceTopicInBoard,
-} from "@/lib/topics/text-overrides";
-import { UNGROUPED_TOPIC_GROUP_ID } from "@/lib/topics/ungrouped";
+  UNGROUPED_TOPIC_GROUP_ID,
+  UNGROUPED_TOPIC_GROUP_NAME,
+} from "@/lib/topics/ungrouped";
 import type { HelpCardContent, HelpCardLayoutEntry } from "@/types/benefit";
 import {
   helpCardRowSizes,
@@ -574,19 +570,23 @@ export function BenefitsEditorPanel({
     saveStepData(1, { ...step1Data, helpCards: next } as any);
   };
 
-  /**
-   * A card the advisor asked to send back to Quick Answers. Held until they pick
-   * a section — the SAME dialog the Quick Answers builder shows (that component
-   * is exported from there), so the two halves of the panel cannot disagree.
-   */
-  const [pendingDemotion, setPendingDemotion] = useState<{
-    topicId: string;
-    title: string;
-  } | null>(null);
+  /** The card whose demote is in flight, so its button can spin. */
+  const [demotingCardId, setDemotingCardId] = useState<string | null>(null);
 
-  /** Card Layout's "Move to Quick Answers" — find the Featured placement behind it. */
+  /**
+   * Card Layout's "Move to Quick Answers" — find the Featured placement behind the
+   * card and send it back to its OWN section.
+   *
+   * There is no section picker any more: a Featured card carries the category it
+   * belongs to (each library card ships one, and a promoted question keeps the
+   * section it came from), so the card lands where a reader looks for it. Only a
+   * card that remembers no section — a legacy placement — falls back to the first
+   * real one, never to the ungrouped "Questions" list.
+   */
   const moveCardToQuickAnswers = (cardId: string) => {
     const board = featuredSource;
+    const planId = step1Data.planId;
+    const location = quickAnswersLocation;
     if (!board) return;
     const topic = board.featured.find(
       (entry) => entry.slug.replace(/^sys\./, "") === cardId,
@@ -598,33 +598,21 @@ export function BenefitsEditorPanel({
       });
       return;
     }
-    setPendingDemotion({ topicId: topic.topicId, title: topic.title });
-  };
+    if (!planId || !location) return;
 
-  /** The card whose demote is in flight, so its button can spin. */
-  const [demotingCardId, setDemotingCardId] = useState<string | null>(null);
-
-  /** Answer the section picker with the builder's own demote write. */
-  const moveIntoQuickAnswers = (groupId: string) => {
-    const board = featuredSource;
-    const pending = pendingDemotion;
-    setPendingDemotion(null);
-    const planId = step1Data.planId;
-    const location = quickAnswersLocation;
-    if (!board || !pending || !planId || !location) {
-      return;
-    }
+    const realGroups = board.groups.filter(
+      (group) => group.id !== UNGROUPED_TOPIC_GROUP_ID,
+    );
+    const remembered = realGroups.find((group) => group.id === topic.groupId);
+    const groupId = remembered?.id ?? realGroups[0]?.id ?? null;
     const groupName =
-      board.groups.find((group) => group.id === groupId)?.name ??
-      "Quick Answers";
-    const cardId = board.featured
-      .find((topic) => topic.topicId === pending.topicId)
-      ?.slug.replace(/^sys\./, "");
-    if (cardId) setDemotingCardId(cardId);
+      realGroups.find((group) => group.id === groupId)?.name ??
+      UNGROUPED_TOPIC_GROUP_NAME;
+    setDemotingCardId(cardId);
 
     // The optimistic board write has already moved the card on screen, so the
     // confirmation fires NOW — waiting for the round trip read as a late toast.
-    toast.success(`${pending.title} moved to Quick Answers`, {
+    toast.success(`${topic.title} moved to Quick Answers`, {
       description: `It now sits in ${groupName}.`,
       // Movement confirmations stay up twice as long — they carry two actions.
       duration: MOVEMENT_TOAST_DURATION,
@@ -653,7 +641,7 @@ export function BenefitsEditorPanel({
       action: {
         label: "View",
         onClick: () => {
-          scrollToQuickAnswersTopic(pending.topicId);
+          scrollToQuickAnswersTopic(topic.topicId);
         },
       },
     });
@@ -662,7 +650,7 @@ export function BenefitsEditorPanel({
       planId,
       location,
       board,
-      topicId: pending.topicId,
+      topicId: topic.topicId,
       groupId,
       // Also keeps this panel's own list in step, not just the host's preview.
       onBoardChange: handleTopicsBoardChange,
@@ -680,18 +668,6 @@ export function BenefitsEditorPanel({
       })
       .finally(() => setDemotingCardId(null));
   };
-
-  /**
-   * The real sections a demoted card can join — never the virtual "Questions"
-   * group, which the participant page draws as a stray last group.
-   */
-  const demotionGroups = useMemo(
-    () =>
-      (featuredSource?.groups ?? []).filter(
-        (group) => group.id !== UNGROUPED_TOPIC_GROUP_ID,
-      ),
-    [featuredBoard.data],
-  );
 
   // Field-level refs so a validation error (e.g. the required Login URL) can
   // scroll the editor straight to the offending input instead of just the
@@ -2940,8 +2916,6 @@ export function BenefitsEditorPanel({
           >
             <HelpCardLayoutEditor
               value={helpCardLayoutValue}
-              // The plan, so "Edit Topic" can upload a document for one card.
-              planId={step1Data.planId}
               // 3 or 4 across, stored beside the layout it belongs to.
               columns={step1Data.helpCardColumns}
               onColumnsChange={(helpCardColumns) =>
@@ -2965,48 +2939,11 @@ export function BenefitsEditorPanel({
               }
               // The card being written: its button spins until the save settles.
               movingCardId={demotingCardId}
-              // This plan's Featured placements, so each row can edit its own text
-              // (title / card line / answer), saved per plan.
-              topics={featuredSource?.featured}
-              media={featuredBoard.data?.media}
-              // AWAIT the write: the dialog must not close until the cache holds the
-              // saved copy, or reopening it within the round trip shows the old text.
-              onSaveText={async (topic, values) => {
-                if (!step1Data.planId || !quickAnswersLocation) return;
-                const overrides = overridesFromTextValues(topic, values);
-                if (Object.keys(overrides).length === 0) return;
-                try {
-                  await saveTopicText({
-                    planId: step1Data.planId,
-                    location: quickAnswersLocation,
-                    topicId: topic.topicId,
-                    overrides,
-                    onBoardChange: handleTopicsBoardChange,
-                    onSaved: () => onTopicsSaved?.(),
-                  });
-                } catch (error: unknown) {
-                  const copy = describeBenefitsActionError(error, {
-                    title: "Couldn’t save that text",
-                    description:
-                      "Your edit is still in the dialog. Check your connection, then try again.",
-                  });
-                  toast.error(copy.title, { description: copy.description });
-                  // Re-throw so the dialog stays open and the edit is not lost.
-                  throw error;
-                }
-              }}
-              // Live preview while the text editor is open: an added/removed step
-              // (or any text change) reaches the page beside the panel at once.
-              onPreviewText={(topic, values) => {
-                const board = featuredSource;
-                if (!board) return;
-                handleTopicsBoardChange(
-                  replaceTopicInBoard(
-                    board,
-                    previewTopicFromValues(topic, values),
-                  ),
-                );
-              }}
+              // NO `onSaveText` here: Create/Edit Benefit does not edit a topic's
+              // copy. Leaving it out is what removes the "Edit Topic" control (and
+              // its dialog) from this panel — a benefit hub's topics are edited on
+              // the Employee Resources page, which keeps that ability. The layout
+              // controls (order, primary, hide, move to Quick Answers) stay.
               onChange={(helpCards) => {
                 saveStepData(1, { ...step1Data, helpCards } as any);
 
@@ -3072,14 +3009,6 @@ export function BenefitsEditorPanel({
                 });
               }}
             />
-
-            <QuickAnswersDestinationDialog
-              open={pendingDemotion !== null}
-              topicTitle={pendingDemotion?.title ?? ""}
-              groups={demotionGroups}
-              onPick={moveIntoQuickAnswers}
-              onCancel={() => setPendingDemotion(null)}
-            />
           </div>
         </div>
 
@@ -3125,6 +3054,15 @@ export function BenefitsEditorPanel({
                 // The questions half only — the Featured cards are arranged in
                 // Section 6, so they are not listed a second time here.
                 mode="answers"
+                // Questions can be promoted to a Featured card, hidden and
+                // restored here, but NOT rewritten and NOT re-categorised: a
+                // topic's own copy is edited from the Employee Resources page,
+                // and the categories ("Saving & Contributions", "Investments"…)
+                // are the shared library's — so the "Edit Topic" control, the
+                // group editor (add/rename/reorder) and the move-between-groups
+                // options are all left out of the benefit panel.
+                allowTopicEditing={false}
+                allowGroupEditing={false}
                 onSaved={onTopicsSaved}
                 onBoardChange={handleTopicsBoardChange}
               />

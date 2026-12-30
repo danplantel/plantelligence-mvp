@@ -3,7 +3,17 @@
 import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
 import useSWR, { mutate as globalMutate } from "swr";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
-import { AlertTriangle, GripVertical, Loader2, Pencil, Plus, Search } from "lucide-react";
+import {
+  AlertTriangle,
+  Eye,
+  EyeOff,
+  GripVertical,
+  Loader2,
+  Pencil,
+  Plus,
+  Search,
+  Star,
+} from "lucide-react";
 import { toast } from "sonner";
 import { describeBenefitsActionError } from "@/lib/benefits-errors";
 import {
@@ -22,6 +32,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { SaveStatusToast } from "@/components/layout/save-status-toast";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -82,9 +93,37 @@ export const MOVEMENT_TOAST_DURATION = 8000;
  *
  * The select on each row is the keyboard-accessible equivalent of dragging between
  * zones, and is the only way to move a question here for now.
+ *
+ * Two per-host switches narrow what an advisor may change:
+ *  - `allowTopicEditing={false}` drops the "Edit Topic" control (a topic's copy is
+ *    authored on the Employee Resources page);
+ *  - `allowGroupEditing={false}` freezes the CATEGORIES — no group is renamed,
+ *    reordered or added, and a question's row swaps its destination select for a
+ *    Hide/Show toggle plus a one-click "Featured Card" promotion, so the row can
+ *    never move a question into a different category.
  */
 
 interface BoardTopic extends EffectiveTopic {}
+
+/**
+ * One row of the Quick Answers list: the question and whether it is currently
+ * HIDDEN from participants. The flag travels with the row rather than being read
+ * off `topic.displayMode`, because an optimistic move keeps the topic object as it
+ * was — reading `displayMode` there made the toggle flip only after the server's
+ * board came back, a few seconds later.
+ */
+interface QuestionRow {
+  topic: BoardTopic;
+  hidden: boolean;
+}
+
+function visibleRows(topics: BoardTopic[]): QuestionRow[] {
+  return topics.map((topic) => ({ topic, hidden: false }));
+}
+
+function hiddenRows(topics: BoardTopic[]): QuestionRow[] {
+  return topics.map((topic) => ({ topic, hidden: true }));
+}
 
 interface BoardGroup {
   id: string;
@@ -239,6 +278,26 @@ export interface QuickAnswersBuilderProps {
    * board, which is what keeps one half from dropping the other.
    */
   mode?: "full" | "featured" | "answers";
+  /**
+   * Whether a question's own copy can be edited here — the "Edit Topic" button on
+   * a row and the dialog behind it.
+   *
+   * Create/Edit Benefit turns this OFF: the benefit panel arranges the questions
+   * (groups, order, promote/demote, hide/restore) but does not rewrite a topic's
+   * title, answer, steps or media, which are edited from the Employee Resources
+   * page. Every structural control stays either way.
+   */
+  allowTopicEditing?: boolean;
+  /**
+   * Whether the CATEGORIES (groups such as "Saving & Contributions",
+   * "Investments") can be changed from here: adding one, renaming it, dragging
+   * it into a new order, or moving a question into another one.
+   *
+   * Create/Edit Benefit turns this OFF too. A benefit hub's categories are the
+   * shared library's, so the panel only arranges what is already there — a
+   * question can still be promoted to a Featured card, hidden, or restored.
+   */
+  allowGroupEditing?: boolean;
 }
 
 function boardKey(planId: string, location: TopicLocation): string {
@@ -654,6 +713,7 @@ function SortableGroupCard({
   index,
   onNameDraft,
   onNameCommit,
+  editable = true,
   children,
 }: {
   id: string;
@@ -663,6 +723,8 @@ function SortableGroupCard({
   onNameDraft: (value: string) => void;
   /** Commit on blur — this is what saves. */
   onNameCommit: (value: string) => void;
+  /** False freezes the category: no drag handle and the name is plain text. */
+  editable?: boolean;
   children: React.ReactNode;
 }) {
   const {
@@ -672,7 +734,7 @@ function SortableGroupCard({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id });
+  } = useSortable({ id, disabled: !editable });
 
   return (
     <div
@@ -688,22 +750,31 @@ function SortableGroupCard({
       )}
     >
       <div className="flex items-center gap-2">
-        <button
-          type="button"
-          aria-label={`Reorder ${name}`}
-          className="flex h-7 w-7 shrink-0 cursor-grab items-center justify-center rounded-md text-muted-foreground hover:bg-muted active:cursor-grabbing"
-          {...attributes}
-          {...listeners}
-        >
-          <GripVertical className="h-4 w-4" aria-hidden="true" />
-        </button>
-        <Input
-          value={name}
-          aria-label={`Group name: ${name}`}
-          onChange={(event) => onNameDraft(event.target.value)}
-          onBlur={(event) => onNameCommit(event.target.value)}
-          className="h-8 flex-1 text-[13px] font-semibold"
-        />
+        {editable && (
+          <button
+            type="button"
+            aria-label={`Reorder ${name}`}
+            className="flex h-7 w-7 shrink-0 cursor-grab items-center justify-center rounded-md text-muted-foreground hover:bg-muted active:cursor-grabbing"
+            {...attributes}
+            {...listeners}
+          >
+            <GripVertical className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
+        {editable ? (
+          <Input
+            value={name}
+            aria-label={`Group name: ${name}`}
+            onChange={(event) => onNameDraft(event.target.value)}
+            onBlur={(event) => onNameCommit(event.target.value)}
+            className="h-8 flex-1 text-[13px] font-semibold"
+          />
+        ) : (
+          // Frozen category: the name is a label, not a field.
+          <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">
+            {name}
+          </span>
+        )}
         <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
           Group {index + 1}
         </span>
@@ -901,81 +972,6 @@ function ActionHubLinkFields({
   );
 }
 
-/**
- * "Choose a section" for a card being sent back to Quick Answers.
- *
- * Quick Answers is grouped and "Questions" is a last resort (the participant page
- * draws it as a stray group at the bottom), so a demoted card always names a REAL
- * section. Exported because Section 6's Card Layout offers the same move and must
- * ask the same question with the same list — not a second, drifting copy.
- */
-export function QuickAnswersDestinationDialog({
-  open,
-  topicTitle,
-  groups,
-  onPick,
-  onCancel,
-}: {
-  open: boolean;
-  /** The card's title, named in the description. */
-  topicTitle: string;
-  /** The REAL sections — the virtual "Questions" group is never one of them. */
-  groups: { id: string; name: string; topics: unknown[] }[];
-  onPick: (groupId: string) => void;
-  onCancel: () => void;
-}) {
-  return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next) onCancel(); }}>
-      <DialogContent
-        // Above the Editing Panel (`z-[51]`).
-        overlayClassName="z-[110]"
-        className="z-[110] max-w-md"
-      >
-        <DialogHeader>
-          <DialogTitle>Choose a section</DialogTitle>
-          <DialogDescription>
-            Quick Answers is grouped, so{" "}
-            <span className="font-semibold text-foreground">{topicTitle}</span>{" "}
-            needs a section. Pick the one it belongs in.
-          </DialogDescription>
-        </DialogHeader>
-
-        {groups.length === 0 ? (
-          <p className="rounded-md border border-dashed border-muted px-3 py-2 text-[12px] text-muted-foreground">
-            This benefit has no sections yet. Add one below, then move the card
-            again.
-          </p>
-        ) : (
-          <ul className="max-h-64 space-y-1 overflow-y-auto">
-            {groups.map((group) => (
-              <li key={group.id}>
-                <button
-                  type="button"
-                  aria-label={`Move ${topicTitle} to ${group.name}`}
-                  onClick={() => onPick(group.id)}
-                  className="flex w-full items-center justify-between gap-3 rounded-md border border-muted/60 px-3 py-2 text-left text-[12px] font-medium transition-colors hover:border-neutral-300 hover:bg-neutral-50 dark:hover:bg-gray-800"
-                >
-                  <span className="min-w-0 truncate">{group.name}</span>
-                  <span className="shrink-0 text-[11px] font-semibold text-muted-foreground">
-                    {group.topics.length} question
-                    {group.topics.length === 1 ? "" : "s"}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        <DialogFooter className="gap-2">
-          <Button type="button" variant="outline" onClick={onCancel}>
-            Cancel
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 export function QuickAnswersBuilder({
   planId,
   location,
@@ -983,6 +979,8 @@ export function QuickAnswersBuilder({
   onSaved,
   onBoardChange,
   mode = "full",
+  allowTopicEditing = true,
+  allowGroupEditing = true,
 }: QuickAnswersBuilderProps) {
   const { key, data, error: loadError, isLoading } = useTopicBoard(
     planId,
@@ -1003,11 +1001,6 @@ export function QuickAnswersBuilder({
   const [pendingPromotion, setPendingPromotion] = useState<BoardTopic | null>(
     null,
   );
-  /**
-   * The Featured card the advisor just sent back to Quick Answers. A question must
-   * land in a SECTION, so it waits here until they pick one (or cancel).
-   */
-  const [pendingDemotion, setPendingDemotion] = useState<BoardTopic | null>(null);
   /**
    * The card whose text is being edited (title / card line / answer). Saving writes
    * plan-scoped placement overrides, so the change never touches another plan.
@@ -1318,15 +1311,31 @@ export function QuickAnswersBuilder({
       return;
     }
 
+    /**
+     * The moved copy carries its NEW placement, so the optimistic draft is already
+     * truthful (the row's own controls and the preview read it before the write
+     * settles — nothing waits on the round trip).
+     */
     if (to === "hidden") {
-      next.hidden = [...next.hidden, topic];
+      next.hidden = [...next.hidden, { ...topic, displayMode: "hidden" }];
     } else if (to === "featured") {
-      next.featured = [...next.featured, topic];
+      next.featured = [...next.featured, { ...topic, displayMode: "featured" }];
     } else if (to === UNGROUPED_KEY) {
-      next.ungrouped = [...next.ungrouped, topic];
+      next.ungrouped = [
+        ...next.ungrouped,
+        { ...topic, displayMode: "quick_answers", groupId: null },
+      ];
     } else {
       next.groups = next.groups.map((group) =>
-        group.id === to ? { ...group, topics: [...group.topics, topic] } : group,
+        group.id === to
+          ? {
+              ...group,
+              topics: [
+                ...group.topics,
+                { ...topic, displayMode: "quick_answers", groupId: to },
+              ],
+            }
+          : group,
       );
     }
 
@@ -1562,31 +1571,24 @@ export function QuickAnswersBuilder({
   /**
    * Demote a Featured card back to Quick Answers.
    *
-   * A question belongs to a SECTION, so the advisor names it: the card goes to the
-   * dialog rather than into "Questions (ungrouped)", which the participant page
-   * renders as a stray last group.
+   * No section picker: a Featured card carries the CATEGORY it belongs to (the
+   * library ships one per card, and a promoted answer keeps its own), so the card
+   * goes straight back into that section. Only a card that remembers none — a
+   * legacy placement seeded before cards carried a category — falls back to the
+   * first section, never to the ungrouped "Questions" list the participant page
+   * draws as a stray last group.
    */
   const demoteFeatured = (topic: BoardTopic) => {
     if (!draft) return;
-    setPendingDemotion(topic);
-  };
-
-  /** Answer the demote dialog with the section the card should join. */
-  const demoteIntoGroup = (groupId: string) => {
-    if (!draft || !pendingDemotion) return;
-    const topic = pendingDemotion;
-    setPendingDemotion(null);
+    const target = topic.groupId ?? draft.groups[0]?.id ?? null;
     const groupName =
-      draft.groups.find((group) => group.id === groupId)?.name ??
-      "Quick Answers";
-    void persist(
-      returnToQuickAnswers(withoutTopic(draft, topic), topic, groupId),
-      {
-        title: `${topic.title} moved to Quick Answers`,
-        description: `It now sits in ${groupName}.`,
-        topicId: topic.topicId,
-      },
-    );
+      draft.groups.find((group) => group.id === target)?.name ??
+      UNGROUPED_TOPIC_GROUP_NAME;
+    void persist(returnToQuickAnswers(withoutTopic(draft, topic), topic, target), {
+      title: `${topic.title} moved to Quick Answers`,
+      description: `It now sits in ${groupName}.`,
+      topicId: topic.topicId,
+    });
   };
 
   /**
@@ -1636,10 +1638,105 @@ export function QuickAnswersBuilder({
   const questionCount = countQuestions(draft);
   const isBare =
     questionCount === 0 && draft.hidden.length === 0 && draft.featured.length === 0;
+  // The write's progress is reported by the page's autosave TOAST (the same
+  // `autosave-status` slot Create/Edit Benefit already uses) instead of a label in
+  // this header, so the list itself never changes shape while a move saves.
+  const saveStatus = saving ? "saving" : saveError ? "error" : "saved";
   // Which halves this instance shows (see `mode`).
   const showFeatured = mode !== "answers";
   const showAnswers = mode !== "featured";
   const featuredOnly = showFeatured && !showAnswers;
+
+  /**
+   * Where a hidden question reappears when the categories are frozen: the section it
+   * was hidden FROM, never a different one. A question that never had a section goes
+   * back to the ungrouped list.
+   */
+  const frozenRestoreTarget = (topic: BoardTopic): string => {
+    const remembered = topic.groupId;
+    if (remembered && draft.groups.some((group) => group.id === remembered)) {
+      return remembered;
+    }
+    return UNGROUPED_KEY;
+  };
+
+  /**
+   * Hidden questions, laid out IN PLACE while the categories are frozen.
+   *
+   * A frozen host has no "Hidden from participants" zone: pressing Hide only flips
+   * that row's button to Show, and the placement is still written `hidden`, so a
+   * participant never sees it. The question is therefore drawn inside the section
+   * it belongs to — its remembered group, or "Questions (ungrouped)" when it never
+   * had one (or the group is gone).
+   */
+  const frozenHiddenIn = (groupId: string | null): BoardTopic[] =>
+    draft.hidden.filter((topic) => {
+      const remembered = topic.groupId ?? null;
+      const known = draft.groups.some((group) => group.id === remembered);
+      if (groupId === null) return !known;
+      return remembered === groupId;
+    });
+
+  /** The questions "Questions (ungrouped)" draws: hidden ones stay in place too. */
+  const ungroupedRows: QuestionRow[] = allowGroupEditing
+    ? visibleRows(draft.ungrouped)
+    : [
+        ...visibleRows(draft.ungrouped),
+        ...hiddenRows(frozenHiddenIn(null)),
+      ];
+
+  /**
+   * The two things a question's row offers while the categories are frozen: a
+   * visibility TOGGLE (press it to hide the question, press it again to show it —
+   * `aria-pressed` is the visible state) and a one-click promotion to a Featured
+   * card, which is what picking "Featured Card" in the destination select did.
+   * There is no destination picker, so a question can never change category.
+   */
+  const frozenTopicActions = (
+    topic: BoardTopic,
+    from: { groupId: string } | "ungrouped",
+    hidden = false,
+  ) => (
+    <>
+      {/* Neither control waits on a save: board writes are queued and the newest
+          snapshot wins, so a second hide/show pressed while the first is still in
+          flight is simply queued. Disabling the list while one question saved made
+          every OTHER row look frozen, which fought the instant flip. */}
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-7 shrink-0 gap-1 px-1.5 text-[11px] font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+        aria-pressed={!hidden}
+        aria-label={hidden ? `Show ${topic.title}` : `Hide ${topic.title}`}
+        onClick={() =>
+          hidden
+            ? moveQuestion(topic, "hidden", frozenRestoreTarget(topic))
+            : moveQuestion(topic, from, "hidden")
+        }
+      >
+        {hidden ? (
+          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+        ) : (
+          <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+        )}
+        {hidden ? "Show" : "Hide"}
+      </Button>
+      {!hidden && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-7 shrink-0 gap-1 px-2 text-[11px]"
+          aria-label={`Feature ${topic.title} as a Featured card`}
+          onClick={() => moveQuestion(topic, from, "featured")}
+        >
+          <Star className="h-3.5 w-3.5" aria-hidden="true" />
+          Featured Card
+        </Button>
+      )}
+    </>
+  );
 
   const moveOptions = (current: string) => (
     <>
@@ -1648,20 +1745,42 @@ export function QuickAnswersBuilder({
       <option value="featured" disabled={current === "featured"}>
         {"\u2606"} Featured Card @ How Can We Help You Today?
       </option>
-      {draft.groups.map((group) => (
+      {/* With category editing frozen, a question may only stay in the section it
+          already has: that one option is drawn (disabled) so the select shows its
+          current value, and every OTHER section is left out. Promoting to a
+          Featured card, hiding and restoring stay available. */}
+      {(allowGroupEditing
+        ? draft.groups
+        : draft.groups.filter((group) => group.id === current)
+      ).map((group) => (
         <option key={group.id} value={group.id} disabled={group.id === current}>
           {group.name}
         </option>
       ))}
-      {draft.ungrouped.length > 0 && (
-        <option value={UNGROUPED_KEY}>Questions (ungrouped)</option>
-      )}
+      {(allowGroupEditing || current === UNGROUPED_KEY) &&
+        draft.ungrouped.length > 0 && (
+          <option value={UNGROUPED_KEY}>Questions (ungrouped)</option>
+        )}
       <option value="hidden">Hidden</option>
     </>
   );
 
   return (
     <div className={cn("space-y-4", className)}>
+      {/* The autosave toast every benefit panel already shows. Same Sonner id, so
+          "Saving…" updates in place and a finished write confirms with the same
+          "All changes saved" the benefit's own autosave uses. */}
+      <SaveStatusToast
+        status={saveStatus}
+        label={
+          saveStatus === "saving"
+            ? "Saving…"
+            : saveStatus === "error"
+              ? "Couldn’t save Quick Answers"
+              : "All changes saved"
+        }
+        title={saveStatus === "error" ? (saveError ?? undefined) : undefined}
+      />
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <Label className="text-xs font-bold text-foreground">
@@ -1674,11 +1793,9 @@ export function QuickAnswersBuilder({
           </p>
         </div>
         <span className="text-[11px] font-semibold text-muted-foreground">
-          {saving
-            ? "Saving…"
-            : featuredOnly
-              ? `${draft.featured.length} card${draft.featured.length === 1 ? "" : "s"}`
-              : `${questionCount} question${questionCount === 1 ? "" : "s"}`}
+          {featuredOnly
+            ? `${draft.featured.length} card${draft.featured.length === 1 ? "" : "s"}`
+            : `${questionCount} question${questionCount === 1 ? "" : "s"}`}
         </span>
       </div>
 
@@ -1742,10 +1859,12 @@ export function QuickAnswersBuilder({
                         {topic.title}
                       </span>
                       {topic.isActionHub && <ActionHubBadge />}
-                      <EditTextButton
-                        title={topic.title}
-                        onClick={() => setEditingTopic(topic)}
-                      />
+                      {allowTopicEditing && (
+                        <EditTextButton
+                          title={topic.title}
+                          onClick={() => setEditingTopic(topic)}
+                        />
+                      )}
                       <Button
                         type="button"
                         variant="outline"
@@ -1781,12 +1900,23 @@ export function QuickAnswersBuilder({
               strategy={verticalListSortingStrategy}
             >
               <div className="space-y-3">
-                {draft.groups.map((group, index) => (
+                {draft.groups.map((group, index) => {
+                  // With the categories frozen a hidden question stays in this
+                  // section — only its own button flips to Show.
+                  const rows: QuestionRow[] = allowGroupEditing
+                    ? visibleRows(group.topics)
+                    : [
+                        ...visibleRows(group.topics),
+                        ...hiddenRows(frozenHiddenIn(group.id)),
+                      ];
+                  return (
                   <SortableGroupCard
                     key={group.id}
                     id={group.id}
                     name={group.name}
                     index={index}
+                    // Categories are the library's when the host freezes them.
+                    editable={allowGroupEditing}
                     onNameDraft={(name) =>
                       setDraft({
                         ...draft,
@@ -1797,13 +1927,13 @@ export function QuickAnswersBuilder({
                     }
                     onNameCommit={(name) => renameGroup(group.id, name)}
                   >
-                    {group.topics.length === 0 && (
+                    {rows.length === 0 && (
                       <p className="px-1 py-2 text-[12px] text-muted-foreground">
                         No questions in this group yet.
                       </p>
                     )}
                     <AnimatePresence initial={false} mode="popLayout">
-                      {group.topics.map((topic) => (
+                      {rows.map(({ topic, hidden }) => (
                         <AnimatedRow
                           key={topic.topicId}
                           topicId={topic.topicId}
@@ -1813,28 +1943,43 @@ export function QuickAnswersBuilder({
                           )}
                         >
                           <div className="flex items-center gap-2">
-                            <span className="min-w-0 flex-1 truncate text-[12px] font-medium">
+                            <span
+                              className={cn(
+                                "min-w-0 flex-1 truncate text-[12px] font-medium",
+                                hidden && "text-muted-foreground",
+                              )}
+                            >
                               {topic.title}
                             </span>
                             {topic.isActionHub && <ActionHubBadge />}
-                            <EditTextButton
-                              title={topic.title}
-                              onClick={() => setEditingTopic(topic)}
-                            />
-                            <select
-                              aria-label={`Move ${topic.title}`}
-                              value={group.id}
-                              onChange={(event) =>
-                                moveQuestion(
-                                  topic,
-                                  { groupId: group.id },
-                                  event.target.value,
-                                )
-                              }
-                              className="h-7 rounded-md border border-muted bg-white px-1 text-[11px] dark:bg-gray-900"
-                            >
-                              {moveOptions(group.id)}
-                            </select>
+                            {allowTopicEditing && (
+                              <EditTextButton
+                                title={topic.title}
+                                onClick={() => setEditingTopic(topic)}
+                              />
+                            )}
+                            {allowGroupEditing ? (
+                              <select
+                                aria-label={`Move ${topic.title}`}
+                                value={group.id}
+                                onChange={(event) =>
+                                  moveQuestion(
+                                    topic,
+                                    { groupId: group.id },
+                                    event.target.value,
+                                  )
+                                }
+                                className="h-7 rounded-md border border-muted bg-white px-1 text-[11px] dark:bg-gray-900"
+                              >
+                                {moveOptions(group.id)}
+                              </select>
+                            ) : (
+                              frozenTopicActions(
+                                topic,
+                                { groupId: group.id },
+                                hidden,
+                              )
+                            )}
                           </div>
                           {topic.isActionHub && (
                             <ActionHubLinkFields
@@ -1847,19 +1992,20 @@ export function QuickAnswersBuilder({
                       ))}
                     </AnimatePresence>
                   </SortableGroupCard>
-                ))}
+                  );
+                })}
               </div>
             </SortableContext>
           </DndContext>
 
-          {draft.ungrouped.length > 0 && (
+          {ungroupedRows.length > 0 && (
             <div className="rounded-lg border border-dashed border-muted p-3">
               <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-muted-foreground">
                 Questions (ungrouped)
               </p>
               <div className="mt-2 space-y-1.5">
                 <AnimatePresence initial={false} mode="popLayout">
-                  {draft.ungrouped.map((topic) => (
+                  {ungroupedRows.map(({ topic, hidden }) => (
                     <AnimatedRow
                       key={topic.topicId}
                       topicId={topic.topicId}
@@ -1869,24 +2015,35 @@ export function QuickAnswersBuilder({
                       )}
                     >
                       <div className="flex items-center gap-2">
-                        <span className="min-w-0 flex-1 truncate text-[12px] font-medium">
+                        <span
+                          className={cn(
+                            "min-w-0 flex-1 truncate text-[12px] font-medium",
+                            hidden && "text-muted-foreground",
+                          )}
+                        >
                           {topic.title}
                         </span>
                         {topic.isActionHub && <ActionHubBadge />}
-                        <EditTextButton
-                          title={topic.title}
-                          onClick={() => setEditingTopic(topic)}
-                        />
-                        <select
-                          aria-label={`Move ${topic.title}`}
-                          value={UNGROUPED_KEY}
-                          onChange={(event) =>
-                            moveQuestion(topic, "ungrouped", event.target.value)
-                          }
-                          className="h-7 rounded-md border border-muted bg-white px-1 text-[11px] dark:bg-gray-900"
-                        >
-                          {moveOptions(UNGROUPED_KEY)}
-                        </select>
+                        {allowTopicEditing && (
+                          <EditTextButton
+                            title={topic.title}
+                            onClick={() => setEditingTopic(topic)}
+                          />
+                        )}
+                        {allowGroupEditing ? (
+                          <select
+                            aria-label={`Move ${topic.title}`}
+                            value={UNGROUPED_KEY}
+                            onChange={(event) =>
+                              moveQuestion(topic, "ungrouped", event.target.value)
+                            }
+                            className="h-7 rounded-md border border-muted bg-white px-1 text-[11px] dark:bg-gray-900"
+                          >
+                            {moveOptions(UNGROUPED_KEY)}
+                          </select>
+                        ) : (
+                          frozenTopicActions(topic, "ungrouped", hidden)
+                        )}
                       </div>
                       {topic.isActionHub && (
                         <ActionHubLinkFields
@@ -1904,7 +2061,11 @@ export function QuickAnswersBuilder({
 
           {/* Always mounted, even when empty: a row leaving this list animates
               INTO the group it was assigned to, and the container has to be there
-              for framer to match the two elements (`layoutId`). */}
+              for framer to match the two elements (`layoutId`).
+
+              A frozen host has no such zone: there a hidden question keeps its row
+              in its own section (the button reads Show) instead of moving here. */}
+          {allowGroupEditing && (
           <div className="rounded-lg border border-muted p-3">
             <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-muted-foreground">
               Hidden from participants
@@ -1931,10 +2092,12 @@ export function QuickAnswersBuilder({
                         {topic.title}
                       </span>
                       {topic.isActionHub && <ActionHubBadge />}
-                      <EditTextButton
-                        title={topic.title}
-                        onClick={() => setEditingTopic(topic)}
-                      />
+                      {allowTopicEditing && (
+                        <EditTextButton
+                          title={topic.title}
+                          onClick={() => setEditingTopic(topic)}
+                        />
+                      )}
                       <select
                         aria-label={`Restore ${topic.title}`}
                         value="hidden"
@@ -1961,14 +2124,16 @@ export function QuickAnswersBuilder({
               </AnimatePresence>
             </div>
           </div>
+          )}
               </div>
             </LayoutGroup>
           )}
         </>
       )}
 
-      {/* New group — only meaningful for the Quick Answers half. */}
-      {showAnswers && (
+      {/* New group — only meaningful for the Quick Answers half, and only when
+          this host lets the advisor change the categories at all. */}
+      {showAnswers && allowGroupEditing && (
       <div className="flex items-end gap-2">
         <div className="flex-1 space-y-1">
           <Label htmlFor="quick-answers-new-group" className="text-[11px]">
@@ -2128,19 +2293,10 @@ export function QuickAnswersBuilder({
         </DialogContent>
       </Dialog>
 
-      {/* Demoting a card names the SECTION it lands in — one component, shared
-          with Section 6's Card Layout so the two ask the identical question. */}
-      <QuickAnswersDestinationDialog
-        open={pendingDemotion !== null}
-        topicTitle={pendingDemotion?.title ?? ""}
-        groups={draft.groups}
-        onPick={demoteIntoGroup}
-        onCancel={() => setPendingDemotion(null)}
-      />
-
       <TopicTextEditDialog
         topic={editingTopic}
-        open={editingTopic !== null}
+        // Never opens when this host does not allow editing a topic's copy.
+        open={allowTopicEditing && editingTopic !== null}
         media={data?.media}
         planId={planId}
         onOpenChange={(open) => {

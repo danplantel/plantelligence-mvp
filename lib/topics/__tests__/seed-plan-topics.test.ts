@@ -141,6 +141,36 @@ describe("seedLocationTopics", () => {
     expect(matchPlacement?.displayMode).toBe("hidden");
   });
 
+  it("remembers the category each Featured card returns to when moved to Quick Answers", async () => {
+    const memory = createMemoryStore();
+
+    await seedLocationTopics({
+      clientId: "plan-a",
+      category: "Retirement",
+      store: memory.store,
+    });
+
+    const groupNameOf = (slug: string): string | undefined => {
+      const topic = memory.topics.find((row) => row.slug === slug);
+      const placement = memory.placements.find(
+        (row) => row.topicId === topic?.id,
+      );
+      return memory.groups.find((group) => group.id === placement?.groupId)
+        ?.name;
+    };
+
+    // A Featured card's placement carries the section it belongs to…
+    expect(groupNameOf("sys.manage-investments")).toBe("Investments");
+    expect(groupNameOf("sys.enroll-change-contributions")).toBe(
+      "Saving & Contributions",
+    );
+    expect(groupNameOf("sys.leaving-retiring")).toBe("Leaving / Retirement");
+    // …and so does a card seeded hidden behind a plan setting.
+    expect(groupNameOf("sys.employer-match-vesting")).toBe(
+      "Employer Contributions & Vesting",
+    );
+  });
+
   it("seeds the featured card line and the answer blocks as separate copy", async () => {
     const memory = createMemoryStore();
 

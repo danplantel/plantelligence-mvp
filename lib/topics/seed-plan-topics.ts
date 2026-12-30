@@ -302,7 +302,13 @@ function dedupeSeedTopics(seeds: LibraryTopicSeed[]): LibraryTopicSeed[] {
   return [...bySlug.values()];
 }
 
-/** The declared group order, then any group the seeds mention but the list omits. */
+/**
+ * The declared group order, then any group the seeds mention but the list omits.
+ *
+ * A Featured card names its category too (it is where the card lands if the
+ * advisor moves it to Quick Answers), so that group has to exist as well — a
+ * placement pointing at a category nobody created would have nowhere to sit.
+ */
 function groupOrderFor(
   location: TopicLocation,
   seeds: LibraryTopicSeed[],
@@ -311,7 +317,6 @@ function groupOrderFor(
   const seen = new Set(declared);
 
   for (const seed of seeds) {
-    if (seed.displayByDefault !== "quick_answers") continue;
     const group = (seed.group || "").trim();
     if (!group || seen.has(group)) continue;
     seen.add(group);
@@ -319,6 +324,24 @@ function groupOrderFor(
   }
 
   return declared;
+}
+
+/**
+ * The category a placement remembers.
+ *
+ * Every seed names one — a Quick Answer's is the group it sits in, a Featured (or
+ * hidden) card's is the section it returns to when the advisor moves it out of
+ * Featured, so a demoted card lands in a real category instead of the ungrouped
+ * "Questions" list. Kept on the placement in every mode; the board's own demote
+ * paths read it back.
+ */
+function seedGroupId(
+  seed: LibraryTopicSeed,
+  groupByName: Map<string, { id: string }>,
+): string | null {
+  const name = (seed.group || "").trim();
+  if (!name) return null;
+  return groupByName.get(name)?.id ?? null;
 }
 
 /** A row whose `bodyBlocks` is a non-empty list already has an answer. */
@@ -485,14 +508,9 @@ export async function seedLocationTopics(params: {
     if (!topic || placedTopicIds.has(topic.id)) continue;
 
     let sortOrder: number;
-    let groupId: string | null = null;
+    const groupId = seedGroupId(seed, groupByName);
 
     if (seed.displayByDefault === "quick_answers") {
-      const group =
-        seed.group && groupByName.get(seed.group)
-          ? groupByName.get(seed.group)!
-          : null;
-      groupId = group?.id ?? null;
       const key = groupId ?? "__ungrouped__";
       sortOrder = groupCounters.get(key) ?? 0;
       groupCounters.set(key, sortOrder + 1);
@@ -643,9 +661,8 @@ export async function syncNewLibraryTopics(params: {
     if (!topic?.id || placedTopicIds.has(topic.id)) continue;
 
     let sortOrder: number;
-    let groupId: string | null = null;
+    const groupId = seedGroupId(seed, groupByName);
     if (seed.displayByDefault === "quick_answers") {
-      groupId = (seed.group && groupByName.get(seed.group)?.id) || null;
       const key = groupId ?? "__ungrouped__";
       sortOrder = groupCounters.get(key) ?? 0;
       groupCounters.set(key, sortOrder + 1);

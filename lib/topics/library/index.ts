@@ -62,7 +62,17 @@ export interface LibraryTopicSeed {
    * advisor can switch it on, but participants do not see it by default.
    */
   displayByDefault: TopicDisplayMode;
-  /** Quick Answers group name. Required when `displayByDefault` is quick_answers. */
+  /**
+   * The Quick Answers category this topic belongs to.
+   *
+   * Required when `displayByDefault` is `quick_answers` — it is the group the
+   * answer is seeded into. A Featured (or `hidden`) topic carries it too: it is the
+   * category the card falls back to when the advisor moves it out of Featured, so
+   * a demoted card lands in a real section ("Employer Contributions & Vesting",
+   * "Getting Care", …) instead of the ungrouped "Questions" list.
+   *
+   * Custom hubs ship no categories, so their starter topics leave it unset.
+   */
   group?: string;
   /** Cross-category Action Hub, shown with the ↔ badge in the builder (TF-5). */
   isActionHub?: boolean;
@@ -73,7 +83,12 @@ export interface LibraryTopicSeed {
   cta?: TopicCta;
 }
 
-/** A Featured topic: a card in "How Can We Help You Today?". */
+/**
+ * A Featured topic: a card in "How Can We Help You Today?".
+ *
+ * `options.group` names the category the card belongs to, so moving it to Quick
+ * Answers puts it there rather than in "Questions (ungrouped)".
+ */
 function featured(
   slug: string,
   title: string,
@@ -137,6 +152,8 @@ const RETIREMENT_TOPICS: LibraryTopicSeed[] = [
     "Enroll / Change My Contributions",
     RETIREMENT,
     {
+      // Falls back to this section if the advisor moves the card to Quick Answers.
+      group: "Saving & Contributions",
       summary: "Enroll in your plan or adjust how much you're saving.",
       bodyBlocks: [
         qa(
@@ -169,6 +186,7 @@ const RETIREMENT_TOPICS: LibraryTopicSeed[] = [
   featured("employer-match-vesting", "Employer Match & Vesting", RETIREMENT, {
     // "Match = Yes" gate — hidden until the plan setting exists (see the type).
     displayByDefault: "hidden",
+    group: "Employer Contributions & Vesting",
     summary:
       "Understand what your employer contributes and when it's yours to keep.",
     bodyBlocks: [
@@ -192,6 +210,7 @@ const RETIREMENT_TOPICS: LibraryTopicSeed[] = [
     ],
   }),
   featured("manage-investments", "Manage My Investments", RETIREMENT, {
+    group: "Investments",
     summary: "Review your investment options or get help making decisions.",
     bodyBlocks: [
       qa(
@@ -218,6 +237,7 @@ const RETIREMENT_TOPICS: LibraryTopicSeed[] = [
     ],
   }),
   featured("beneficiaries", "Update My Beneficiary", RETIREMENT, {
+    group: "Account & Administration",
     summary: "Make sure your account goes to the people you choose.",
     bodyBlocks: [
       qa(
@@ -242,6 +262,7 @@ const RETIREMENT_TOPICS: LibraryTopicSeed[] = [
     ],
   }),
   featured("leaving-retiring", "Leaving or Retiring", RETIREMENT, {
+    group: "Leaving / Retirement",
     summary:
       "Explore your options when leaving the company or preparing for retirement.",
     bodyBlocks: [
@@ -269,6 +290,7 @@ const RETIREMENT_TOPICS: LibraryTopicSeed[] = [
     ],
   }),
   featured("financial-planning", "Financial Planning", RETIREMENT, {
+    group: "Saving & Contributions",
     summary: "Get help building a financial plan around your goals.",
     bodyBlocks: [
       qa(
@@ -1042,6 +1064,7 @@ function advisorCta(label: string): TopicCta {
 const GROUP_HEALTH_TOPICS: LibraryTopicSeed[] = [
   // Featured 1.
   featured("understand-coverage", "Understand My Coverage", GROUP_HEALTH, {
+    group: "Understanding Coverage",
     summary: "See what's covered and understand how your health plan works.",
     bodyBlocks: [
       qa(
@@ -1066,6 +1089,7 @@ const GROUP_HEALTH_TOPICS: LibraryTopicSeed[] = [
 
   // Featured 2.
   featured("find-care-providers", "Find Care", GROUP_HEALTH, {
+    group: "Getting Care",
     summary: "Find doctors, specialists, urgent care, and other in-network providers.",
     bodyBlocks: [
       qa(
@@ -1092,6 +1116,7 @@ const GROUP_HEALTH_TOPICS: LibraryTopicSeed[] = [
 
   // Featured 3.
   featured("claims-bills-costs", "Claims, Bills & Costs", GROUP_HEALTH, {
+    group: "Claims & Billing",
     summary:
       "Get help understanding claims, bills, deductibles, and out-of-pocket costs.",
     bodyBlocks: [
@@ -1121,6 +1146,7 @@ const GROUP_HEALTH_TOPICS: LibraryTopicSeed[] = [
   // Featured 4 — the Dependent Action Hub is the handoff's CTA; until that panel
   // exists the button hands the reader to the plan's HR contact card.
   featured("add-remove-dependent", "Add or Remove a Dependent", GROUP_HEALTH, {
+    group: "Changes to Coverage",
     summary:
       "Make coverage changes after marriage, birth, divorce, or another qualifying event.",
     bodyBlocks: [
@@ -1152,6 +1178,7 @@ const GROUP_HEALTH_TOPICS: LibraryTopicSeed[] = [
   // fields do not exist yet and the card is part of the designed five, so it is
   // seeded as a normal Featured card and the advisor can take it off the page.
   featured("hsa-fsa-resources", "HSA / FSA", GROUP_HEALTH, {
+    group: "HSA / FSA",
     summary:
       "Learn how a Health Savings Account (HSA) or a Flexible Spending Account (FSA) works.",
     bodyBlocks: [
@@ -1651,6 +1678,7 @@ const GROUP_LIFE: TopicLocation[] = ["group_life"];
 const GROUP_LIFE_TOPICS: LibraryTopicSeed[] = [
   // Featured 1.
   featured("review-my-coverage", "Review My Coverage", GROUP_LIFE, {
+    group: "Coverage",
     summary: "See your current life and disability coverage.",
     bodyBlocks: [
       qa(
@@ -1676,6 +1704,7 @@ const GROUP_LIFE_TOPICS: LibraryTopicSeed[] = [
   // Featured 2 — the Beneficiary Action Hub is the handoff's CTA; until that
   // panel exists the button hands the reader to the plan's HR contact card.
   featured("beneficiaries", "Update My Beneficiary", GROUP_LIFE, {
+    group: "Beneficiaries",
     summary: "Review or update who receives your life insurance benefit.",
     bodyBlocks: [
       qa(
@@ -1704,6 +1733,7 @@ const GROUP_LIFE_TOPICS: LibraryTopicSeed[] = [
   // Featured 3 — gated on "voluntary life = Yes". That plan field does not exist
   // yet and the card is part of the designed set, so it ships visible.
   featured("change-or-add-coverage", "Change or Add Coverage", GROUP_LIFE, {
+    group: "Enrollment",
     summary: "Explore voluntary coverage for yourself and eligible family members.",
     bodyBlocks: [
       qa(
@@ -1729,6 +1759,7 @@ const GROUP_LIFE_TOPICS: LibraryTopicSeed[] = [
 
   // Featured 4.
   featured("file-a-claim", "File a Claim / Get Help", GROUP_LIFE, {
+    group: "Claims",
     summary: "Find claim information and connect with the right person.",
     bodyBlocks: [
       qa(
@@ -1755,6 +1786,7 @@ const GROUP_LIFE_TOPICS: LibraryTopicSeed[] = [
   // Featured 5 — gated on "STD = Yes or LTD = Yes". Those plan fields do not
   // exist yet, so it ships like the rest and the advisor can remove it.
   featured("disability-benefits", "Disability Benefits", GROUP_LIFE, {
+    group: "Disability",
     summary:
       "Understand your income protection if you can't work because of illness or injury.",
     bodyBlocks: [
@@ -2195,6 +2227,7 @@ const EMPLOYEE_RESOURCES_TOPICS: LibraryTopicSeed[] = [
   // benefit hubs' cards: a Featured topic a participant can open must SAY something,
   // or the card reads as a placeholder.
   featured("change-my-address", "Change My Address", EMPLOYEE_RESOURCES, {
+    group: "Employment",
     summary: "Update your address with payroll and every benefit carrier.",
     bodyBlocks: [
       qa(
@@ -2211,6 +2244,7 @@ const EMPLOYEE_RESOURCES_TOPICS: LibraryTopicSeed[] = [
     tags: ["address", "life event", "personal details"],
   }),
   featured("pay-stubs-direct-deposit", "Pay Stubs & Direct Deposit", EMPLOYEE_RESOURCES, {
+    group: "Pay & Taxes",
     summary: "See your pay history and where your paycheck is sent.",
     bodyBlocks: [
       qa(
@@ -2226,6 +2260,7 @@ const EMPLOYEE_RESOURCES_TOPICS: LibraryTopicSeed[] = [
     tags: ["payroll", "pay stub", "direct deposit"],
   }),
   featured("time-off-leave", "Time Off & Leave", EMPLOYEE_RESOURCES, {
+    group: "Time Off & Leave",
     summary: "PTO balances, holidays, and the leave options available to you.",
     bodyBlocks: [
       qa(
@@ -2241,6 +2276,7 @@ const EMPLOYEE_RESOURCES_TOPICS: LibraryTopicSeed[] = [
     tags: ["pto", "fmla", "parental leave"],
   }),
   featured("who-do-i-contact", "Who Do I Contact?", EMPLOYEE_RESOURCES, {
+    group: "Employment",
     summary: "The right person for payroll, benefits, and HR questions.",
     bodyBlocks: [
       qa(

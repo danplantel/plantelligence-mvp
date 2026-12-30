@@ -19,7 +19,16 @@ import {
 } from "@/lib/topics/text-overrides";
 
 vi.mock("sonner", () => ({
-  toast: { success: vi.fn(), error: vi.fn(), message: vi.fn() },
+  // `loading`/`dismiss` are what the shared autosave toast (SaveStatusToast, which
+  // the builder renders) drives — the builder is mounted by these tests.
+  toast: {
+    success: vi.fn(),
+    loading: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    message: vi.fn(),
+    dismiss: vi.fn(),
+  },
 }));
 
 // The upload itself is a separate pipeline (presign → R2 → document row); this

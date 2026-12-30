@@ -31,7 +31,6 @@ import { sameDraft } from "@/lib/portal-draft-compare";
 import {
   MOVEMENT_TOAST_DURATION,
   QuickAnswersBuilder,
-  QuickAnswersDestinationDialog,
   demoteFeaturedCard,
   reorderFeaturedCards,
   restoreTopicBoard,
@@ -59,7 +58,10 @@ import {
   normalizeHelpCardColumns,
   setHelpCardEnabled,
 } from "@/lib/help-card-layout";
-import { UNGROUPED_TOPIC_GROUP_ID } from "@/lib/topics/ungrouped";
+import {
+  UNGROUPED_TOPIC_GROUP_ID,
+  UNGROUPED_TOPIC_GROUP_NAME,
+} from "@/lib/topics/ungrouped";
 import {
   readEmployeeResourcesHelp,
   type EmployeeResourcesHelpSettings,
@@ -472,25 +474,17 @@ export function PortalEmployeeResourcesEditor() {
     });
   };
 
-  /**
-   * A card the advisor asked to send back to Quick Answers. Held until they pick a
-   * section — the SAME dialog the Quick Answers builder shows.
-   */
-  const [pendingDemotion, setPendingDemotion] = useState<{
-    topicId: string;
-    title: string;
-  } | null>(null);
   const [demotingCardId, setDemotingCardId] = useState<string | null>(null);
 
-  const demotionGroups = useMemo(
-    () =>
-      (boardPayload?.groups ?? []).filter(
-        (group) => group.id !== UNGROUPED_TOPIC_GROUP_ID,
-      ),
-    [boardPayload],
-  );
-
-  /** Card Layout's "Move to Quick Answers" — find the Featured placement behind it. */
+  /**
+   * Card Layout's "Move to Quick Answers" — find the Featured placement behind the
+   * card and send it back to its OWN section.
+   *
+   * No section picker: a Featured card carries the category it belongs to (each
+   * library card ships one, a promoted question keeps the one it came from), so it
+   * lands where a reader looks for it. A legacy card that remembers none falls back
+   * to the first real section, never to the ungrouped "Questions" list.
+   */
   const moveCardToQuickAnswers = (cardId: string) => {
     const board = boardPayload;
     if (!board) return;
@@ -501,24 +495,19 @@ export function PortalEmployeeResourcesEditor() {
       toast.error("That card is not a Featured question, so it cannot move.");
       return;
     }
-    setPendingDemotion({ topicId: topic.topicId, title: topic.title });
-  };
+    if (!planId) return;
 
-  /** Answer the section picker with the builder's own demote write. */
-  const moveIntoQuickAnswers = (groupId: string) => {
-    const board = boardPayload;
-    const pending = pendingDemotion;
-    setPendingDemotion(null);
-    if (!board || !pending || !planId) return;
+    const realGroups = board.groups.filter(
+      (group) => group.id !== UNGROUPED_TOPIC_GROUP_ID,
+    );
+    const remembered = realGroups.find((group) => group.id === topic.groupId);
+    const groupId = remembered?.id ?? realGroups[0]?.id ?? null;
     const groupName =
-      board.groups.find((group) => group.id === groupId)?.name ??
-      "Quick Answers";
-    const cardId = board.featured
-      .find((topic) => topic.topicId === pending.topicId)
-      ?.slug.replace(/^sys\./, "");
-    if (cardId) setDemotingCardId(cardId);
+      realGroups.find((group) => group.id === groupId)?.name ??
+      UNGROUPED_TOPIC_GROUP_NAME;
+    setDemotingCardId(cardId);
 
-    toast.success(`${pending.title} moved to Quick Answers`, {
+    toast.success(`${topic.title} moved to Quick Answers`, {
       description: `It now sits in ${groupName}.`,
       // Movement confirmations stay up twice as long — they carry two actions.
       duration: MOVEMENT_TOAST_DURATION,
@@ -545,7 +534,7 @@ export function PortalEmployeeResourcesEditor() {
       action: {
         label: "View",
         onClick: () => {
-          scrollToQuickAnswersTopic(pending.topicId);
+          scrollToQuickAnswersTopic(topic.topicId);
         },
       },
     });
@@ -554,7 +543,7 @@ export function PortalEmployeeResourcesEditor() {
       planId,
       location: LOCATION,
       board,
-      topicId: pending.topicId,
+      topicId: topic.topicId,
       groupId,
       onBoardChange: patchTopics,
     })
@@ -1068,14 +1057,6 @@ export function PortalEmployeeResourcesEditor() {
                 );
               }}
               onChange={handleLayoutChange}
-            />
-
-            <QuickAnswersDestinationDialog
-              open={pendingDemotion !== null}
-              topicTitle={pendingDemotion?.title ?? ""}
-              groups={demotionGroups}
-              onPick={moveIntoQuickAnswers}
-              onCancel={() => setPendingDemotion(null)}
             />
           </div>
         </section>

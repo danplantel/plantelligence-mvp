@@ -5,6 +5,43 @@ import {
   libraryTopicsForLocation,
 } from "@/lib/topics/library";
 import type { LibraryTopicSeed } from "@/lib/topics/library";
+import type { TopicLocation } from "@/types/topic";
+
+/**
+ * A Featured topic is one click away from being a Quick Answer, and an advisor
+ * moves it back and forth in the builder. It therefore ships with the CATEGORY it
+ * belongs to, so the move lands it in a real section ("Employer Contributions &
+ * Vesting", "Getting Care", …) rather than the ungrouped "Questions" list.
+ */
+describe("Featured topics carry a category", () => {
+  const LOCATIONS: TopicLocation[] = [
+    "retirement",
+    "group_health",
+    "group_life",
+    "employee_resources",
+  ];
+
+  it("names one of the location's own groups for every card that is not an answer", () => {
+    for (const location of LOCATIONS) {
+      const groups = DEFAULT_QUICK_ANSWER_GROUPS[location] ?? [];
+      const cards = libraryTopicsForLocation(location).filter(
+        (seed) => seed.displayByDefault !== "quick_answers",
+      );
+
+      expect(cards.length, location).toBeGreaterThan(0);
+      for (const seed of cards) {
+        expect(seed.group, seed.slug).toBeTruthy();
+        expect(groups, seed.slug).toContain(seed.group);
+      }
+    }
+  });
+
+  it("puts Employer Match & Vesting in Employer Contributions & Vesting", () => {
+    expect(libraryTopicBySlug("employer-match-vesting")?.group).toBe(
+      "Employer Contributions & Vesting",
+    );
+  });
+});
 
 const lifeSeeds = libraryTopicsForLocation("group_life");
 

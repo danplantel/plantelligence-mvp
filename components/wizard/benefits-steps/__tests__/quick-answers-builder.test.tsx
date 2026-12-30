@@ -9,11 +9,20 @@ import {
   reorderFeaturedCards,
 } from "../quick-answers-builder";
 import type { BoardPayload } from "../quick-answers-builder";
+import { SAVE_STATUS_TOAST_ID } from "@/components/layout/save-status-toast";
 
 const toastSuccess = vi.hoisted(() => vi.fn());
+const toastLoading = vi.hoisted(() => vi.fn());
 
 vi.mock("sonner", () => ({
-  toast: { success: toastSuccess, error: vi.fn(), message: vi.fn() },
+  toast: {
+    success: toastSuccess,
+    loading: toastLoading,
+    error: vi.fn(),
+    warning: vi.fn(),
+    message: vi.fn(),
+    dismiss: vi.fn(),
+  },
 }));
 
 const TITLES: Record<string, string> = {
@@ -213,9 +222,8 @@ describe("QuickAnswersBuilder — counters and confirmations", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Move to Quick Answers" }),
     );
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Saving & Contributions/ }),
-    );
+    // No section picker: the card carries the section it belongs to.
+    expect(screen.queryByRole("dialog")).toBeNull();
 
     await waitFor(() => expect(pending).toHaveLength(1));
     // The card has ALREADY moved on screen (optimistic board), so the
@@ -252,9 +260,6 @@ describe("QuickAnswersBuilder — counters and confirmations", () => {
 
       fireEvent.click(
         await screen.findByRole("button", { name: "Move to Quick Answers" }),
-      );
-      fireEvent.click(
-        await screen.findByRole("button", { name: /Saving & Contributions/ }),
       );
 
       await waitFor(() => expect(toastSuccess).toHaveBeenCalled());
@@ -622,12 +627,12 @@ describe("QuickAnswersBuilder — Featured is full", () => {
 });
 
 /**
- * A card that was promoted OUT of a section still belongs to it. Demoting it has to
- * return it there — the alternative is an "ungrouped" question that the drawer then
- * offers again under "Add from the library".
+ * A card that was promoted OUT of a section still belongs to it — and a shipped
+ * Featured card now carries its own category too. Demoting it returns it there
+ * straight away: there is no "Choose a section" picker to answer.
  */
 describe("QuickAnswersBuilder — demoting a card", () => {
-  it("asks for a section and puts the card in the one chosen", async () => {
+  it("sends the card straight to the section it remembers, with no section picker", async () => {
     installFetch(REMEMBERED_GROUP_BOARD);
 
     render(<QuickAnswersBuilder planId="plan-remember" location="retirement" />);
@@ -636,14 +641,9 @@ describe("QuickAnswersBuilder — demoting a card", () => {
       await screen.findByRole("button", { name: "Move to Quick Answers" }),
     );
 
-    // A question belongs to a section, so nothing is written until one is named.
-    const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveTextContent("Choose a section");
-    expect(pending).toHaveLength(0);
-
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: /Saving & Contributions/ }),
-    );
+    // Nothing to answer: no dialog, and the write is already in flight.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText("Choose a section")).toBeNull();
 
     await waitFor(() => expect(pending).toHaveLength(1));
     const demoted = pending[0].body.placements.find(
@@ -665,24 +665,28 @@ describe("QuickAnswersBuilder — demoting a card", () => {
     expect(within(group).getByText("Featured One")).toBeInTheDocument();
   });
 
-  it("leaves the card Featured when the section is not chosen", async () => {
-    installFetch(REMEMBERED_GROUP_BOARD);
+  it("falls back to the first real section for a card that remembers none", async () => {
+    // A legacy Featured placement seeded before cards carried a category.
+    installFetch({
+      ...REMEMBERED_GROUP_BOARD,
+      featured: [{ ...featuredTopic("f-1", 0), groupId: null }],
+    });
 
-    render(<QuickAnswersBuilder planId="plan-cancel-demote" location="retirement" />);
+    render(
+      <QuickAnswersBuilder planId="plan-legacy-demote" location="retirement" />,
+    );
 
     fireEvent.click(
       await screen.findByRole("button", { name: "Move to Quick Answers" }),
     );
 
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(pending).toHaveLength(0);
-    // The card is still on the grid, still offering the demote action.
-    expect(
-      screen.getByRole("button", { name: "Move to Quick Answers" }),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(pending).toHaveLength(1));
+    const demoted = pending[0].body.placements.find(
+      (placement) => placement.topicId === "f-1",
+    );
+    expect(demoted?.displayMode).toBe("quick_answers");
+    // Never the ungrouped "Questions" list: a real section instead.
+    expect(demoted?.groupId).toBe("g-1");
   });
 });
 
@@ -754,5 +758,256 @@ describe("QuickAnswersBuilder — Featured cards list", () => {
     await done;
     // …and once more with the board the server reconciled.
     expect(onBoardChange).toHaveBeenCalledTimes(2);
+  });
+});
+
+/**
+ * Create/Edit Benefit turns topic-copy editing OFF.
+ *
+ * The benefit panel arranges the questions — groups, order, promote/demote,
+ * hide/restore — but a topic's own copy (title, answer, steps, media) is edited
+ * from the Employee Resources page, which is why the "Edit Topic" control is a
+ * per-host switch rather than something deleted from the component.
+ */
+describe("QuickAnswersBuilder — topic copy editing", () => {
+  it("draws no Edit Topic control when the host does not allow it", async () => {
+    installFetch(SEVEN_BOARD);
+    render(
+      <QuickAnswersBuilder
+        planId="plan-no-topic-edit"
+        location="retirement"
+        mode="answers"
+        allowTopicEditing={false}
+      />,
+    );
+
+    // The question rows are on screen…
+    expect(await screen.findByText("Social Security")).toBeInTheDocument();
+    // …with no way to rewrite one of them…
+    expect(screen.queryAllByLabelText(/^Edit Topic for/)).toHaveLength(0);
+    // …while the structural control on the same row is still offered.
+    expect(screen.getAllByLabelText(/^Restore /).length).toBeGreaterThan(0);
+  });
+
+  it("still offers Edit Topic by default (Employee Resources)", async () => {
+    installFetch(SEVEN_BOARD);
+    render(
+      <QuickAnswersBuilder
+        planId="plan-topic-edit"
+        location="retirement"
+        mode="answers"
+      />,
+    );
+
+    expect(await screen.findByText("Social Security")).toBeInTheDocument();
+    expect(screen.getAllByLabelText(/^Edit Topic for/).length).toBeGreaterThan(
+      0,
+    );
+  });
+});
+
+/**
+ * Create/Edit Benefit also freezes the CATEGORIES: the sections a question sits
+ * in ("Saving & Contributions", "Investments"…) come from the shared library, so
+ * the panel cannot add, rename or reorder one — nor move a question into a
+ * different one. Promoting a question to a Featured card stays available.
+ */
+describe("QuickAnswersBuilder — categories frozen", () => {
+  const boardWithGroupedQuestion: BoardPayload = {
+    location: "retirement",
+    featured: [],
+    groups: [
+      {
+        id: "g-1",
+        name: "Saving & Contributions",
+        sortOrder: 0,
+        topics: [
+          {
+            ...hiddenTopic("t-1", 0),
+            displayMode: "quick_answers" as const,
+            groupId: "g-1",
+          },
+        ],
+      },
+      { id: "g-2", name: "Investments", sortOrder: 1, topics: [] },
+    ],
+    hidden: [hiddenTopic("t-9", 0)],
+    featuredCap: 12,
+  };
+
+  it("replaces the category picker with a Hide toggle and a Featured Card button", async () => {
+    installFetch(boardWithGroupedQuestion);
+    render(
+      <QuickAnswersBuilder
+        planId="plan-frozen-groups"
+        location="retirement"
+        mode="answers"
+        allowTopicEditing={false}
+        allowGroupEditing={false}
+      />,
+    );
+
+    // The question is visible by default, so the toggle reads as pressed…
+    const hide = await screen.findByLabelText("Hide Contribution limits");
+    expect(hide).toHaveAttribute("aria-pressed", "true");
+    // …its one-click promotion to a Featured card replaces the old option…
+    expect(
+      screen.getByLabelText("Feature Contribution limits as a Featured card"),
+    ).toBeInTheDocument();
+
+    // …and the destination picker is gone: nothing in the category offers a
+    // way to move the question somewhere else.
+    const card = hide.closest(
+      '[data-testid="quick-answers-group"]',
+    ) as HTMLElement;
+    expect(within(card).queryAllByRole("combobox")).toHaveLength(0);
+    expect(screen.queryByLabelText("Move Contribution limits")).toBeNull();
+
+    // The frozen category is still named, with no editor of any kind.
+    expect(within(card).getByText("Saving & Contributions")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Group name:/)).toBeNull();
+    expect(screen.queryByLabelText(/^Reorder /)).toBeNull();
+    expect(screen.queryByText("Add group")).toBeNull();
+  });
+
+  it("flips Hide to Show in place instead of moving the question to Hidden", async () => {
+    installFetch(boardWithGroupedQuestion);
+    render(
+      <QuickAnswersBuilder
+        planId="plan-frozen-hide"
+        location="retirement"
+        mode="answers"
+        allowGroupEditing={false}
+      />,
+    );
+
+    toastLoading.mockClear();
+    toastSuccess.mockClear();
+    fireEvent.click(await screen.findByLabelText("Hide Contribution limits"));
+    // The write is announced by the benefit's own autosave TOAST, not by a label
+    // in the builder's header.
+    await waitFor(() =>
+      expect(toastLoading).toHaveBeenCalledWith(
+        "Saving…",
+        expect.objectContaining({
+          id: SAVE_STATUS_TOAST_ID,
+          duration: Infinity,
+        }),
+      ),
+    );
+    expect(screen.queryByText("Saving…")).toBeNull();
+    // INSTANT: the row flips to Show before the write settles — the advisor never
+    // waits a round trip for the toggle to answer.
+    const flipped = await screen.findByLabelText("Show Contribution limits");
+    expect(flipped).toHaveAttribute("aria-pressed", "false");
+    await waitFor(() => expect(pending).toHaveLength(1));
+    // …and the rest of the list stays usable: another question's toggle is NOT
+    // disabled while this save is still in flight.
+    expect(screen.getByLabelText("Show Social Security")).toBeEnabled();
+    expect(
+      pending[0].body.placements.find((placement) => placement.topicId === "t-1"),
+    ).toMatchObject({ displayMode: "hidden" });
+    // The server keeps the section a hidden question came from, which is what
+    // lets Show put it back there.
+    pending[0].respond({
+      ...boardWithGroupedQuestion,
+      groups: [
+        { id: "g-1", name: "Saving & Contributions", sortOrder: 0, topics: [] },
+        { id: "g-2", name: "Investments", sortOrder: 1, topics: [] },
+      ],
+      hidden: [
+        hiddenTopic("t-9", 0),
+        {
+          ...hiddenTopic("t-1", 1),
+          groupId: "g-1",
+        },
+      ],
+    });
+
+    // Landing the write confirms through the same toast.
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(
+        "All changes saved",
+        expect.objectContaining({ id: SAVE_STATUS_TOAST_ID }),
+      ),
+    );
+
+    // The row never leaves its section: the same button now reads Show and is
+    // unpressed, and the question offers nothing but the way back.
+    const show = await screen.findByLabelText("Show Contribution limits");
+    expect(show).toHaveAttribute("aria-pressed", "false");
+    const card = show.closest(
+      '[data-testid="quick-answers-group"]',
+    ) as HTMLElement;
+    expect(within(card).getByText("Saving & Contributions")).toBeInTheDocument();
+    expect(within(card).getByText("Contribution limits")).toBeInTheDocument();
+    const hiddenRow = show.closest("div.rounded-md") as HTMLElement;
+    expect(within(hiddenRow).queryByText("Featured Card")).toBeNull();
+
+    // A frozen host has no "Hidden from participants" zone at all.
+    expect(screen.queryByText("Hidden from participants")).toBeNull();
+
+    fireEvent.click(show);
+    await waitFor(() => expect(pending).toHaveLength(2));
+    expect(
+      pending[1].body.placements.find((placement) => placement.topicId === "t-1"),
+    ).toMatchObject({ displayMode: "quick_answers", groupId: "g-1" });
+    pending[1].respond(boardFromBody(pending[1].body));
+
+    const hide = await screen.findByLabelText("Hide Contribution limits");
+    expect(hide).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("promotes the question to a Featured card from the row's button", async () => {
+    installFetch(boardWithGroupedQuestion);
+    render(
+      <QuickAnswersBuilder
+        planId="plan-frozen-feature"
+        location="retirement"
+        allowGroupEditing={false}
+      />,
+    );
+
+    fireEvent.click(
+      await screen.findByLabelText(
+        "Feature Contribution limits as a Featured card",
+      ),
+    );
+    await waitFor(() => expect(pending).toHaveLength(1));
+    expect(
+      pending[0].body.placements.find((placement) => placement.topicId === "t-1"),
+    ).toMatchObject({ displayMode: "featured" });
+    pending[0].respond(boardFromBody(pending[0].body));
+
+    // It leaves the category and lands on the Featured list.
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Hide Contribution limits")).toBeNull(),
+    );
+    expect(
+      screen.getByRole("button", { name: "Move to Quick Answers" }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the category editor when the host allows it (Employee Resources)", async () => {
+    installFetch(boardWithGroupedQuestion);
+    render(
+      <QuickAnswersBuilder
+        planId="plan-group-editing"
+        location="retirement"
+        mode="answers"
+      />,
+    );
+
+    // Every category keeps its editable name field, and the "New group"
+    // editor (with its Add button) is present.
+    const nameFields = await screen.findAllByLabelText(/^Group name:/);
+    expect(nameFields.map((field) => (field as HTMLInputElement).value)).toEqual(
+      ["Saving & Contributions", "Investments"],
+    );
+    expect(screen.getByText("Add group")).toBeInTheDocument();
+
+    // …and a question may be moved into any OTHER category.
+    const move = screen.getByLabelText("Move Contribution limits");
+    expect(within(move).getByText("Investments")).toBeInTheDocument();
   });
 });
