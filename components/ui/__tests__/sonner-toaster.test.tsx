@@ -35,12 +35,43 @@ afterEach(() => {
   captured.props.length = 0;
 });
 
+function lastProps(): Record<string, unknown> {
+  return captured.props[captured.props.length - 1] ?? {};
+}
+
 describe("Toaster placement", () => {
   it("sits 20px lower than the header offset (5.75rem from the viewport top)", () => {
     render(<Toaster />);
     expect(captured.props[captured.props.length - 1]?.style).toMatchObject({
       top: "5.75rem",
     });
+  });
+});
+
+/**
+ * Every toast must be dismissible on its own, and the list must never layer one
+ * toast behind another: Sonner's collapsed stack tucks older toasts behind the
+ * front one, so the list is pinned expanded instead.
+ */
+describe("Toaster dismissal and stacking", () => {
+  it("gives every toast a visible close button", () => {
+    render(<Toaster />);
+
+    expect(lastProps().closeButton).toBe(true);
+    const classNames = (lastProps().toastOptions as {
+      classNames?: Record<string, string>;
+    })?.classNames;
+    // The close button is themed and kept fully opaque — Sonner's default coin
+    // disappears behind a rich-coloured toast.
+    expect(classNames?.closeButton).toContain("!opacity-100");
+    expect(classNames?.closeButton).toContain("!bg-background");
+  });
+
+  it("keeps the stack expanded, so no toast covers another", () => {
+    render(<Toaster />);
+
+    expect(lastProps().expand).toBe(true);
+    expect(lastProps().visibleToasts).toBe(4);
   });
 });
 

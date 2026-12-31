@@ -60,6 +60,22 @@ const Toaster = ({ ...props }: ToasterProps) => {
       // Clears the fixed app header plus ~20px of breathing room so the
       // Saving/autosave toasts don't crowd the header action cluster.
       style={{ top: "5.75rem" }}
+      /**
+       * Every toast carries its own close button: a "Saving…" that never resolves
+       * or a long Undo confirmation has to be dismissible without waiting it out
+       * or finding the right swipe direction.
+       */
+      closeButton
+      /**
+       * Keep the stack EXPANDED. Sonner's default collapsed stack tucks each older
+       * toast BEHIND the front one — scaled down, its content hidden, lower z — so
+       * a second toast reads as layered under the first. Expanded lays them out in
+       * a column with a gap, so no toast ever covers another.
+       */
+      expand
+      // A short burst (an upload plus its confirmation) stays readable; anything
+      // beyond this waits its turn instead of piling onto the list.
+      visibleToasts={4}
       toastOptions={{
         classNames: {
           toast:
@@ -69,6 +85,11 @@ const Toaster = ({ ...props }: ToasterProps) => {
             "group-[.toast]:bg-primary group-[.toast]:text-primary-foreground",
           cancelButton:
             "group-[.toast]:bg-muted group-[.toast]:text-muted-foreground",
+          // The close button is Sonner's own 20px circle; `!` because Sonner's
+          // injected stylesheet outranks plain utilities. Kept fully opaque and
+          // themed so it is visible on a plain toast AND a rich-coloured one.
+          closeButton:
+            "group-[.toast]:!h-5 group-[.toast]:!w-5 group-[.toast]:!border-border group-[.toast]:!bg-background group-[.toast]:!text-foreground/80 group-[.toast]:!opacity-100 group-[.toast]:hover:!bg-muted group-[.toast]:hover:!text-foreground",
         },
       }}
       {...props}
