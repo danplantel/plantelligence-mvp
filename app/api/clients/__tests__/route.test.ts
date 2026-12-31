@@ -239,11 +239,23 @@ describe("GET /api/clients", () => {
 
       expect(lastQuery().where).toEqual({
         id: { in: ["plan-1", "plan-2"] },
-        status: "draft",
-        type: "prospect",
+        // Compared without regard to case: the filter says "draft", the column
+        // stores "Draft", and a bare `where.status = "draft"` matched no row.
+        status: { equals: "draft", mode: "insensitive" },
+        type: { equals: "prospect", mode: "insensitive" },
         companyName: { contains: "acme", mode: "insensitive" },
       });
       expect(lastCountQuery().where).toEqual(lastQuery().where);
+    });
+
+    it("filters Active without depending on the column's capitalization", async () => {
+      await GET(request("/api/clients?status=active"));
+
+      // The dashboard's Active button asks for "active"; the column holds "Active".
+      expect(lastQuery().where.status).toEqual({
+        equals: "active",
+        mode: "insensitive",
+      });
     });
 
     it("omits status and type when the caller asks for all", async () => {

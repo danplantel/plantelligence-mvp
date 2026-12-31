@@ -55,14 +55,20 @@ export async function GET(request: NextRequest) {
       id: { in: accessiblePlanIds },
     };
 
-    // Only filter by status if not "all"
+    // Only filter by status if not "all".
+    //
+    // CASE-INSENSITIVE, because the filter value is lowercase ("active") while the
+    // column stores the capitalized label ("Active", "Draft"). `where.status = "active"`
+    // matched nothing at all, so the Active and Draft filters both emptied the table
+    // even on an account with plans of that status.
     if (status !== "all") {
-      where.status = status;
+      where.status = { equals: status, mode: "insensitive" };
     }
 
-    // Only filter by type if not "all"
+    // Only filter by type if not "all" — same reasoning: compare without regard to
+    // case so "client"/"Client" can never silently disagree.
     if (type !== "all") {
-      where.type = type;
+      where.type = { equals: type, mode: "insensitive" };
     }
 
     if (search) {

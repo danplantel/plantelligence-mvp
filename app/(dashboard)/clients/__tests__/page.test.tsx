@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
   toastInfo: vi.fn(),
   storePendingDraftSelection: vi.fn(),
+  persistPlanSelection: vi.fn(),
   resetWizard: vi.fn(),
   fetch: vi.fn(),
 }));
@@ -86,6 +87,12 @@ vi.mock("sonner", () => ({
 
 vi.mock("@/lib/draft-utils", () => ({
   storePendingDraftSelection: mocks.storePendingDraftSelection,
+}));
+
+// The Marketing quick action records the row's plan before navigating, so the
+// Marketing page's sticky picker opens on it.
+vi.mock("@/lib/plan-selector-storage", () => ({
+  persistPlanSelection: mocks.persistPlanSelection,
 }));
 
 vi.mock("@/lib/marketing/hub-url", () => ({
@@ -232,17 +239,49 @@ describe("ClientsListDashboardPage", () => {
       expect(latestParams().get("page")).toBe("1");
     });
 
-    it("filters by status from the Advanced Filter menu", async () => {
+    it("filters by status with the quick buttons — no Advanced Filter menu", async () => {
       const user = userEvent.setup();
       render(<ClientsListDashboardPage />);
 
-      await user.click(screen.getByRole("button", { name: /Advanced Filter/ }));
-      await user.click(
-        await screen.findByRole("menuitemradio", { name: "Draft" }),
-      );
+      // The dropdown is gone; status is a row of buttons like plan type.
+      expect(
+        screen.queryByRole("button", { name: /Advanced Filter/i }),
+      ).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Draft" }));
 
       expect(latestParams().get("status")).toBe("draft");
       expect(latestParams().get("page")).toBe("1");
+    });
+
+    it("marks the pressed option in each filter group", async () => {
+      const user = userEvent.setup();
+      render(<ClientsListDashboardPage />);
+
+      // Defaults: both groups on their "all" option.
+      expect(
+        screen.getByRole("button", { name: "All statuses" }),
+      ).toHaveAttribute("aria-pressed", "true");
+      expect(
+        screen.getByRole("button", { name: "All plans" }),
+      ).toHaveAttribute("aria-pressed", "true");
+
+      await user.click(screen.getByRole("button", { name: "Active" }));
+      await user.click(screen.getByRole("button", { name: "Client" }));
+
+      expect(screen.getByRole("button", { name: "Active" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(
+        screen.getByRole("button", { name: "All statuses" }),
+      ).toHaveAttribute("aria-pressed", "false");
+      expect(screen.getByRole("button", { name: "Client" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(latestParams().get("status")).toBe("active");
+      expect(latestParams().get("type")).toBe("client");
     });
 
     it("toggles each sortable column between ascending and descending", async () => {
@@ -277,26 +316,35 @@ describe("ClientsListDashboardPage", () => {
       expect(latestParams().get("page")).toBe("1");
     });
 
-    it("clears both filters from the Advanced Filter menu", async () => {
+    it("clears both filters with Reset filters, which only shows once one is set", async () => {
       const user = userEvent.setup();
       render(<ClientsListDashboardPage />);
 
+      // Nothing to reset yet, so the button is not on screen.
+      expect(
+        screen.queryByRole("button", { name: /Reset filters/i }),
+      ).not.toBeInTheDocument();
+
       await user.click(screen.getByRole("button", { name: "Prospect" }));
-      await user.click(screen.getByRole("button", { name: /Advanced Filter/ }));
-      await user.click(
-        await screen.findByRole("menuitemradio", { name: "Draft" }),
-      );
+      await user.click(screen.getByRole("button", { name: "Draft" }));
       expect(latestParams().get("type")).toBe("prospect");
       expect(latestParams().get("status")).toBe("draft");
 
-      await user.click(screen.getByRole("button", { name: /Advanced Filter/ }));
-      await user.click(
-        await screen.findByRole("menuitem", { name: "Reset filters" }),
-      );
+      await user.click(screen.getByRole("button", { name: /Reset filters/i }));
 
       expect(latestParams().get("type")).toBe("all");
       expect(latestParams().get("status")).toBe("all");
       expect(latestParams().get("page")).toBe("1");
+      // Both groups are back on their "all" option, and Reset is gone again.
+      expect(
+        screen.getByRole("button", { name: "All statuses" }),
+      ).toHaveAttribute("aria-pressed", "true");
+      expect(
+        screen.getByRole("button", { name: "All plans" }),
+      ).toHaveAttribute("aria-pressed", "true");
+      expect(
+        screen.queryByRole("button", { name: /Reset filters/i }),
+      ).not.toBeInTheDocument();
     });
 
     it("changes the page size from the footer and returns to page 1", async () => {
@@ -452,8 +500,10 @@ describe("ClientsListDashboardPage", () => {
       );
 
       await user.click(row.getByRole("button", { name: "Meetings" }));
+      // The meetings page is `/communications/meetings` — `/communications` is not
+      // a route, so that link used to 404.
       expect(mocks.push).toHaveBeenLastCalledWith(
-        "/communications?client=Acme+Corp&clientId=plan-active",
+        "/communications/meetings?planId=plan-active&client=Acme+Corp",
       );
 
       await user.click(row.getByRole("button", { name: "Edit" }));
@@ -461,7 +511,7 @@ describe("ClientsListDashboardPage", () => {
       expect(mocks.push).toHaveBeenLastCalledWith("/edit-client/plan-active");
     });
 
-    it("keeps Marketing as an informational placeholder", async () => {
+    it("opens Marketing on the row's plan instead of an 'coming soon' toast", async () => {
       const user = userEvent.setup();
       render(<ClientsListDashboardPage />);
 
@@ -469,9 +519,13 @@ describe("ClientsListDashboardPage", () => {
         within(rowFor("Acme Corp")).getByRole("button", { name: "Marketing" }),
       );
 
-      expect(mocks.toastInfo).toHaveBeenCalledWith(
-        "Marketing feature will be implemented soon",
+      // The Marketing page opens on the sticky plan, so the row records its plan first.
+      expect(mocks.persistPlanSelection).toHaveBeenCalledWith(
+        "marketing",
+        "plan-active",
       );
+      expect(mocks.push).toHaveBeenLastCalledWith("/communications/marketing");
+      expect(mocks.toastInfo).not.toHaveBeenCalled();
     });
 
     it("links the contact count to the plan's contacts tab", async () => {
@@ -612,26 +666,27 @@ describe("ClientsListDashboardPage", () => {
   });
 
   describe("refresh", () => {
-    it("revalidates the current query", async () => {
-      const user = userEvent.setup();
+    it("has no Refresh button in the toolbar any more", () => {
       render(<ClientsListDashboardPage />);
 
-      await user.click(screen.getByRole("button", { name: "Refresh" }));
-
-      expect(mocks.mutate).toHaveBeenCalledTimes(1);
+      // The list revalidates on focus and on every query change, so the manual
+      // button was redundant; the failure state keeps its own "Try again".
+      expect(
+        screen.queryByRole("button", { name: "Refresh" }),
+      ).not.toBeInTheDocument();
     });
 
     it("revalidates without rebuilding the key", async () => {
       const user = userEvent.setup();
-      mocks.swrData = listResponse([activePlan], 60, 1, 25);
+      mocks.swrData = null;
+      mocks.swrError = new Error("boom");
       render(<ClientsListDashboardPage />);
 
-      await user.click(screen.getByRole("button", { name: "Next" }));
-      const keyBeforeRefresh = latestKey();
+      const keyBeforeRetry = latestKey();
 
-      await user.click(screen.getByRole("button", { name: "Refresh" }));
+      await user.click(screen.getByRole("button", { name: /Try again/ }));
 
-      expect(latestKey()).toBe(keyBeforeRefresh);
+      expect(latestKey()).toBe(keyBeforeRetry);
       expect(mocks.mutate).toHaveBeenCalledTimes(1);
     });
 

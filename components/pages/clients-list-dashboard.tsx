@@ -3,16 +3,6 @@
 import { Icons } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -57,8 +47,8 @@ import {
   Calendar,
   FileText as FileTextIcon,
   Megaphone,
-  Filter,
   CheckCircle,
+  X,
 } from "lucide-react";
 import {
   Dialog,
@@ -71,6 +61,7 @@ import {
 import { toast } from "sonner";
 import { storePendingDraftSelection } from "@/lib/draft-utils";
 import { useNewClientWizardStore } from "@/lib/new-client-wizard-store";
+import { persistPlanSelection } from "@/lib/plan-selector-storage";
 import { getBenefitsHubOpenPortalUrl } from "@/lib/marketing/hub-url";
 import { withCommentsRail } from "@/lib/comments/portal-surface";
 
@@ -102,6 +93,49 @@ interface Client {
 type SortColumn = "companyName" | "createdAt" | "updatedAt" | "status" | "type";
 type SortDirection = "asc" | "desc";
 type StatusFilter = "all" | "active" | "draft";
+
+/**
+ * The two filters the toolbar offers, as plain buttons.
+ *
+ * They used to be split: plan type as buttons and status buried in an
+ * "Advanced Filter" dropdown. Both are one-click choices over a handful of
+ * values, so both are buttons now — the dropdown only hid half the state.
+ */
+const STATUS_FILTER_OPTIONS: Array<{
+  value: StatusFilter;
+  label: string;
+  activeClassName: string;
+}> = [
+  { value: "all", label: "All statuses", activeClassName: "" },
+  {
+    value: "active",
+    label: "Active",
+    activeClassName: "bg-green-600 hover:bg-green-700",
+  },
+  {
+    value: "draft",
+    label: "Draft",
+    activeClassName: "bg-orange-600 hover:bg-orange-700",
+  },
+];
+
+const PLAN_TYPE_FILTER_OPTIONS: Array<{
+  value: string;
+  label: string;
+  activeClassName: string;
+}> = [
+  { value: "all", label: "All plans", activeClassName: "" },
+  {
+    value: "client",
+    label: "Client",
+    activeClassName: "bg-green-600 hover:bg-green-700",
+  },
+  {
+    value: "prospect",
+    label: "Prospect",
+    activeClassName: "bg-orange-600 hover:bg-orange-700",
+  },
+];
 
 // `cache: "no-store"` keeps the browser's HTTP cache from answering the list with a
 // stale JSON body — SWR's own in-memory cache is what makes a revisit instant, and a
@@ -326,12 +360,20 @@ export function ClientsListDashboardPage() {
     router.push(step != null ? `/new-client?step=${step}` : "/new-client");
   };
 
+  const hasActiveFilters =
+    statusFilter !== "all" || planTypeFilter !== "all";
+
+  const resetFilters = () => {
+    setStatusFilter("all");
+    setPlanTypeFilter("all");
+  };
+
   return (
     <div className="flex-1 space-y-4 p-8 pt-6">
       <div className="mx-auto max-w-7xl">
         <Card>
           <div className="p-6">
-            <div className="flex items-center gap-4 mb-4">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-3 mb-4">
               <div className="relative flex-1 max-w-sm">
                 <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
@@ -341,107 +383,79 @@ export function ClientsListDashboardPage() {
                   className="pl-10"
                 />
               </div>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="text-sm shrink-0"
-                  >
-                    <Filter className="mr-2 h-4 w-4" />
-                    Advanced Filter
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent className="w-64" align="end">
-                  <DropdownMenuLabel>Status</DropdownMenuLabel>
-                  <DropdownMenuRadioGroup
-                    value={statusFilter}
-                    onValueChange={(value) =>
-                      setStatusFilter(value as StatusFilter)
-                    }
-                  >
-                    <DropdownMenuRadioItem value="all">
-                      All statuses
-                    </DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="active">
-                      Active
-                    </DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="draft">
-                      Draft
-                    </DropdownMenuRadioItem>
-                  </DropdownMenuRadioGroup>
 
-                  <DropdownMenuSeparator />
-
-                  <DropdownMenuLabel>Plan Type</DropdownMenuLabel>
-                  <DropdownMenuRadioGroup
-                    value={planTypeFilter}
-                    onValueChange={(value) => setPlanTypeFilter(value)}
-                  >
-                    <DropdownMenuRadioItem value="all">
-                      All plans
-                    </DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="client">
-                      Client
-                    </DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="prospect">
-                      Prospect
-                    </DropdownMenuRadioItem>
-                  </DropdownMenuRadioGroup>
-
-                  <DropdownMenuSeparator />
-
-                  <DropdownMenuItem
-                    onSelect={(event) => {
-                      event.preventDefault();
-                      setStatusFilter("all");
-                      setPlanTypeFilter("all");
-                    }}
-                  >
-                    Reset filters
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-              <Button
-                variant={planTypeFilter === "all" ? "default" : "outline"}
-                size="sm"
-                onClick={() => setPlanTypeFilter("all")}
-              >
-                All
-              </Button>
-              <Button
-                variant={planTypeFilter === "client" ? "default" : "outline"}
-                size="sm"
-                onClick={() => setPlanTypeFilter("client")}
-                className={
-                  planTypeFilter === "client"
-                    ? "bg-green-600 hover:bg-green-700"
-                    : ""
-                }
-              >
-                Client
-              </Button>
-              <Button
-                variant={planTypeFilter === "prospect" ? "default" : "outline"}
-                size="sm"
-                onClick={() => setPlanTypeFilter("prospect")}
-                className={
-                  planTypeFilter === "prospect"
-                    ? "bg-orange-600 hover:bg-orange-700"
-                    : ""
-                }
-              >
-                Prospect
-              </Button>
-              <div className="flex items-center gap-2 ml-auto">
-                <Button
-                  onClick={() => refreshClients()}
-                  variant="outline"
-                  size="sm"
+              {/* Both filters are one-click choices over a handful of values, so
+                  both are plain buttons — the same pattern for each, with the
+                  current choice pressed and its colour carried onto the button. */}
+              <div className="flex flex-wrap items-center gap-2">
+                <div
+                  className="flex items-center gap-1"
+                  role="group"
+                  aria-label="Filter by status"
                 >
-                  <RefreshCw className="mr-2 h-4 w-4" />
-                  Refresh
-                </Button>
+                  <span className="mr-1 text-xs font-medium text-muted-foreground">
+                    Status
+                  </span>
+                  {STATUS_FILTER_OPTIONS.map((option) => {
+                    const isActive = statusFilter === option.value;
+                    return (
+                      <Button
+                        key={option.value}
+                        variant={isActive ? "default" : "outline"}
+                        size="sm"
+                        aria-pressed={isActive}
+                        onClick={() => setStatusFilter(option.value)}
+                        className={isActive ? option.activeClassName : ""}
+                      >
+                        {option.label}
+                      </Button>
+                    );
+                  })}
+                </div>
+
+                <div
+                  className="hidden h-5 w-px bg-border sm:block"
+                  aria-hidden="true"
+                />
+
+                <div
+                  className="flex items-center gap-1"
+                  role="group"
+                  aria-label="Filter by plan type"
+                >
+                  <span className="mr-1 text-xs font-medium text-muted-foreground">
+                    Type
+                  </span>
+                  {PLAN_TYPE_FILTER_OPTIONS.map((option) => {
+                    const isActive = planTypeFilter === option.value;
+                    return (
+                      <Button
+                        key={option.value}
+                        variant={isActive ? "default" : "outline"}
+                        size="sm"
+                        aria-pressed={isActive}
+                        onClick={() => setPlanTypeFilter(option.value)}
+                        className={isActive ? option.activeClassName : ""}
+                      >
+                        {option.label}
+                      </Button>
+                    );
+                  })}
+                </div>
+
+                {hasActiveFilters && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={resetFilters}
+                    className="text-muted-foreground"
+                  >
+                    <X className="mr-1.5 h-3.5 w-3.5" />
+                    Reset filters
+                  </Button>
+                )}
+              </div>
+              <div className="flex items-center gap-2 ml-auto">
                 <Link href="/new-client">
                   <Button size="sm">
                     <Plus className="mr-2 h-4 w-4" />
@@ -779,31 +793,35 @@ export function ClientsListDashboardPage() {
                                         </TooltipContent>
                                       </Tooltip>
 
-                                      <Tooltip>
-                                        <TooltipTrigger asChild>
-                                          <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            aria-label="Meetings"
-                                            className="h-8 w-8 hover:bg-muted hover:text-primary"
-                                            onClick={() => {
-                                              const searchParams =
-                                                new URLSearchParams({
-                                                  client: client.companyName,
-                                                  clientId: client.id,
-                                                });
-                                              router.push(
-                                                `/communications?${searchParams.toString()}`,
-                                              );
-                                            }}
-                                          >
-                                            <Calendar className="h-4 w-4" />
-                                          </Button>
-                                        </TooltipTrigger>
-                                        <TooltipContent>
-                                          <p>Meetings</p>
-                                        </TooltipContent>
-                                      </Tooltip>
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <Button
+                                          variant="ghost"
+                                          size="icon"
+                                          aria-label="Meetings"
+                                          className="h-8 w-8 hover:bg-muted hover:text-primary"
+                                          onClick={() => {
+                                            // `/communications` is not a route — the
+                                            // meetings page lives at
+                                            // `/communications/meetings` and reads
+                                            // `planId` (plus `client` for the label).
+                                            const searchParams =
+                                              new URLSearchParams({
+                                                planId: client.id,
+                                                client: client.companyName,
+                                              });
+                                            router.push(
+                                              `/communications/meetings?${searchParams.toString()}`,
+                                            );
+                                          }}
+                                        >
+                                          <Calendar className="h-4 w-4" />
+                                        </Button>
+                                      </TooltipTrigger>
+                                      <TooltipContent>
+                                        <p>Meetings</p>
+                                      </TooltipContent>
+                                    </Tooltip>
 
                                       <Tooltip>
                                         <TooltipTrigger asChild>
@@ -812,11 +830,20 @@ export function ClientsListDashboardPage() {
                                             size="icon"
                                             aria-label="Marketing"
                                             className="h-8 w-8 hover:bg-muted hover:text-primary"
-                                            onClick={() =>
-                                              toast.info(
-                                                "Marketing feature will be implemented soon",
-                                              )
-                                            }
+                                            onClick={() => {
+                                              // Marketing exists at
+                                              // `/communications/marketing` and opens on the
+                                              // sticky plan — record this row's plan first so
+                                              // the page lands on it instead of whatever was
+                                              // selected last.
+                                              persistPlanSelection(
+                                                "marketing",
+                                                client.id,
+                                              );
+                                              router.push(
+                                                "/communications/marketing",
+                                              );
+                                            }}
                                           >
                                             <Megaphone className="h-4 w-4" />
                                           </Button>
