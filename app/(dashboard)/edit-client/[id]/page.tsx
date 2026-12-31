@@ -136,7 +136,7 @@ import type {
   SortColumn,
   SortDirection,
 } from "@/components/pages/documents/types";
-import { BrandingImage } from "@/components/ui/branding-image";
+import { ContrastLogo } from "@/components/ui/contrast-logo";
 import { Headshot } from "@/components/ui/headshot";
 import type { RetirementDocumentItem } from "@/components/pages/client-portal/sections/benefit-document-section";
 import { PlanMeetingsSection } from "@/components/pages/edit-client/plan-meetings-section";
@@ -394,10 +394,12 @@ function ContactRow({
           Company Logo in place of a headshot. */}
       <div className="w-10 h-10 rounded-full overflow-hidden flex-shrink-0 bg-gray-100 dark:bg-gray-700 border border-gray-200 dark:border-gray-600">
         {contact.contactType === "team_support" && contact.companyLogo ? (
-          <BrandingImage
+          // Plate follows the logo's own colours: a white wordmark gets a dark
+          // chip instead of vanishing on this light row.
+          <ContrastLogo
             src={contact.companyLogo}
             alt={displayName}
-            className="w-full h-full object-contain p-1 bg-white dark:bg-gray-800"
+            className="h-full w-full p-1"
           />
         ) : (
           <Headshot
@@ -2214,10 +2216,12 @@ function EditKeyContactsSection({
           <AccordionTrigger className="px-4 py-3 hover:no-underline bg-gray-50/80 dark:bg-gray-800/80 data-[state=open]:bg-gray-50/80 dark:data-[state=open]:bg-gray-800/80">
             <div className="flex items-center gap-2 flex-1 min-w-0">
               {companyData.companyLogo?.url ? (
-                <BrandingImage
-                  src={companyData.companyLogo?.url}
+                // Same contrast plate as the Plans table: the header sits on a
+                // light grey wash, so a white logo needs a dark chip behind it.
+                <ContrastLogo
+                  src={companyData.companyLogo.url}
                   alt="Company logo"
-                  className="w-7 h-7 object-contain rounded-sm shrink-0"
+                  className="h-7 w-7 rounded-sm p-0.5"
                 />
               ) : (
                 <Building2 className="w-5 h-5 text-accent-blue shrink-0" />

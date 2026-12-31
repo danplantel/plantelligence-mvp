@@ -18,7 +18,7 @@ import { Armchair, BadgeCheck, Loader2, MailCheck, Pencil, Star, Trash2, UserChe
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { BrandingImage } from "@/components/ui/branding-image";
+import { ContrastLogo } from "@/components/ui/contrast-logo";
 import { Headshot } from "@/components/ui/headshot";
 import { cn } from "@/lib/utils";
 
@@ -135,10 +135,12 @@ export function ContactCard({
         <div className="flex items-center gap-2">
           <div className="h-8 w-8 shrink-0 overflow-hidden rounded-full border border-gray-100 bg-gray-100 dark:border-gray-700 dark:bg-gray-700">
             {contact.contactType === "team_support" && contact.companyLogo ? (
-              <BrandingImage
+              // The tile reads the logo's own colours and puts a plate behind
+              // white artwork, so a light wordmark is not white-on-white here.
+              <ContrastLogo
                 src={contact.companyLogo}
                 alt={displayName}
-                className="h-full w-full bg-white object-contain p-0.5 dark:bg-gray-800"
+                className="h-full w-full p-0.5"
               />
             ) : (
               <Headshot
