@@ -39,7 +39,13 @@ vi.mock(
 );
 vi.mock(
   "@/components/pages/client-portal/sections/quick-answers-section",
-  () => ({ QuickAnswersSection: () => <div>quick answers</div> }),
+  () => ({
+    QuickAnswersSection: ({ phonePreview }: { phonePreview?: boolean }) => (
+      <div data-testid="quick-answers" data-phone-preview={String(!!phonePreview)}>
+        quick answers
+      </div>
+    ),
+  }),
 );
 vi.mock("@/components/pages/client-portal/sections/have-questions", () => ({
   HaveQuestions: () => <div>have questions</div>,
@@ -81,6 +87,26 @@ describe("BenefitPortalPreview — blue edit buttons", () => {
     expect(
       screen.getByRole("button", { name: "Edit how we can help" }),
     ).toHaveTextContent("Edit how we can help");
+  });
+
+  it("tells Quick Answers it is drawing a phone in the mobile preview", () => {
+    // The phone preview lives in a 390px iframe the section cannot measure (its JS
+    // runs in the host window, so `useMediaQuery` answers "desktop"). The desktop
+    // panel's answers are `hidden md:block`, which inside the iframe meant tapping a
+    // question opened nothing — so the preview states the layout instead.
+    const { unmount } = render(<BenefitPortalPreview mobile />);
+    expect(screen.getByTestId("quick-answers")).toHaveAttribute(
+      "data-phone-preview",
+      "true",
+    );
+    unmount();
+
+    // The desktop preview leaves the section to decide for itself.
+    render(<BenefitPortalPreview />);
+    expect(screen.getByTestId("quick-answers")).toHaveAttribute(
+      "data-phone-preview",
+      "false",
+    );
   });
 
   it("asks the Edit Panel for the section each button names", () => {

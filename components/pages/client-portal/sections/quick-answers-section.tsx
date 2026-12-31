@@ -129,6 +129,21 @@ export interface QuickAnswersSectionProps {
    * around it, which used to shove the page down as it arrived.
    */
   loading?: boolean;
+  /**
+   * The Create/Edit Benefit preview is drawing a PHONE.
+   *
+   * That preview writes the portal into a 390px iframe so Tailwind's `md:`
+   * breakpoints evaluate against a phone — but the React tree still runs in the
+   * HOST window, so `useMediaQuery` measures the advisor's desktop. The section
+   * therefore drew the DESKTOP panel inside the phone frame, where the in-place
+   * answers are `hidden md:block` (invisible below `md`): tapping a question did
+   * nothing at all. The preview states the layout instead of measuring it.
+   *
+   * The preview is also not a page, so the phone answer view skips its `#slug`
+   * deep link — `window.history` there is the dashboard's, and a preview must not
+   * rewrite its URL or push onto its history.
+   */
+  phonePreview?: boolean;
   className?: string;
 }
 
@@ -597,6 +612,7 @@ export function QuickAnswersSection({
   recordkeeperName,
   planSponsorName,
   loading = false,
+  phonePreview = false,
   className,
 }: QuickAnswersSectionProps) {
   // The plan's key contact for this benefit owns the scheduling link a
@@ -657,7 +673,22 @@ export function QuickAnswersSection({
    * server renders the desktop layout — `serverFallback: false` — and a phone
    * swaps to the stack on its first measured frame.
    */
-  const isPhone = useMediaQuery("(max-width: 767px)", false);
+  const measuredPhone = useMediaQuery("(max-width: 767px)", false);
+  // See `phonePreview`: the phone preview cannot be measured from here — the
+  // iframe is 390px but the JS holding this hook is the desktop dashboard's — so
+  // that caller states the layout instead of letting `matchMedia` answer for the
+  // wrong window.
+  const isPhone = phonePreview || measuredPhone;
+
+  /**
+   * The "this category is selected" fill.
+   *
+   * A wash of the plan's primary colour — light enough for the category name to
+   * stay readable on it. The desktop category chip and the phone's OPEN accordion
+   * header both wear it, so the two layouts mark the active category the same way
+   * (the phone used to fill the header with the solid brand colour instead).
+   */
+  const activeCategoryBackground = mix(0.88, "#ffffff", brandColor);
 
   const [query, setQuery] = useState("");
   const [openSlug, setOpenSlug] = useState<string | null>(null);
@@ -734,6 +765,8 @@ export function QuickAnswersSection({
    */
   const syncQuery = (next: string) => {
     setQuery(next);
+    // The preview is not a page: its `?q=` must not rewrite the dashboard's URL.
+    if (phonePreview) return;
     try {
       const url = new URL(window.location.href);
       if (next.trim()) url.searchParams.set("q", next);
@@ -798,6 +831,8 @@ export function QuickAnswersSection({
 
   /** Put the open answer in the URL, so the link is shareable. */
   const syncHash = (slug: string | null) => {
+    // The preview is not a page: its `#slug` must not rewrite the dashboard's URL.
+    if (phonePreview) return;
     try {
       window.history.replaceState(
         window.history.state,
@@ -812,14 +847,18 @@ export function QuickAnswersSection({
   const toggleTopic = (topic: EffectiveTopic) => {
     if (isPhone) {
       setMobileSlug(topic.slug);
-      try {
-        window.history.pushState(
-          { topicSlug: topic.slug },
-          "",
-          buildTopicUrl(window.location.href, topic.slug),
-        );
-      } catch {
-        /* see syncHash */
+      // Only a real page pushes an entry, so the browser back button closes the
+      // answer. In the preview `window.history` is the dashboard's.
+      if (!phonePreview) {
+        try {
+          window.history.pushState(
+            { topicSlug: topic.slug },
+            "",
+            buildTopicUrl(window.location.href, topic.slug),
+          );
+        } catch {
+          /* see syncHash */
+        }
       }
       return;
     }
@@ -831,6 +870,8 @@ export function QuickAnswersSection({
 
   const closeMobile = () => {
     setMobileSlug(null);
+    // Nothing was pushed in the preview, so there is nothing to step back to.
+    if (phonePreview) return;
     if ((window.history.state as { topicSlug?: string } | null)?.topicSlug) {
       window.history.back();
     }
@@ -1111,7 +1152,7 @@ export function QuickAnswersSection({
                     ...(isActive
                       ? {
                           borderBottomColor: brandColor,
-                          backgroundColor: mix(0.88, "#ffffff", brandColor),
+                          backgroundColor: activeCategoryBackground,
                         }
                       : {}),
                   }}
@@ -1161,13 +1202,14 @@ export function QuickAnswersSection({
                       className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left font-red-hat text-[13px] font-semibold transition-colors duration-200"
                       style={{
                         // Closed: a plain white bar with the category in the
-                        // plan's colour. Open: the plan's colour fills it and the
-                        // label flips to whatever is readable on it — the same
-                        // "this one is open" signal the question bars use.
-                        backgroundColor: collapsed ? "#ffffff" : brandColor,
-                        color: collapsed
-                          ? brandColor
-                          : onBrandTextColor(brandColor),
+                        // plan's colour. Open: the desktop category chip's wash of
+                        // the primary colour fills it — the same "this one is
+                        // open" signal the desktop nav uses — and the label stays
+                        // in the plan's colour, which reads on the light wash.
+                        backgroundColor: collapsed
+                          ? "#ffffff"
+                          : activeCategoryBackground,
+                        color: brandColor,
                       }}
                     >
                       <span className="min-w-0 flex-1 truncate">

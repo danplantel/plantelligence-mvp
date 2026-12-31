@@ -877,6 +877,11 @@ export function BenefitPortalPreview({
             brandColor={brandColor}
             secondaryColor={secondaryColor}
             actionHubPanels={previewActionHubPanels}
+            // The phone preview is an iframe the section cannot measure (its JS
+            // runs in the host window, so `useMediaQuery` answers "desktop"), and
+            // the desktop panel's answers are `hidden md:block` — tapping a
+            // question did nothing. Tell it which layout it is drawing.
+            phonePreview={mobile}
           />
           <PortalSectionEditButton
             sectionId={benefitEditAnchor.quickAnswers}

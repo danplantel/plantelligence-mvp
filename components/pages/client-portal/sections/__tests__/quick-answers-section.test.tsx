@@ -655,7 +655,20 @@ describe("QuickAnswersSection", () => {
     );
   });
 
-  it("paints a closed category header white and an open one in the plan colour", async () => {
+  it("paints an open category header with the same brand wash the desktop chip uses", async () => {
+    // The selected DESKTOP category chip is the reference: a light wash of the
+    // plan's primary colour, not the solid brand fill the phone header used to use.
+    setPhoneViewport(false);
+    const desktop = render(
+      <QuickAnswersSection brandColor="#123456" groups={[group()]} />,
+    );
+    const wash = screen.getByTestId("quick-answer-category").style
+      .backgroundColor;
+    expect(wash).not.toBe("");
+    expect(wash).not.toBe("rgb(18, 52, 86)");
+    expect(wash).not.toBe("rgb(255, 255, 255)");
+    desktop.unmount();
+
     setPhoneViewport(true);
     const user = userEvent.setup();
     render(
@@ -682,12 +695,13 @@ describe("QuickAnswersSection", () => {
     );
 
     const [first, second] = screen.getAllByTestId("quick-answer-mobile-group");
-    // Open: the plan's colour fills the bar, with readable text on it.
-    expect(first.style.backgroundColor).toBe("rgb(18, 52, 86)");
-    expect(first.style.color).toBe("rgb(255, 255, 255)");
+    // Open: the desktop chip's wash, with the category still in the plan's
+    // colour — a solid brand bar would have needed flipped text on top of it.
+    expect(first.style.backgroundColor).toBe(wash);
+    expect(first.style.color).toBe("rgb(18, 52, 86)");
     expect(first).toHaveAttribute("aria-expanded", "true");
 
-    // The closed one is white with the category in the plan's colour.
+    // The closed one stays white with the category in the plan's colour.
     expect(second.style.backgroundColor).toBe("rgb(255, 255, 255)");
     expect(second.style.color).toBe("rgb(18, 52, 86)");
 
@@ -1104,6 +1118,29 @@ describe("QuickAnswersSection phone answer sheet", () => {
         screen.queryByTestId("quick-answer-fullscreen"),
       ).not.toBeInTheDocument(),
     );
+  });
+
+  it("draws the phone layout on the preview's word alone, though the host measures desktop", async () => {
+    // Create/Edit Benefit → Preview draws the portal inside a 390px iframe, but the
+    // JS still runs in the dashboard's window, so `matchMedia` answered "desktop"
+    // and the section drew the desktop panel. Its answers are `hidden md:block`
+    // (invisible inside the iframe), so tapping a question did nothing at all.
+    setPhoneViewport(false);
+    const user = userEvent.setup();
+    render(<QuickAnswersSection groups={[group()]} phonePreview />);
+
+    // The phone stack, not the desktop tabpanel.
+    expect(screen.getByTestId("quick-answer-mobile-groups")).toBeInTheDocument();
+    expect(screen.queryByTestId("quick-answer-panel")).toBeNull();
+
+    await user.click(screen.getByTestId("quick-answer-question-mobile"));
+
+    // Tapping the question opens the answer view — the preview's "accordion".
+    expect(screen.getByTestId("quick-answer-fullscreen")).toBeInTheDocument();
+
+    // …but never touches the browser history: in the preview that is the
+    // dashboard's, and a preview must not rewrite its URL.
+    expect(window.location.hash).toBe("");
   });
 
   it("leaves an Action Hub's choice as the only call to action", async () => {
