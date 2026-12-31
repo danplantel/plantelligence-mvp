@@ -78,7 +78,7 @@ import { ContactEmailConflictNotice } from "@/components/ui/contact-email-confli
 import { useContactEmailConflict } from "@/hooks/useContactEmailConflict";
 import { mergeContactCategoryLists } from "@/lib/benefit-contacts";
 import {
-  normalizeContactCtaOptions,
+  initialCtaOptions,
   toStoredCtaTypes,
   type ContactCtaOption,
 } from "@/lib/contact-cta";
@@ -741,12 +741,17 @@ export function ContactFormSlide({
   const [enableCtaButton, setEnableCtaButton] = useState(
     step3bData.enableContactButton ?? false,
   );
+  // Nothing is pre-selected: ticking "Add a call to action button" opens an empty
+  // picker and the advisor chooses the actions. Only a saved choice is restored —
+  // a default here put "Schedule Appt." on the card before anyone asked for it.
   const [ctaTypes, setCtaTypes] = useState<ContactCtaOption[]>(() =>
-    normalizeContactCtaOptions(
-      (step3bData as any).ctaTypes ?? step3bData.ctaType ?? ["schedule"],
-    ),
+    // Nothing is pre-selected: ticking "Add a call to action button" opens an empty
+    // picker and the advisor chooses. Only a saved choice is restored.
+    initialCtaOptions(step3bData),
   );
-  const ctaType = ctaTypes[0] ?? "schedule";
+  // The card's primary button — undefined until the advisor picks one, which is
+  // what the legacy `ctaType` field now records too.
+  const ctaType = ctaTypes[0];
   const storedCtaTypes = enableCtaButton ? toStoredCtaTypes(ctaTypes) : [];
   const [schedulingUrl, setSchedulingUrl] = useState(
     step3bData.schedulingUrl || "",
@@ -896,11 +901,9 @@ export function ContactFormSlide({
       setDisplayEmail(sb.displayEmail ?? false);
       setDisplayPhone(sb.displayPhone ?? false);
       setEnableCtaButton(sb.enableContactButton ?? false);
-      setCtaTypes(
-        normalizeContactCtaOptions(
-          (sb as any).ctaTypes ?? sb.ctaType ?? "schedule",
-        ),
-      );
+      // Same rule as the initial state: no default action on a contact that has
+      // none saved.
+      setCtaTypes(initialCtaOptions(sb));
       setSchedulingUrl(sb.schedulingUrl || "");
       setWebsiteUrl(sb.websiteUrl || "");
       setContactFormTopics(
@@ -2353,6 +2356,15 @@ export function ContactFormSlide({
                         every other contact editor uses. Selection order is the
                         order the buttons appear in. */}
                     <ContactCtaPicker value={ctaTypes} onChange={setCtaTypes} />
+
+                    {/* Nothing is pre-selected, so say what to do next: with no
+                        action chosen the card shows no button and Save waits. */}
+                    {ctaTypes.length === 0 && (
+                      <p className="text-[10px] text-amber-600 dark:text-amber-400">
+                        Pick at least one action — each one becomes a button on
+                        the contact&rsquo;s card.
+                      </p>
+                    )}
 
                     {/* Conditional inputs for whichever actions are chosen. */}
                     {ctaTypes.includes("schedule") && (

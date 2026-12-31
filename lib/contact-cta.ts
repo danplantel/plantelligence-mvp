@@ -126,6 +126,20 @@ export function contactHasCta(contact: unknown): boolean {
 }
 
 /**
+ * The actions a contact editor starts with — NOTHING, unless the draft already
+ * holds a choice.
+ *
+ * Ticking "Add a call to action button" must open an empty picker for the advisor
+ * to choose from; a default here put "Schedule Appt." on the card of a contact
+ * nobody had given a button to. Reads the array (`ctaTypes`) or the older single
+ * `ctaType`, and normalises both the same way the editors do.
+ */
+export function initialCtaOptions(draft: unknown): ContactCtaOption[] {
+  const entry = (draft ?? {}) as Record<string, unknown>;
+  return normalizeContactCtaOptions(entry.ctaTypes ?? entry.ctaType);
+}
+
+/**
  * The CTA fields to write on a contact, from the editor's selection.
  *
  * Every editor saves through this, so the legacy single-value field, the array and the

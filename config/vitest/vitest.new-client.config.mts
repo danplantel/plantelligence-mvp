@@ -41,6 +41,9 @@ const newClientTests = [
   "components/wizard/new-client-steps/__tests__/step-1-company-basics.test.tsx",
   // Step 3 — key-contact slide routing
   "components/wizard/new-client-steps/__tests__/step-3-key-contacts.test.tsx",
+  // A contact editor starts with NO call-to-action selected — ticking the box must
+  // not pre-pick "Schedule Appt." on a card nobody gave a button to
+  "lib/__tests__/contact-cta.test.ts",
   // Step 4 — compliance documents
   "components/wizard/new-client-steps/__tests__/step-4-compliance-documents.test.tsx",
   // Step 5 — footer disclosure
