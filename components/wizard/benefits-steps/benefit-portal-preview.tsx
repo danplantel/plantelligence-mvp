@@ -61,7 +61,8 @@ import { QuickAnswersSection } from "@/components/pages/client-portal/sections/q
 import { topicLocationForCategory } from "@/lib/topic-locations";
 import { resolveActionHubRow } from "@/lib/topics/action-hub";
 import type { ActionHubRow, EffectiveTopic, TopicGroup } from "@/types/topic";
-import { Pencil } from "lucide-react";
+import { PortalSectionEditButton } from "@/components/portal-editing/portal-section-edit-button";
+import { benefitEditAnchor } from "@/lib/portal-editor-sections";
 import { cn } from "@/lib/utils";
 import { normalizePortalDocumentLanguage } from "@/lib/portal-document-language";
 import { resolvePersistedDocumentCategory } from "@/lib/document-category";
@@ -499,8 +500,6 @@ export function BenefitPortalPreview({
     ? webinarPlacementForCategory(canonicalCategory)
     : "retirement";
 
-  const [hoveredSection, setHoveredSection] = useState<string | null>(null);
-
   const handleEdit = (sectionId: string, fieldId?: string) => {
     window.dispatchEvent(
       new CustomEvent("openBenefitsEditor", {
@@ -597,12 +596,6 @@ export function BenefitPortalPreview({
       );
     };
   }, []);
-
-  const EditPencil = () => (
-    <div className="absolute -top-2 -left-2 z-20 bg-[#3b82f6] rounded-full p-1.5 shadow-lg border border-white/20">
-      <Pencil className="w-3 h-3 text-white" strokeWidth={2.5} />
-    </div>
-  );
 
   return (
     <div
@@ -737,6 +730,15 @@ export function BenefitPortalPreview({
               (step1Data as any)?.mobileHeroBackgroundPosition
             }
           />
+          {/* The portal hub's own labelled edit button (see
+              `app/(portal)/[id]/retirement/page.tsx`), pointed at the card that
+              owns the photograph: the Branding section's Hero Banner Image. */}
+          <PortalSectionEditButton
+            sectionId={benefitEditAnchor.heroImage}
+            onActivate={() => handleEdit("branding", "brandImages.header")}
+            label="Edit header background"
+            className="right-4 top-4"
+          />
         </div>
 
         {/* Section order mirrors the live Benefit Hub pages:
@@ -795,11 +797,18 @@ export function BenefitPortalPreview({
               webinarsPlacement={webinarPlacement}
               clientId={step1Data?.planId}
             />
+            <PortalSectionEditButton
+              sectionId={benefitEditAnchor.video}
+              onActivate={() => handleEdit("planVideo")}
+              label="Edit video section"
+              className="right-4 top-4"
+            />
           </div>
         )}
 
-        {/* Hover shows the blue edit pencil and a click opens the Editing Panel at
-            this section — the same affordance every other preview section offers. */}
+        {/* The portal hub's labelled edit buttons: one per region, naming the
+            panel section that owns it, and a click anywhere on the region opens
+            that section too — the same affordance every preview section offers. */}
         <div
           className={cn(
             mobile ? "force-visible relative" : "relative",
@@ -823,10 +832,13 @@ export function BenefitPortalPreview({
             }
             handleEdit("helpCards");
           }}
-          onMouseEnter={() => setHoveredSection("helpCards")}
-          onMouseLeave={() => setHoveredSection(null)}
         >
-          {hoveredSection === "helpCards" && <EditPencil />}
+          <PortalSectionEditButton
+            sectionId={benefitEditAnchor.help}
+            onActivate={() => handleEdit("helpCards")}
+            label="Edit how we can help"
+            className="right-4 top-4"
+          />
           <HowCanWeHelpSection
             brandColor={brandColor}
             secondaryColor={secondaryColor}
@@ -859,12 +871,18 @@ export function BenefitPortalPreview({
         {/* Quick Answers replaces the FAQ accordion in the preview too, so what the
             advisor sees is the section participants actually get. The wrapper gives
             the panel's Section 7 edits a marker to scroll to. */}
-        <div data-preview-field="quickAnswers">
+        <div className="relative" data-preview-field="quickAnswers">
           <QuickAnswersSection
             groups={quickAnswerGroups}
             brandColor={brandColor}
             secondaryColor={secondaryColor}
             actionHubPanels={previewActionHubPanels}
+          />
+          <PortalSectionEditButton
+            sectionId={benefitEditAnchor.quickAnswers}
+            onActivate={() => handleEdit("quickAnswers")}
+            label="Edit quick answers"
+            className="right-4 top-4"
           />
         </div>
 
@@ -882,9 +900,9 @@ export function BenefitPortalPreview({
           hideCategoryBadge
         />
 
-        {/* The same affordance the other sections offer: hovering shows the blue edit
-            pencil and clicking opens the Editing Panel at Section 8 ("Have Questions?"),
-            where the key contact's card style lives. */}
+        {/* The same affordance the other sections offer: the labelled edit button
+            opens the Editing Panel at "Have Questions?", where the key contact's
+            card style lives — and a click anywhere on the band does too. */}
         <div
           className={cn(
             mobile ? "force-visible relative" : "relative",
@@ -897,10 +915,13 @@ export function BenefitPortalPreview({
             if (target.closest("a, button")) return;
             handleEdit("haveQuestions");
           }}
-          onMouseEnter={() => setHoveredSection("haveQuestions")}
-          onMouseLeave={() => setHoveredSection(null)}
         >
-          {hoveredSection === "haveQuestions" && <EditPencil />}
+          <PortalSectionEditButton
+            sectionId={benefitEditAnchor.haveQuestions}
+            onActivate={() => handleEdit("haveQuestions")}
+            label="Edit have questions"
+            className="right-4 top-4"
+          />
           <HaveQuestions
             brandColor={brandColor}
             secondaryColor={secondaryColor}
