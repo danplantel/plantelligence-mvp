@@ -19,6 +19,7 @@ import {
   getDocumentDescription,
   guessLanguageFromDocument,
 } from "@/lib/compliance-document-utils";
+import { MAX_INLINE_PDF_BASE64_CHARS } from "@/lib/documents/document-limits";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -117,6 +118,51 @@ describe("extractTextFromPDF", () => {
     await expect(extractTextFromPDF("org/user/plans/doc.pdf")).resolves.toBe("");
     await expect(extractTextFromPDF("short")).resolves.toBe("");
     expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("never posts a PDF too large to inline — it reads the stored object instead", async () => {
+    mocks.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ text: "extracted text" }),
+    });
+    const huge = `data:application/pdf;base64,${"a".repeat(
+      MAX_INLINE_PDF_BASE64_CHARS + 1,
+    )}`;
+
+    await expect(
+      extractTextFromPDF(huge, { storageKey: "org/u/plans/p/documents/retirement/spd" }),
+    ).resolves.toBe("extracted text");
+
+    const body = JSON.parse(String(mocks.fetch.mock.calls[0][1].body));
+    // The 15 MB base64 never leaves the browser: only the key travels.
+    expect(body).toEqual({
+      storageKey: "org/u/plans/p/documents/retirement/spd",
+    });
+  });
+
+  it("makes no request at all for an oversized PDF with no key (no 413 in the console)", async () => {
+    const huge = `data:application/pdf;base64,${"a".repeat(
+      MAX_INLINE_PDF_BASE64_CHARS + 1,
+    )}`;
+
+    await expect(extractTextFromPDF(huge)).resolves.toBe("");
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("still sends a small PDF inline even when a key is available", async () => {
+    mocks.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ text: "extracted text" }),
+    });
+
+    await extractTextFromPDF(
+      `data:application/pdf;base64,${"a".repeat(120)}`,
+      { storageKey: "org/u/plans/p/documents/retirement/spd" },
+    );
+
+    const body = JSON.parse(String(mocks.fetch.mock.calls[0][1].body));
+    expect(body.fileBase64).toBeDefined();
+    expect(body.storageKey).toBeUndefined();
   });
 
   it("posts inline data and normalizes the returned text", async () => {

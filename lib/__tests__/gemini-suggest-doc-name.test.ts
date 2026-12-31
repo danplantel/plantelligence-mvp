@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 import { suggestDocumentName } from "@/lib/gemini-suggest-doc-name";
-import { MAX_INLINE_PDF_BASE64_CHARS } from "@/lib/gemini-limits";
+import { MAX_INLINE_PDF_BASE64_CHARS } from "@/lib/documents/document-limits";
 
 const ANSWER = {
   display_title: "Summary Plan Description",

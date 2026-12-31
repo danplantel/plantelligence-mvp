@@ -779,12 +779,18 @@ export function DocumentsUploadSection({
             status: "success",
             shortDescription: defaultDescription,
             originalFileName: file.name,
+            // The PDF is already in storage by now, so its key travels with the
+            // document: a file too big to inline is read back server-side
+            // instead of being posted (the host answers 413 for that).
+            ...(storageKeyPayload && { storageKey: storageKeyPayload }),
           };
 
           const detectedLanguage = await guessLanguageFromDocument(tempDoc);
           let pdfText = "";
           if (file.name.toLowerCase().endsWith(".pdf")) {
-            pdfText = await extractTextFromPDF(base64ForAnalysis);
+            pdfText = await extractTextFromPDF(base64ForAnalysis, {
+              storageKey: storageKeyPayload,
+            });
           }
           const { category: suggestedCategory, confidence } =
             analyzeDocumentCategory(file.name, pdfText);

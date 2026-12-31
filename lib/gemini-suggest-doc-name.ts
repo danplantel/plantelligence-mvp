@@ -1,6 +1,6 @@
 "use client";
 
-import { MAX_INLINE_PDF_BASE64_CHARS } from "@/lib/gemini-limits";
+import { MAX_INLINE_PDF_BASE64_CHARS } from "@/lib/documents/document-limits";
 
 /**
  * Response shape returned by the Gemini suggest-name API route.

@@ -33,6 +33,9 @@ const documentsTests = [
   // Gemini naming: a PDF past the inline ceiling is left out of the request, and
   // a 413 still ends up naming the document instead of silently keeping its file name
   "app/api/gemini/suggest-name/__tests__/route.test.ts",
+  // Text extraction: a PDF too large to inline is read from storage by its R2 key
+  // (the whole PDF as the request body is what the host refused with 413)
+  "app/api/extract-pdf-text/__tests__/route.test.ts",
   "lib/__tests__/gemini-suggest-doc-name.test.ts",
   "lib/__tests__/document-category.test.ts",
   "lib/__tests__/document-expirations.test.ts",

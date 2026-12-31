@@ -17,7 +17,7 @@ vi.hoisted(() => {
 });
 
 import { POST } from "../route";
-import { MAX_INLINE_PDF_BASE64_CHARS } from "@/lib/gemini-limits";
+import { MAX_INLINE_PDF_BASE64_CHARS } from "@/lib/documents/document-limits";
 
 function request(body: Record<string, unknown>) {
   return { json: async () => body } as unknown as NextRequest;

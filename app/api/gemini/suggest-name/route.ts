@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { normalizePdfText, detectEnEsLanguage } from "@/lib/pdf-text-normalize";
 import { standardizeDocumentTitle } from "@/lib/document-naming";
-import { MAX_INLINE_PDF_BASE64_CHARS } from "@/lib/gemini-limits";
+import { MAX_INLINE_PDF_BASE64_CHARS } from "@/lib/documents/document-limits";
 
 const API_KEY = process.env.GEMINI_API_KEY || "";
 

@@ -3,22 +3,44 @@
 import { Document, BenefitsCategory } from "@/types/new-client-wizard";
 import { franc } from "franc";
 import { normalizePdfText } from "@/lib/pdf-text-normalize";
+import { MAX_INLINE_PDF_BASE64_CHARS } from "@/lib/documents/document-limits";
 
 export type DocumentLanguage = "EN" | "ES";
 
 /**
  * Extract text from PDF file (works with base64 string from FileReader)
  * Використовує API route на бекенді для витягування тексту (без проблем з worker)
+ *
+ * A PDF small enough to inline goes up as `fileBase64`. Anything larger would be
+ * a request body the host refuses with **413** before the route runs (the whole
+ * PDF is the body), so it is read from storage instead by passing its R2
+ * `storageKey` — which every uploader has, because the file is uploaded before
+ * it is analysed. With neither, no request is made at all: a doomed 413 in the
+ * console helps nobody.
  */
-export const extractTextFromPDF = async (fileData: string): Promise<string> => {
+export const extractTextFromPDF = async (
+  fileData: string,
+  options?: { storageKey?: string | null },
+): Promise<string> => {
   try {
-    // Do not call API for R2-stored or placeholder content; endpoint expects inline base64 only
-    if (
-      !fileData ||
-      fileData === "r2:stored" ||
-      fileData.startsWith("org/") ||
-      (fileData.length < 100 && !fileData.startsWith("data:"))
-    ) {
+    const looksInline =
+      !!fileData &&
+      fileData !== "r2:stored" &&
+      !fileData.startsWith("org/") &&
+      (fileData.length >= 100 || fileData.startsWith("data:"));
+    const storageKey = options?.storageKey?.trim() || "";
+
+    let payload: { fileBase64?: string; storageKey?: string };
+    if (looksInline && fileData.length <= MAX_INLINE_PDF_BASE64_CHARS) {
+      payload = { fileBase64: fileData };
+    } else if (storageKey) {
+      payload = { storageKey };
+    } else {
+      if (looksInline) {
+        console.warn(
+          `[extractTextFromPDF] PDF too large to send (${Math.round(fileData.length / 1024)} KB) and no storage key — skipping text extraction`,
+        );
+      }
       return "";
     }
 
@@ -27,7 +49,7 @@ export const extractTextFromPDF = async (fileData: string): Promise<string> => {
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ fileBase64: fileData }),
+      body: JSON.stringify(payload),
     });
 
     if (!response.ok) {
@@ -70,7 +92,9 @@ export const guessLanguageFromDocument = async (doc: Document): Promise<Document
     doc.originalFileName?.toLowerCase().endsWith(".pdf") &&
     (doc.file.startsWith("data:application/pdf") || doc.file.startsWith("data:") || (doc.file.length > 200 && !doc.file.startsWith("org/") && doc.file !== "r2:stored"));
   if (hasPdfContent) {
-    pdfText = await extractTextFromPDF(doc.file);
+    // A staged document that is already in R2 carries its key, so a PDF too big
+    // to inline is still read (server-side) instead of silently yielding no text.
+    pdfText = await extractTextFromPDF(doc.file, { storageKey: doc.storageKey });
   }
 
   if (pdfText.length >= 50) {
