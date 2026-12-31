@@ -1,5 +1,7 @@
 "use client";
 
+import { MAX_INLINE_PDF_BASE64_CHARS } from "@/lib/gemini-limits";
+
 /**
  * Response shape returned by the Gemini suggest-name API route.
  */
@@ -106,7 +108,16 @@ export async function suggestDocumentName(
       body.pdfText = pdfText.substring(0, 1500);
     }
     if (pdfBase64 && pdfBase64.startsWith("data:") && pdfBase64.length > 100) {
-      body.pdfBase64 = pdfBase64;
+      // A big PDF is never attached: base64 inflates it by a third, the app
+      // route refuses a body over ~4.5 MB, and Gemini answers 413 above ~20 MB
+      // — so the request would fail outright instead of settling for the text.
+      if (pdfBase64.length > MAX_INLINE_PDF_BASE64_CHARS) {
+        console.warn(
+          `[gemini-suggest] PDF too large to send inline (${Math.round(pdfBase64.length / 1024)} KB) — naming from the extracted text for: ${originalFileName}`,
+        );
+      } else {
+        body.pdfBase64 = pdfBase64;
+      }
     }
 
     const response = await fetch("/api/gemini/suggest-name", {

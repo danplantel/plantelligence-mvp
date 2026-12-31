@@ -30,6 +30,10 @@ const documentsTests = [
   "lib/__tests__/profile-library.test.ts",
   // Reading one .zip for both pickers ("2 Documents are present in this .zip")
   "lib/__tests__/zip-image-extract.test.ts",
+  // Gemini naming: a PDF past the inline ceiling is left out of the request, and
+  // a 413 still ends up naming the document instead of silently keeping its file name
+  "app/api/gemini/suggest-name/__tests__/route.test.ts",
+  "lib/__tests__/gemini-suggest-doc-name.test.ts",
   "lib/__tests__/document-category.test.ts",
   "lib/__tests__/document-expirations.test.ts",
   "lib/__tests__/document-sort.test.ts",

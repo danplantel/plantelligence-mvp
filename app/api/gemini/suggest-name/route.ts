@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { normalizePdfText, detectEnEsLanguage } from "@/lib/pdf-text-normalize";
 import { standardizeDocumentTitle } from "@/lib/document-naming";
+import { MAX_INLINE_PDF_BASE64_CHARS } from "@/lib/gemini-limits";
 
 const API_KEY = process.env.GEMINI_API_KEY || "";
 
@@ -314,17 +315,29 @@ ${JSON.stringify(availableDocumentTypes || {})}`;
 
     // Build parts: text prompt + optional PDF file
     const parts: Array<Record<string, unknown>> = [{ text: userPrompt }];
+    let inlinePdfIncluded = false;
 
     if (pdfBase64 && typeof pdfBase64 === "string" && pdfBase64.startsWith("data:") && pdfBase64.length > 200) {
       // Strip the data URL prefix to get raw base64
       const base64Data = pdfBase64.includes(",") ? pdfBase64.split(",")[1] : pdfBase64;
-      parts.push({
-        inline_data: {
-          mime_type: "application/pdf",
-          data: base64Data,
-        },
-      });
-      console.log(`[gemini-api] Sending PDF file (${Math.round(base64Data.length / 1024)}KB) for: ${originalFileName}`);
+      if (base64Data.length > MAX_INLINE_PDF_BASE64_CHARS) {
+        // Gemini refuses an inline request over ~20 MB with 413, and base64 is
+        // 4/3 of the file, so a large PDF can never ride along. Drop it here
+        // rather than send a request that is guaranteed to be rejected: the
+        // prompt still carries whatever text the PDF yielded.
+        console.warn(
+          `[gemini-api] PDF too large for inline_data (${Math.round(base64Data.length / 1024)}KB), naming from text only for: ${originalFileName}`,
+        );
+      } else {
+        parts.push({
+          inline_data: {
+            mime_type: "application/pdf",
+            data: base64Data,
+          },
+        });
+        inlinePdfIncluded = true;
+        console.log(`[gemini-api] Sending PDF file (${Math.round(base64Data.length / 1024)}KB) for: ${originalFileName}`);
+      }
     } else if (normalizedPdfText.trim().length > 0) {
       // The normalized text is already included in the userPrompt above; this branch
       // just keeps the same telemetry as before.
@@ -332,18 +345,36 @@ ${JSON.stringify(availableDocumentTypes || {})}`;
     }
 
     // Increase maxOutputTokens to handle the full structured JSON response
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    const requestBody = (contentsParts: Array<Record<string, unknown>>) =>
+      JSON.stringify({
         system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
-        contents: [{ parts }],
+        contents: [{ parts: contentsParts }],
         // Force structured JSON output and give the model enough tokens for the
         // full payload so it never returns truncated/prose responses that the
         // JSON parser then fails on.
         generationConfig: { temperature: 0.2, maxOutputTokens: 4096, responseMimeType: "application/json" },
-      }),
+      });
+
+    let response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: requestBody(parts),
     });
+
+    // Gemini still answers 413 when the WHOLE request is over its limit (the
+    // inline PDF is nearly all of it). Retry once without the PDF so the
+    // document is still named instead of silently keeping its file name.
+    if (response.status === 413 && inlinePdfIncluded) {
+      console.warn(
+        `[gemini-api] 413 with the inline PDF attached, retrying text-only for: ${originalFileName}`,
+      );
+      await response.text().catch(() => "");
+      response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: requestBody([{ text: userPrompt }]),
+      });
+    }
 
     const responseText = await response.text();
     console.log(`[gemini-api] ${model} status: ${response.status}, body preview: ${responseText.substring(0, 200)}`);
