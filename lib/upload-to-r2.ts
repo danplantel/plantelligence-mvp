@@ -1,8 +1,15 @@
 import { toR2BrandingKey } from "@/lib/branding-image-url";
 import { verifyR2ObjectReadableViaApp } from "@/lib/r2-read-verify";
 
-/** Server-side PutObject fallback (same bucket as /api/r2/object) for small advisor uploads. */
-const MAX_SERVER_FALLBACK_BYTES = 15 * 1024 * 1024;
+/**
+ * Largest file that can be relayed through the app server.
+ *
+ * The platform rejects any serverless request body over ~4.5 MB at the edge (413)
+ * before the route runs, so relaying more than this can never succeed — it only
+ * re-uploads the bytes to watch them fail. `upload-direct` accepts up to 15 MB, so
+ * this is the effective ceiling for the relay path.
+ */
+const MAX_SERVER_FALLBACK_BYTES = 4 * 1024 * 1024;
 
 /** Server-side (same-origin) upload — no browser→R2 CORS preflight. */
 async function uploadThroughAppServer(

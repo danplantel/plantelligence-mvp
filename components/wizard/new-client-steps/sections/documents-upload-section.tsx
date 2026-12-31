@@ -91,6 +91,29 @@ const MAX_BATCH_PDF_COUNT = 25;
 const MAX_PDF_BYTES = 50 * 1024 * 1024;
 
 /**
+ * Largest document whose bytes may still travel INSIDE a save payload.
+ *
+ * Only relevant when the storage upload fails: the uploader then keeps the file
+ * itself (base64, +33% in a JSON body) so the legacy inline path still works for
+ * small files and when R2 is off. Past this size the base64 copy cannot fit in any
+ * save — the platform rejects a serverless body over ~4.5 MB with a bare 413 — so
+ * the uploader keeps the "Saving…" promise alive for a document that could never
+ * be stored, and every later save fails instead (the AI naming pass is what
+ * triggers one). Refuse it here, where the reason can still be explained.
+ */
+const MAX_INLINE_BASE64_DOCUMENT_BYTES = 2.5 * 1024 * 1024;
+
+/** Raised when a document is too large to keep inline after a failed upload. */
+class DocumentTooLargeToStoreError extends Error {
+  fileName: string;
+  constructor(fileName: string) {
+    super(`too large to store: ${fileName}`);
+    this.name = "DocumentTooLargeToStoreError";
+    this.fileName = fileName;
+  }
+}
+
+/**
  * Review-date fallbacks for document uploads. If the AI/Gemini naming step is
  * unavailable or a malformed value slips through, the review list must still
  * show and persist a valid date — never stray characters.
@@ -713,12 +736,20 @@ export function DocumentsUploadSection({
               if (key) {
                 filePayload = "r2:stored";
                 storageKeyPayload = key;
+              } else if (file.size > MAX_INLINE_BASE64_DOCUMENT_BYTES) {
+                throw new DocumentTooLargeToStoreError(file.name);
               } else {
                 filePayload = base64ForAnalysis;
               }
-            } catch {
+            } catch (uploadErr) {
+              if (uploadErr instanceof DocumentTooLargeToStoreError) throw uploadErr;
+              if (file.size > MAX_INLINE_BASE64_DOCUMENT_BYTES) {
+                throw new DocumentTooLargeToStoreError(file.name);
+              }
               filePayload = base64ForAnalysis;
             }
+          } else if (file.size > MAX_INLINE_BASE64_DOCUMENT_BYTES) {
+            throw new DocumentTooLargeToStoreError(file.name);
           } else {
             filePayload = base64ForAnalysis;
           }
@@ -821,7 +852,6 @@ export function DocumentsUploadSection({
               : null,
           );
         } catch (error) {
-          console.error(`Error converting file ${file.name}:`, error);
           failedFiles.push(file);
           setUploadProgress((prev) =>
             prev
@@ -834,6 +864,20 @@ export function DocumentsUploadSection({
                 }
               : null,
           );
+          if (error instanceof DocumentTooLargeToStoreError) {
+            // Storage refused it and it is too big to keep inline — say so, and
+            // say why "try again" is not the fix.
+            console.warn(
+              "[documents-upload] Refusing to stage a document that cannot be stored",
+              file.name,
+              file.size,
+            );
+            toast.error("That document is too large to add", {
+              description: `${file.name} couldn’t be uploaded and is too big to keep in the plan’s save. Compress or split the PDF, then add it again.`,
+            });
+            continue;
+          }
+          console.error(`Error converting file ${file.name}:`, error);
           toast.error("Couldn’t process that file", {
             description: `${file.name} wasn’t added. Try uploading it again.`,
           });

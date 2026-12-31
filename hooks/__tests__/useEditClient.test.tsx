@@ -548,7 +548,58 @@ describe("saving", () => {
     });
 
     expect(mocks.toastError).toHaveBeenCalledWith(
-      "That change is too large to save. Try a smaller image, then save again.",
+      "That change is too large to save. Remove the largest image or file, then save again.",
+    );
+  });
+
+  it("never sends a document's inline bytes in the save payload", async () => {
+    // The upload to R2 can fail (a PDF over the relay's limit), leaving the uploader
+    // holding the whole file as base64. Sending that with the client put the body
+    // over the platform's 4.5 MB limit and every save answered 413 — right after
+    // the AI-naming pass, which is what made "AI naming" look broken.
+    const hugePdf = "data:application/pdf;base64," + "A".repeat(600_000);
+    const { result } = await loaded({
+      status: "draft",
+      documents: [
+        {
+          id: "doc-pdf",
+          title: "Precision Optical EB",
+          fileName: "Precision-Optical-EB.pdf",
+          type: "Document",
+          fileUrl: hugePdf,
+        },
+        {
+          id: "doc-r2",
+          title: "Fee Disclosure",
+          fileName: "fee.pdf",
+          type: "Document",
+          fileUrl: "r2:stored",
+          storageKey: "org/user-1/plans/plan-1/documents/retirement/fee.pdf",
+        },
+      ],
+    });
+    mocks.fetch.mockResolvedValue(response(200, { success: true }));
+
+    await act(async () => {
+      await result.current.handleSave();
+    });
+
+    const body = putBody();
+    const docs = body.documentsData.retirementPlanDocuments;
+    // The inline copy is gone; the row keeps its name so the server can still
+    // match/rename it, and a row with a storage key keeps the reference.
+    expect(docs[0].file).toBeUndefined();
+    expect(docs[0].name).toBe("Precision Optical EB");
+    expect(docs[1].file).toBe("r2:stored");
+    expect(docs[1].storageKey).toBe(
+      "org/user-1/plans/plan-1/documents/retirement/fee.pdf",
+    );
+    // …and the body is small enough for the platform to accept.
+    const putCall = mocks.fetch.mock.calls.find(
+      ([, init]) => (init as RequestInit | undefined)?.method === "PUT",
+    );
+    expect(String((putCall?.[1] as RequestInit).body).length).toBeLessThan(
+      200_000,
     );
   });
 

@@ -92,15 +92,57 @@ function brandImageSlotForPayload(slot: unknown): unknown {
 }
 
 /**
- * Last-resort guard: replace any remaining large inline data URL with
- * `undefined` (which JSON serialization omits) so the payload fits. The API
- * route treats a missing brand-image URL as "keep the stored image", so a value
- * dropped here never wipes an existing picture.
+ * Is this string inline file BYTES rather than a reference to a stored file?
+ *
+ * A document's `file` is normally a URL, an `/api/documents/…` path, an R2 key
+ * (`org/…`) or the `r2:stored` marker. When the upload to R2 fails, the uploader
+ * falls back to keeping the PDF itself — a `data:` URL, or the raw base64 the
+ * payload used to send after `data:` was stripped. Those are the multi-megabyte
+ * strings that made every save fail with a bare 413.
+ */
+function isInlineFileData(value: string): boolean {
+  if (value.startsWith("data:")) return true;
+  if (value.length < 512) return false;
+  if (value.startsWith("/") || /^https?:\/\//i.test(value)) return false;
+  if (value.startsWith("org/") || value.startsWith("r2:")) return false;
+  // Base64 alphabet (with the line breaks some encoders insert).
+  return /^[A-Za-z0-9+/=\s]+$/.test(value);
+}
+
+/**
+ * The `file` value that belongs in a save payload: a reference, or nothing.
+ *
+ * The client PUT stores documents by `storageKey` (or keeps an existing
+ * `/api/documents/<id>` link); the bytes themselves live in R2. An inline copy
+ * is therefore never what persists the document — it only adds megabytes to the
+ * JSON body, which the platform rejects at the edge with a 413 before the route
+ * runs ("That change is too large to save. Try a smaller image…" — a message
+ * about images, shown after AI naming, which is what made the failure so
+ * confusing). Rows without a reference are skipped by the route, exactly as they
+ * would have been when the oversized request failed.
+ */
+function documentFileForPayload(file: unknown): string | undefined {
+  if (typeof file !== "string") return undefined;
+  const value = file.trim();
+  if (!value) return undefined;
+  return isInlineFileData(value) ? undefined : value;
+}
+
+/**
+ * Last-resort guard: replace any remaining large inline data with `undefined`
+ * (which JSON serialization omits) so the payload fits. The API route treats a
+ * missing brand-image URL as "keep the stored image", so a value dropped here
+ * never wipes an existing picture.
+ *
+ * Inline base64 that never carried a `data:` prefix counts too — that is the
+ * shape a failed document upload leaves behind, and the reason this guard used to
+ * pass an oversized body straight through.
  */
 function stripLargeDataUrlsDeep<T>(value: T, maxLength = 256 * 1024): T {
   if (typeof value === "string") {
     return (
-      value.startsWith("data:") && value.length > maxLength
+      value.length > maxLength &&
+      (value.startsWith("data:") || isInlineFileData(value))
         ? undefined
         : value
     ) as T;
@@ -915,13 +957,6 @@ export function useEditClient() {
       // Convert File objects to base64 before sending
       const processedDocumentsData = await (async () => {
         const result: any = { ...documentsData };
-        const stripDataUrlPrefix = (data: string) => {
-          if (!data.startsWith("data:")) {
-            return data;
-          }
-          const base64Index = data.indexOf(",");
-          return base64Index !== -1 ? data.substring(base64Index + 1) : data;
-        };
 
         // Process SPD file
         if (result.spdFile?.file instanceof File) {
@@ -945,7 +980,7 @@ export function useEditClient() {
         } else if (typeof result.spdFile?.file === "string") {
           result.spdFile = {
             ...result.spdFile,
-            file: stripDataUrlPrefix(result.spdFile.file),
+            file: documentFileForPayload(result.spdFile.file),
           };
         }
 
@@ -972,11 +1007,12 @@ export function useEditClient() {
                   fileType: doc.fileType,
                 };
               }
-              // If not a File object, keep as is (already processed or URL)
+              // If not a File object, keep the reference (URL / key) and drop
+              // inline bytes — see `documentFileForPayload`.
               if (typeof doc.file === "string") {
                 return {
                   ...doc,
-                  file: stripDataUrlPrefix(doc.file),
+                  file: documentFileForPayload(doc.file),
                 };
               }
               return doc;
@@ -1011,7 +1047,7 @@ export function useEditClient() {
               if (typeof doc.file === "string") {
                 return {
                   ...doc,
-                  file: stripDataUrlPrefix(doc.file),
+                  file: documentFileForPayload(doc.file),
                 };
               }
 
@@ -1097,8 +1133,11 @@ export function useEditClient() {
 
       if (!response.ok) {
         if (response.status === 413) {
+          // The edge rejects the body before this route runs, so there is no
+          // server detail to show. Name both kinds of asset: a document used to
+          // trip this, and the old copy told the advisor to shrink an image.
           throw new Error(
-            "That change is too large to save. Try a smaller image, then save again.",
+            "That change is too large to save. Remove the largest image or file, then save again.",
           );
         }
         throw new Error("Failed to update client");
