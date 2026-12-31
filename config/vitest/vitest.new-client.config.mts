@@ -29,6 +29,8 @@ const newClientTests = [
   "components/wizard/__tests__/new-client-wizard.test.tsx",
   // Hero Banner / brand image crop editor (preview stability across canvas measurement)
   "components/ui/__tests__/simple-image-editor-modal.test.tsx",
+  // The upload card's busy overlay: it covers the inline preview while R2 uploads
+  "components/ui/__tests__/brand-image-upload.test.tsx",
   // Brand Images slots (including the Employee Resources Header's 8:3 crop guide)
   "components/wizard/steps/__tests__/brand-images-section.test.tsx",
   // Brand-image utilities (hero/thumbnail crops, URL resolution)

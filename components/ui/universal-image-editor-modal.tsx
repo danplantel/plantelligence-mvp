@@ -450,12 +450,20 @@ interface UniversalImageEditorModalProps {
   originalValue?: string;
   fileName?: string;
   existingCropData?: CropMetadata;
+  /**
+   * Hand the finished image to the host.
+   *
+   * May return a promise: a host that owns the upload (`uploadToR2={false}` —
+   * Create Plan's logo) awaits it here. The modal keeps its trigger preview's
+   * busy overlay up while that promise is pending, so the spinner covers the
+   * upload instead of appearing afterwards, when the stored key loads.
+   */
   onChange: (
     value: string,
     fileName: string,
     headshotData?: any,
     cropData?: CropMetadata,
-  ) => void;
+  ) => void | Promise<void>;
   onRemove: () => void;
   modalDescription?: string;
   // Configuration
@@ -681,6 +689,15 @@ export function UniversalImageEditorModal({
   >([]);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  /**
+   * True while the BACKGROUND R2 upload runs after Save.
+   *
+   * The modal hands the data URL over and closes immediately, so without this the
+   * trigger's preview showed the finished image with no hint that the upload was
+   * still going — the spinner only appeared when the stored key loaded. The
+   * overlay below sits on the trigger preview for the whole upload.
+   */
+  const [isUploadingToR2, setIsUploadingToR2] = useState(false);
   // Confirmation dialog states
   const [showBoundaryConfirm, setShowBoundaryConfirm] = useState(false);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
@@ -2367,12 +2384,23 @@ export function UniversalImageEditorModal({
          * the "reset to original" copy, and the compressed version arrives with the
          * second call, which is the one persisted last.
          */
-        onChange(
+        const hostChange = onChange(
           croppedPreview,
           newFileName,
           { previewDataUrl: croppedPreview },
           { ...cropMeta, originalImage: originalImageSrc },
         );
+        // An async host is still uploading (see `onChange`): keep the trigger
+        // preview's spinner up until it settles.
+        if (
+          hostChange &&
+          typeof (hostChange as Promise<void>).then === "function"
+        ) {
+          setIsUploadingToR2(true);
+          void Promise.resolve(hostChange)
+            .catch(() => undefined)
+            .finally(() => setIsUploadingToR2(false));
+        }
         setIsSaving(false);
         handleClose();
         // Scroll to bottom after modal closes (only for custom type like background images)
@@ -2387,6 +2415,7 @@ export function UniversalImageEditorModal({
 
         // ── Background: nothing below can hold the preview back ──
         onUploadStateChange?.(true);
+        setIsUploadingToR2(true);
         try {
           let finalOriginalImage = originalImageSrc;
           if (originalImageSrc.length > 300000) {
@@ -2440,6 +2469,7 @@ export function UniversalImageEditorModal({
           // The data URL handed over above stands, so the image is never lost.
           console.warn(`[${type}] R2 upload failed, keeping the data URL`, err);
         } finally {
+          setIsUploadingToR2(false);
           onUploadStateChange?.(false);
         }
       } catch (error) {
@@ -3630,6 +3660,15 @@ export function UniversalImageEditorModal({
                   />
                   {!triggerPreviewLoaded && (
                     <div className="absolute inset-0 flex items-center justify-center">
+                      <Loader2 className="h-6 w-6 animate-spin text-accent-blue" />
+                    </div>
+                  )}
+                  {isUploadingToR2 && (
+                    <div
+                      role="status"
+                      aria-label="Uploading image"
+                      className="absolute inset-0 flex items-center justify-center bg-white/70 dark:bg-gray-900/70"
+                    >
                       <Loader2 className="h-6 w-6 animate-spin text-accent-blue" />
                     </div>
                   )}

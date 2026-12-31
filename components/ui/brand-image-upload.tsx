@@ -62,13 +62,21 @@ interface BrandImageUploadProps {
     helperText?: string;
   };
   currentImage?: BrandImageData;
-  onImageChange: (imageData: BrandImageData) => void;
+  /**
+   * Hand the finished image to the host.
+   *
+   * May return a promise: most hosts upload to R2 inside this callback and only
+   * then store the key. While that promise is pending the card shows its busy
+   * overlay, so the spinner starts the moment the crop is saved instead of when
+   * the stored key finally loads.
+   */
+  onImageChange: (imageData: BrandImageData) => void | Promise<void>;
   /** Called when the image is deleted. May return a promise; while it is pending
    *  the Delete button shows a loading spinner. */
   onImageRemove: () => void | Promise<void>;
   onDefaultPhotoClick?: () => void;
   onEditClick?: () => void;
-  onFileSelect?: (imageData: BrandImageData) => void;
+  onFileSelect?: (imageData: BrandImageData) => void | Promise<void>;
   hideButtons?: boolean; // Hide Replace, Edit, Remove buttons
   useUniversalModal?: boolean; // Use UniversalImageEditorModal instead of onFileSelect
   universalModalType?: "headshot" | "logo" | "normalizer" | "custom"; // Type for UniversalImageEditorModal
@@ -152,6 +160,11 @@ export function BrandImageUpload({
 }: BrandImageUploadProps) {
   const [isDragOver, setIsDragOver] = useState(false);
   const [isRemoving, setIsRemoving] = useState(false);
+  /**
+   * True while the host is still working on the image it was just handed — in
+   * practice, while the R2 upload runs. See `runHostChange`.
+   */
+  const [isCommitting, setIsCommitting] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [pendingImageData, setPendingImageData] =
     useState<BrandImageData | null>(null);
@@ -213,13 +226,31 @@ export function BrandImageUpload({
    * True when the preview is the finished image already — a `data:`/`blob:` URL the
    * editor handed over — rather than a stored key still being fetched.
    *
-   * There is nothing to wait for in that case, so the busy overlay is suppressed
-   * while the R2 upload continues behind it: the image the user just chose is on
-   * screen, and a spinner over it would only say "your image is loading" about an
-   * image that has already loaded. It is still shown when there is no image to look
-   * at yet (a raw file pick still uploading).
+   * That is the state the card is in for the WHOLE R2 upload (the editor hands the
+   * data URL over first, then the host swaps it for the key), so this must NOT
+   * suppress the busy overlay — doing that is what left the upload with no spinner
+   * at all and made the spinner appear seconds later, when the stored key loaded.
    */
   const previewIsInline = /^(data|blob):/.test(previewSrc || "");
+
+  /**
+   * Hand an image to the host and keep the busy overlay up until it settles.
+   *
+   * A synchronous host (one that only stores the value) leaves the overlay off,
+   * exactly as before; an `async` one — Edit Benefit's logo, Create Benefits'
+   * logo, the hero background… — awaited the R2 upload inside this callback, so
+   * its promise IS the upload and the card now spins for it.
+   */
+  const runHostChange = (change: () => void | Promise<void>) => {
+    const result = change();
+    if (!result || typeof (result as Promise<void>).then !== "function") return;
+    setIsCommitting(true);
+    void Promise.resolve(result)
+      .catch(() => undefined)
+      .finally(() => setIsCommitting(false));
+  };
+
+  const isBusy = isUploading || isCommitting;
 
   // Show a spinner in the preview box while the image decodes. Without it, an
   // object-contain <img> has no intrinsic size during load and collapses to a
@@ -332,9 +363,9 @@ export function BrandImageUpload({
             setIsEditMode(false);
             setIsModalOpen(true);
           } else if (onFileSelect) {
-            onFileSelect(brandImageData);
+            runHostChange(() => onFileSelect(brandImageData));
           } else {
-            onImageChange(brandImageData);
+            runHostChange(() => onImageChange(brandImageData));
           }
         };
 
@@ -464,7 +495,9 @@ export function BrandImageUpload({
           fileName: fileName,
           cropData: cropData, // Save crop metadata
         };
-        onImageChange(updatedImageData);
+        // Not awaited: the editor closes at once, and the card's busy overlay
+        // follows the host's upload through `runHostChange`.
+        runHostChange(() => onImageChange(updatedImageData));
       }
       setIsModalOpen(false);
       setPendingImageData(null);
@@ -640,8 +673,12 @@ export function BrandImageUpload({
         onDrop={handleDrop}
         onMouseDown={() => onFocus?.()}
       >
-        {isUploading && !previewIsInline && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/70 dark:bg-gray-900/70 rounded-lg backdrop-blur-[1px]">
+        {isBusy && (
+          <div
+            role="status"
+            aria-label="Uploading image"
+            className="absolute inset-0 z-10 flex items-center justify-center bg-white/70 dark:bg-gray-900/70 rounded-lg backdrop-blur-[1px]"
+          >
             <Loader2 className="w-6 h-6 animate-spin text-accent-blue" />
           </div>
         )}

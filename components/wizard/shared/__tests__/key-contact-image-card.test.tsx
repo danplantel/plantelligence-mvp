@@ -1,6 +1,6 @@
 import React from "react";
 
-import { render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -175,5 +175,37 @@ describe("KeyContactImageCard", () => {
       screen.queryByAltText("Key contact portrait"),
     ).not.toBeInTheDocument();
     expect(screen.getByText("No headshot yet")).toBeInTheDocument();
+  });
+
+  it("puts a spinner over the portrait for the whole upload", async () => {
+    // The portrait must not sit there looking finished while R2 is still taking
+    // the file: the overlay starts the moment the upload does.
+    const pending = new Promise<string>(() => {});
+    vi.mocked(uploadFileToR2).mockReturnValueOnce(pending as never);
+
+    const { container } = render(
+      <KeyContactImageCard
+        value=""
+        defaultImage="https://cdn.test/dana.png"
+        onChange={() => {}}
+        clientId="plan-1"
+      />,
+    );
+
+    const input = container.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+    const file = new File(["png"], "dana.png", { type: "image/png" });
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [file] } });
+    });
+
+    expect(
+      await screen.findByRole("status", { name: "Uploading image" }),
+    ).toBeInTheDocument();
+    // …and the button says so too, so the state reads from either end of the card.
+    expect(
+      screen.getByRole("button", { name: /Uploading…/ }),
+    ).toBeInTheDocument();
   });
 });

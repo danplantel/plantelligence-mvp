@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { ImagePlus, Trash2, Upload } from "lucide-react";
+import { ImagePlus, Loader2, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -166,7 +166,7 @@ export function KeyContactImageCard({
       )}
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-full border border-muted bg-muted/30">
+        <div className="relative flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-full border border-muted bg-muted/30">
           {displaySrc ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -178,6 +178,17 @@ export function KeyContactImageCard({
             <span className="px-2 text-center text-[10px] font-medium leading-tight text-muted-foreground">
               No headshot yet
             </span>
+          )}
+          {/* The upload runs on the R2 round-trip; without this overlay the
+              portrait sat there looking finished until the key came back. */}
+          {busy && (
+            <div
+              role="status"
+              aria-label="Uploading image"
+              className="absolute inset-0 flex items-center justify-center rounded-full bg-white/70 dark:bg-gray-900/70"
+            >
+              <Loader2 className="h-5 w-5 animate-spin text-accent-blue" />
+            </div>
           )}
         </div>
         <div className="min-w-0 flex-1">
