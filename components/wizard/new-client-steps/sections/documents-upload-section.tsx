@@ -85,10 +85,13 @@ import {
   normalizeDocumentLanguage,
 } from "@/lib/documents/document-capacity";
 import { deleteFromR2 } from "@/lib/upload-to-r2";
+import {
+  MAX_DOCUMENT_BYTES,
+  MAX_DOCUMENT_MB,
+} from "@/lib/documents/document-limits";
 
 const MAX_BATCH_FILE_COUNT = 10;
 const MAX_BATCH_PDF_COUNT = 25;
-const MAX_PDF_BYTES = 50 * 1024 * 1024;
 
 /**
  * Largest document whose bytes may still travel INSIDE a save payload.
@@ -642,22 +645,21 @@ export function DocumentsUploadSection({
       return;
     }
 
-    if (pdfOnly) {
-      if (validFiles.length > MAX_BATCH_PDF_COUNT) {
-        toast.error(
-          `You can upload up to ${MAX_BATCH_PDF_COUNT} PDFs at once.`,
-        );
-        return;
-      }
-      const tooBig = validFiles.filter((f) => f.size > MAX_PDF_BYTES);
-      if (tooBig.length > 0) {
-        toast.error(
-          `Each PDF must be under ${MAX_PDF_BYTES / 1024 / 1024} MB: ${tooBig
-            .map((f) => f.name)
-            .join(", ")}`,
-        );
-        return;
-      }
+    const tooBig = validFiles.filter((f) => f.size > MAX_DOCUMENT_BYTES);
+    if (tooBig.length > 0) {
+      toast.error(
+        `Each document must be under ${MAX_DOCUMENT_MB} MB: ${tooBig
+          .map((f) => f.name)
+          .join(", ")}`,
+      );
+      return;
+    }
+
+    if (pdfOnly && validFiles.length > MAX_BATCH_PDF_COUNT) {
+      toast.error(
+        `You can upload up to ${MAX_BATCH_PDF_COUNT} PDFs at once.`,
+      );
+      return;
     }
 
     // Prevent concurrent batch uploads — guards against any double-invocation
@@ -865,15 +867,16 @@ export function DocumentsUploadSection({
               : null,
           );
           if (error instanceof DocumentTooLargeToStoreError) {
-            // Storage refused it and it is too big to keep inline — say so, and
-            // say why "try again" is not the fix.
+            // Every upload channel failed AND the file is too big to keep
+            // inline. Size is no longer the reason an upload fails — a large
+            // document goes up in slices — so the honest advice is to retry.
             console.warn(
               "[documents-upload] Refusing to stage a document that cannot be stored",
               file.name,
               file.size,
             );
-            toast.error("That document is too large to add", {
-              description: `${file.name} couldn’t be uploaded and is too big to keep in the plan’s save. Compress or split the PDF, then add it again.`,
+            toast.error("Couldn’t upload that document", {
+              description: `${file.name} didn’t reach storage, and it is too big to keep inside the plan’s save. Check your connection and try adding it again.`,
             });
             continue;
           }
@@ -1727,6 +1730,10 @@ export function DocumentsUploadSection({
                   )}
                 </div>
                 <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-2">
+                  {pdfOnly ? "PDF" : "PDF or Word"} documents up to{" "}
+                  {MAX_DOCUMENT_MB} MB each.
+                </p>
+                <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
                   Tip: you can also drop a .zip folder of PDFs &mdash;
                   we&rsquo;ll extract them for you.
                 </p>

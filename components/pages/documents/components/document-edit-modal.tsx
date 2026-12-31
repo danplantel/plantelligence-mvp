@@ -22,6 +22,10 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { Upload, FileText, X } from "lucide-react";
 import { toast } from "sonner";
+import {
+  MAX_DOCUMENT_BYTES,
+  MAX_DOCUMENT_MB,
+} from "@/lib/documents/document-limits";
 
 interface DocumentEditModalProps {
   isOpen: boolean;
@@ -86,6 +90,12 @@ export function DocumentEditModal({
       ];
       if (!allowedTypes.includes(selectedFile.type)) {
         toast.error("Only PDF and Word documents are allowed");
+        return;
+      }
+      if (selectedFile.size > MAX_DOCUMENT_BYTES) {
+        toast.error(
+          `${selectedFile.name} is too large — documents must be under ${MAX_DOCUMENT_MB} MB.`,
+        );
         return;
       }
       setFile(selectedFile);
@@ -188,7 +198,9 @@ export function DocumentEditModal({
                     <p className="text-xs text-gray-600 text-center">
                       Click to upload PDF or Word document
                     </p>
-                    <p className="text-xs text-gray-500 mt-1">PDF or Word document</p>
+                    <p className="text-xs text-gray-500 mt-1">
+                      PDF or Word document, up to {MAX_DOCUMENT_MB} MB
+                    </p>
                     {document?.fileName && (
                       <p className="text-xs text-gray-400 mt-2">
                         Current: {document.fileName}

@@ -630,3 +630,66 @@ describe("DocumentsUploadSection review list", () => {
     expect(onDocumentsChange).not.toHaveBeenCalled();
   });
 });
+
+describe("DocumentsUploadSection document size limit", () => {
+  /** A PDF whose reported size is `bytes` — no need to allocate 15 MB. */
+  function pdfOfSize(name: string, bytes: number) {
+    const file = new File(["x"], name, { type: "application/pdf" });
+    Object.defineProperty(file, "size", { value: bytes });
+    return file;
+  }
+
+  function dropFileObject(file: File) {
+    const input = document.getElementById("document-file") as HTMLInputElement;
+    expect(input).toBeTruthy();
+    fireEvent.change(input, { target: { files: [file] } });
+  }
+
+  it("tells the advisor the 15 MB ceiling next to the dropzone", () => {
+    render(
+      <DocumentsUploadSection documents={[]} onDocumentsChange={vi.fn()} />,
+    );
+
+    expect(
+      screen.getByText(/documents up to 15 MB each/i),
+    ).toBeInTheDocument();
+  });
+
+  it("accepts a 15 MB PDF — a large document is sliced, not refused", async () => {
+    render(
+      <DocumentsUploadSection documents={[]} onDocumentsChange={vi.fn()} />,
+    );
+
+    dropFileObject(pdfOfSize("G38410 Precision Optical EB 061124.pdf", 15 * 1024 * 1024));
+
+    // It goes on to the category prompt, i.e. the size gate let it through.
+    expect(
+      await screen.findByRole("button", { name: /Start uploading 1 file/i }),
+    ).toBeInTheDocument();
+    expect(mocks.toast.error).not.toHaveBeenCalledWith(
+      expect.stringContaining("must be under 15 MB"),
+    );
+  });
+
+  it("refuses a document over 15 MB and names it", async () => {
+    render(
+      <DocumentsUploadSection documents={[]} onDocumentsChange={vi.fn()} />,
+    );
+
+    dropFileObject(pdfOfSize("too-big.pdf", 15 * 1024 * 1024 + 1));
+    // The size gate runs when the batch is confirmed.
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Start uploading 1 file/i }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.toast.error).toHaveBeenCalledWith(
+        "Each document must be under 15 MB: too-big.pdf",
+      ),
+    );
+    // Nothing was staged for review.
+    expect(
+      screen.queryByText(/Review 1 file\s+before adding/i),
+    ).not.toBeInTheDocument();
+  });
+});

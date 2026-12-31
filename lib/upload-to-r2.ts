@@ -2,14 +2,172 @@ import { toR2BrandingKey } from "@/lib/branding-image-url";
 import { verifyR2ObjectReadableViaApp } from "@/lib/r2-read-verify";
 
 /**
- * Largest file that can be relayed through the app server.
+ * Largest file that can be relayed through the app server in ONE request.
  *
  * The platform rejects any serverless request body over ~4.5 MB at the edge (413)
  * before the route runs, so relaying more than this can never succeed — it only
- * re-uploads the bytes to watch them fail. `upload-direct` accepts up to 15 MB, so
- * this is the effective ceiling for the relay path.
+ * re-uploads the bytes to watch them fail.
  */
 const MAX_SERVER_FALLBACK_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Slice size for the chunked upload. Each slice travels in its own same-origin
+ * request, well inside the platform's ~4.5 MB body limit; the server concatenates
+ * them into the real object.
+ */
+const CHUNK_BYTES = 3 * 1024 * 1024;
+
+/**
+ * Files above the single-request limit go up in slices.
+ *
+ * This is the only channel that works for a large document in production: one
+ * request is over the platform's body limit, and a direct PUT to the bucket is
+ * cross-origin and refused by its CORS policy. Without it an 11 MB SPD could not
+ * be stored at all — `uploadFileToR2` failed, the uploader fell back to inline
+ * base64, and the save that followed was refused with 413.
+ *
+ * Returns the storage key, or null when the batch could not be assembled (the
+ * caller then falls through to the presigned path).
+ */
+async function uploadInChunks(
+  file: File,
+  params: {
+    purpose: PresignPurpose;
+    subPath?: string;
+    clientId?: string;
+    fileName: string;
+    contentType: string;
+    slot?: string;
+    category?: string;
+    type?: string;
+  },
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<string | null> {
+  const destination = {
+    purpose: params.purpose,
+    fileName: params.fileName,
+    contentType: params.contentType,
+    ...(params.clientId ? { clientId: params.clientId } : {}),
+    ...(params.subPath ? { subPath: params.subPath } : {}),
+    ...(params.slot ? { slot: params.slot } : {}),
+    ...(params.category ? { category: params.category } : {}),
+    ...(params.type ? { type: params.type } : {}),
+  };
+
+  const initRes = await fetch("/api/r2/upload-chunked", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({
+      action: "init",
+      ...destination,
+      totalBytes: file.size,
+    }),
+  });
+
+  if (initRes.status === 503) {
+    console.warn("[upload-to-r2] R2 not configured, use legacy upload");
+    return null;
+  }
+  if (!initRes.ok) {
+    const err = await initRes.json().catch(() => ({}));
+    throw new Error(
+      (err as { error?: string }).error || `Chunked upload init failed: ${initRes.status}`,
+    );
+  }
+
+  // `init` only authorizes the upload and hands back a scratch id — the final
+  // key is minted (and re-authorized) at `complete`.
+  const { uploadId } = (await initRes.json()) as { uploadId?: string };
+  if (!uploadId) return null;
+
+  const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_BYTES));
+  let uploaded = 0;
+
+  try {
+    for (let index = 0; index < totalChunks; index++) {
+      const start = index * CHUNK_BYTES;
+      const end = Math.min(file.size, start + CHUNK_BYTES);
+      const slice = file.slice(start, end, params.contentType);
+
+      const form = new FormData();
+      form.append("action", "part");
+      form.append("uploadId", uploadId);
+      form.append("index", String(index));
+      form.append("file", slice, `${params.fileName}.part${index}`);
+
+      // A dropped connection on one slice used to lose the whole file. Retry a
+      // slice twice before giving up; a 4xx answer is final and is not retried.
+      let partRes: Response | null = null;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          partRes = await fetch("/api/r2/upload-chunked", {
+            method: "POST",
+            body: form,
+            credentials: "include",
+          });
+          if (partRes.ok || partRes.status < 500) break;
+        } catch (netErr) {
+          if (attempt === 3) throw netErr;
+          partRes = null;
+        }
+        if (attempt < 3) {
+          await new Promise((resolve) => setTimeout(resolve, 500 * attempt));
+        }
+      }
+      if (!partRes || !partRes.ok) {
+        const err = await partRes?.json().catch(() => ({}));
+        throw new Error(
+          (err as { error?: string } | undefined)?.error ||
+            `Upload part ${index + 1}/${totalChunks} failed: ${partRes?.status ?? "network"}`,
+        );
+      }
+
+      uploaded = end;
+      onProgress?.(uploaded, file.size);
+    }
+
+    const completeRes = await fetch("/api/r2/upload-chunked", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({
+        action: "complete",
+        uploadId,
+        totalChunks,
+        ...destination,
+      }),
+    });
+    if (!completeRes.ok) {
+      const err = await completeRes.json().catch(() => ({}));
+      throw new Error(
+        (err as { error?: string }).error ||
+          `Could not assemble the upload: ${completeRes.status}`,
+      );
+    }
+    const completed = (await completeRes.json()) as { key?: string };
+    if (!completed.key) return null;
+
+    if (!(await verifyR2ObjectReadableViaApp(completed.key))) {
+      console.warn(
+        "[upload-to-r2] Chunked upload is not readable, refusing to return it",
+        completed.key,
+      );
+      return null;
+    }
+    return completed.key;
+  } catch (error) {
+    // Drop the slices so an aborted batch leaves nothing behind.
+    await fetch("/api/r2/upload-chunked", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ action: "abort", uploadId, totalChunks }),
+    }).catch(() => undefined);
+    console.error("[upload-to-r2] Chunked upload failed", error);
+    return null;
+  }
+}
 
 /** Server-side (same-origin) upload — no browser→R2 CORS preflight. */
 async function uploadThroughAppServer(
@@ -169,6 +327,35 @@ export async function uploadFileToR2(options: UploadToR2Options): Promise<string
     if (viaServer) return viaServer;
     // Server upload unavailable (e.g. R2 not configured, transient failure) —
     // fall through to the presigned flow below, which returns null on a 503.
+  }
+
+  // Anything larger is sent in slices through the same-origin route, which
+  // assembles it server-side. This is the only channel that works for a big
+  // document in production: a single request is over the platform's body limit,
+  // and a direct PUT to the bucket is refused by its CORS policy.
+  if (file.size > SERVER_UPLOAD_MAX) {
+    try {
+      const chunked = await uploadInChunks(
+        file,
+        {
+          purpose,
+          subPath,
+          clientId,
+          fileName,
+          contentType,
+          slot,
+          category,
+          type,
+        },
+        onProgress,
+      );
+      if (chunked) return chunked;
+    } catch (chunkErr) {
+      console.warn(
+        "[upload-to-r2] Chunked upload failed, trying the presigned PUT",
+        chunkErr,
+      );
+    }
   }
 
   const presignRes = await fetch("/api/r2/presign-upload", {

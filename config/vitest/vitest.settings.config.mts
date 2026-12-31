@@ -24,6 +24,11 @@ const settingsTests = [
   // The R2 image proxy: a plan-scoped branding key whose plan has been deleted is
   // still the organization's own asset (it used to 403 and render "Image unavailable")
   "app/api/r2/object/__tests__/route.test.ts",
+  // Large documents: 3 MB slices over the same-origin relay, assembled server-side
+  // (a single request is refused by the platform above ~4.5 MB and the bucket's
+  // CORS policy blocks a direct PUT)
+  "app/api/r2/upload-chunked/__tests__/route.test.ts",
+  "lib/__tests__/upload-to-r2.test.ts",
 ];
 
 const baseTest = (baseConfig as { test?: Record<string, unknown> }).test ?? {};

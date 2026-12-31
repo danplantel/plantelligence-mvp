@@ -205,6 +205,28 @@ describe("DocumentEditModal", () => {
     expect(screen.queryByText("notes.txt")).not.toBeInTheDocument();
   });
 
+  it("rejects a replacement file past the 15 MB document limit", () => {
+    const { container } = renderModal();
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const huge = new File(["pdf"], "spd-2026.pdf", { type: "application/pdf" });
+    Object.defineProperty(huge, "size", { value: 15 * 1024 * 1024 + 1 });
+
+    fireEvent.change(input, { target: { files: [huge] } });
+
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "spd-2026.pdf is too large — documents must be under 15 MB.",
+    );
+    expect(screen.queryByText("spd-2026.pdf")).not.toBeInTheDocument();
+  });
+
+  it("names the 15 MB limit in the empty picker", () => {
+    renderModal();
+
+    expect(
+      screen.getByText("PDF or Word document, up to 15 MB"),
+    ).toBeInTheDocument();
+  });
+
   it("passes a valid replacement file to onSave", async () => {
     const user = userEvent.setup();
     const { onSave, container } = renderModal();
