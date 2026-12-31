@@ -222,3 +222,25 @@ describe("EditorPanelWrapper — header bar", () => {
     expect(header().className).toContain("py-4");
   });
 });
+
+describe("EditorPanelWrapper — beside the sidebar", () => {
+  const panel = () =>
+    (document.querySelector("[data-lenis-wrapper]") as HTMLElement)
+      .parentElement as HTMLElement;
+
+  it("pins a fixed panel to the caller's left offset so the rail stays visible", () => {
+    renderPanel({ leftOffset: "var(--sidebar-width, 18rem)" });
+
+    // The fixed variant carries `left-0` in its classes; without an inline left
+    // the panel slid straight over the sidebar (z-51 vs the rail's z-50) and the
+    // nav looked like it had disappeared.
+    expect(panel().className).toContain("fixed");
+    expect(panel().style.left).toBe("var(--sidebar-width, 18rem)");
+  });
+
+  it("keeps the overlay default when no offset is given", () => {
+    renderPanel();
+
+    expect(panel().style.left).toBe("");
+  });
+});

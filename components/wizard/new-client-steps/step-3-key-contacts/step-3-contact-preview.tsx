@@ -28,6 +28,7 @@ import {
   WIZARD_HEADER_HEIGHT_CLASS,
   WIZARD_HEADER_HEIGHT_PX,
 } from "@/lib/app-header-height";
+import { usePreviewEditorLayout } from "@/lib/preview-editor-layout";
 import { useContactStyles } from "../sections/hooks/use-contact-styles";
 import { EditorPanelWrapper } from "../sections/components/editor-panel-wrapper";
 import { ContactSectionEditor } from "../sections/components/contact-section-editor";
@@ -503,8 +504,6 @@ export function NewClientStep3d({
   const [isEditorAnimating, setIsEditorAnimating] = useState(false);
   const editorScrollContainerRef = useRef<HTMLDivElement>(null);
 
-  // Sidebar widening — pushes preview content right when editor opens
-  const originalSidebarWidthRef = useRef<string | null>(null);
 
   // Scale state for preview content
   const previewContentRef = useRef<HTMLDivElement>(null);
@@ -538,50 +537,14 @@ export function NewClientStep3d({
     };
   }, []);
 
-  // ── Sidebar widening — pushes preview content right when editor opens ──
-  useEffect(() => {
-    const sidebarWidth = "36rem";
-    const shouldShift = isEditorOpen || isEditorAnimating;
-    if (shouldShift) {
-      if (originalSidebarWidthRef.current === null) {
-        originalSidebarWidthRef.current =
-          document.documentElement.style.getPropertyValue("--sidebar-width");
-      }
-      document.documentElement.style.setProperty(
-        "--sidebar-width",
-        sidebarWidth,
-      );
-    } else {
-      if (originalSidebarWidthRef.current !== null) {
-        if (originalSidebarWidthRef.current) {
-          document.documentElement.style.setProperty(
-            "--sidebar-width",
-            originalSidebarWidthRef.current,
-          );
-        } else {
-          document.documentElement.style.removeProperty("--sidebar-width");
-        }
-        originalSidebarWidthRef.current = null;
-      }
-    }
-
-    // When the component unmounts (navigating to another step), restore the
-    // original sidebar width so the editor panel's widened space doesn't
-    // persist on other wizard steps.
-    return () => {
-      if (originalSidebarWidthRef.current !== null) {
-        if (originalSidebarWidthRef.current) {
-          document.documentElement.style.setProperty(
-            "--sidebar-width",
-            originalSidebarWidthRef.current,
-          );
-        } else {
-          document.documentElement.style.removeProperty("--sidebar-width");
-        }
-        originalSidebarWidthRef.current = null;
-      }
-    };
-  }, [isEditorOpen, isEditorAnimating]);
+  // ── Editor layout: reserve a column BESIDE the sidebar ──
+  // This used to widen `--sidebar-width` to the panel's width, which is a value
+  // only the preview content reads — the panel itself is pinned to `left: 0`, so
+  // it slid straight over the nav and the sidebar appeared to vanish. The shared
+  // Preview contract does the opposite: `--editor-inset` holds the panel's width
+  // for the content to clear, and the sidebar rail-collapses to its icon column
+  // while the panel is open, so the nav stays visible (see `lib/preview-editor-layout`).
+  usePreviewEditorLayout(isEditorOpen || isEditorAnimating);
 
   // ── Measure toolbar height ──
   useEffect(() => {
@@ -1852,8 +1815,10 @@ export function NewClientStep3d({
       <div
         className="fixed top-0 z-[45]"
         style={{
-          left: "var(--sidebar-width, 18rem)",
-          width: "calc(100% - var(--sidebar-width, 18rem))",
+          // Clear the rail AND the editor panel's reserved column.
+          left: "calc(var(--sidebar-width, 18rem) + var(--editor-inset, 0px))",
+          width:
+            "calc(100% - var(--sidebar-width, 18rem) - var(--editor-inset, 0px))",
         }}
       >
         <div style={{ height: HEADER_HEIGHT }} />
@@ -1886,6 +1851,19 @@ export function NewClientStep3d({
         isOpen={isEditorOpen}
         isAnimating={isEditorAnimating}
         editorScrollContainerRef={editorScrollContainerRef}
+        // Sit beside the rail instead of over it — the panel's own `left-0`
+        // class is what painted the sidebar out of sight.
+        leftOffset="var(--sidebar-width, 18rem)"
+        // The dashboard Header drops its title and step title while this panel is
+        // open, so the panel's header carries them instead — the same handover the
+        // Employee Resources panel makes: the step names the surface, the wizard
+        // wears the accent-blue pill (it was the page title in the header).
+        title="Key Contacts"
+        headerBadge={
+          <span className="inline-flex items-center rounded-md bg-accent-blue/10 px-2 py-0.5 text-xs font-semibold text-accent-blue">
+            Create Plan
+          </span>
+        }
         // The wizard's Header carries the stepper and is 72px tall, so the
         // panel's own header is the same height and the two bars line up.
         headerHeightClassName={WIZARD_HEADER_HEIGHT_CLASS}
@@ -1902,8 +1880,11 @@ export function NewClientStep3d({
         className="fixed z-40 flex flex-col"
         style={{
           top: HEADER_HEIGHT + barHeight,
-          left: "var(--sidebar-width, 18rem)",
-          width: "calc(100% - var(--sidebar-width, 18rem))",
+          // Same offsets as the toolbar above, so the two stay aligned while the
+          // panel is open and slide back over the rail's width when it closes.
+          left: "calc(var(--sidebar-width, 18rem) + var(--editor-inset, 0px))",
+          width:
+            "calc(100% - var(--sidebar-width, 18rem) - var(--editor-inset, 0px))",
           height: `calc(100vh - ${totalFixedHeight}px)`,
         }}
       >

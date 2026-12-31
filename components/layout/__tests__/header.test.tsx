@@ -266,6 +266,39 @@ describe("Header", () => {
     );
   });
 
+  it("hands the title and step title over to the Key Contacts edit panel", () => {
+    // Create Plan → Key Contacts: the header prints "Create Plan / Key Contacts",
+    // and the panel's own header carries them while it is open (the panel title
+    // names the surface, the wizard wears the badge).
+    mocks.title = "Create Plan";
+    render(
+      <Header
+        stepper={<div data-testid="stepper">Step 1</div>}
+        stepTitle="Key Contacts"
+      />,
+    );
+
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      "Create Plan",
+    );
+    expect(screen.getByText("Key Contacts")).toBeInTheDocument();
+
+    fireEditorEvent("step3EditorStateChange", true);
+
+    expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+    expect(screen.queryByText("Key Contacts")).not.toBeInTheDocument();
+    // The stepper takes the space the identity left, at the start of the bar.
+    const stepper = screen.getByTestId("stepper");
+    expect(stepper.parentElement?.className).toContain("absolute");
+    expect(stepper.parentElement?.style.left).toContain("--editor-inset");
+
+    fireEditorEvent("step3EditorStateChange", false);
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Create Plan" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Key Contacts")).toBeInTheDocument();
+  });
+
   it("detects a page tab strip portalled into the header", async () => {
     render(<Header />);
 

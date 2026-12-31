@@ -35,10 +35,11 @@ export default function Header({ stepper, stepTitle, fullTitle }: HeaderProps) {
   const { theme, setTheme, resolvedTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
   // When an "Editing Panel" is open (Create Benefits step 5 editor via
-  // step5EditorStateChange, or Create Plan step 2 editor via
-  // step2EditorStateChange), hide the page title / step title so it doesn't
-  // overlap the editor overlay, and center the Stepper over the full header —
-  // matching how the Create Benefits wizard behaves.
+  // step5EditorStateChange, the Create Plan step 2 editor via
+  // step2EditorStateChange, or the Key Contacts preview editor via
+  // step3EditorStateChange), hide the page title / step title — the panel's own
+  // header carries that identity instead — and move the Stepper to the start of
+  // what is left, so the space the title vacated goes to the steps.
   const [editorOpen, setEditorOpen] = useState(false);
   // True once a page portals a TabsList into #header-tabs-portal (e.g. the
   // Edit Plan tabs). Only then does the center of the header reserve the
@@ -78,6 +79,11 @@ export default function Header({ stepper, stepTitle, fullTitle }: HeaderProps) {
       "step2EditorStateChange" as any,
       handleEditorStateChange,
     );
+    // Create Plan → Key Contacts → the contact card preview's Edit Panel.
+    window.addEventListener(
+      "step3EditorStateChange" as any,
+      handleEditorStateChange,
+    );
     return () => {
       window.removeEventListener(
         "step5EditorStateChange" as any,
@@ -85,6 +91,10 @@ export default function Header({ stepper, stepTitle, fullTitle }: HeaderProps) {
       );
       window.removeEventListener(
         "step2EditorStateChange" as any,
+        handleEditorStateChange,
+      );
+      window.removeEventListener(
+        "step3EditorStateChange" as any,
         handleEditorStateChange,
       );
     };
