@@ -172,6 +172,37 @@ describe("Header", () => {
     expect(subtitle.className).toContain("whitespace-nowrap");
   });
 
+  it("keeps the wizard's title column wide enough for the full title and subtitle", () => {
+    // Create Benefits prints "Create Benefits / <Company> - <Category>"; in an
+    // equal 1fr column that clipped, so the title side is sized to its content.
+    mocks.title = "Create Benefits";
+    mocks.subtitle = "Acme International Holdings and Benefits Group - Retirement";
+
+    render(
+      <Header stepper={<div data-testid="stepper">Step 1</div>} fullTitle />,
+    );
+
+    expect(screen.getByRole("navigation").className).toContain(
+      "grid-cols-[minmax(max-content,1fr)_auto_minmax(0,1fr)]",
+    );
+    expect(screen.getByRole("heading", { level: 1 }).className).not.toContain(
+      "truncate",
+    );
+    expect(
+      screen.getByText(
+        "Acme International Holdings and Benefits Group - Retirement",
+      ).className,
+    ).not.toContain("truncate");
+  });
+
+  it("keeps the wizard's equal grid when the full title is not asked for", () => {
+    render(<Header stepper={<div data-testid="stepper">Step 1</div>} />);
+
+    expect(screen.getByRole("navigation").className).toContain(
+      "grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]",
+    );
+  });
+
   it("keeps a title with no company separator intact", () => {
     mocks.title = "Dashboard";
 

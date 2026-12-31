@@ -83,6 +83,11 @@ export function NewLayoutClient({
   const isEmployeeResourcesPreview = /^\/employee-resources\/[^/]+$/.test(
     pathname,
   );
+  // Edit Benefit prints the plan and the benefit category as the subtitle
+  // ("Edit Benefit / Acme Holdings - Retirement"), and those names are long: the
+  // tab strip scrolls inside its own column, so the identity takes the room it
+  // needs and shows the whole value instead of ending in "…".
+  const isEditBenefitPage = pathname.startsWith("/edit-benefit/");
 
   // The benefits wizard does not append a step title next to the page title —
   // the header reads "Create Benefits / <Company Name>" (the company name is set
@@ -126,7 +131,11 @@ export function NewLayoutClient({
             <Header
               stepper={stepperElement}
               stepTitle={stepTitle}
-              fullTitle={isEmployeeResourcesPreview}
+              // Create Benefits prints the same long plan + category subtitle, so
+              // it asks for the full title too.
+              fullTitle={
+                isEmployeeResourcesPreview || isEditBenefitPage || isBenefitsPage
+              }
             />
             <div className="flex bg-background">
               <Sidebar />

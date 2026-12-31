@@ -193,16 +193,16 @@ describe("NewLayoutClient", () => {
     expect(screen.queryByTestId("stepper")).not.toBeInTheDocument();
   });
 
-  it("asks the Header for the full title only on the Employee Resources preview", () => {
-    // The admin page's Title/Subtitle show at their full width (no fixed
-    // column, no ellipsis) while the Edit Panel is closed.
+  it("asks the Header for the full title on the pages whose subtitle is a long plan name", () => {
+    // The Employee Resources admin page's Title/Subtitle show at their full
+    // width (no fixed column, no ellipsis) while the Edit Panel is closed…
     const view = renderLayout("/employee-resources/plan-1");
     expect(screen.getByTestId("header")).toHaveAttribute(
       "data-full-title",
       "true",
     );
 
-    // The plans list at /employee-resources is a different page.
+    // …the plans list at /employee-resources is a different page.
     view.show("/employee-resources");
     expect(screen.getByTestId("header")).toHaveAttribute(
       "data-full-title",
@@ -213,6 +213,21 @@ describe("NewLayoutClient", () => {
     expect(screen.getByTestId("header")).toHaveAttribute(
       "data-full-title",
       "false",
+    );
+
+    // Edit Benefit prints "Edit Benefit / <Company> - <Category>" — long enough
+    // that the fixed title column ended BOTH parts in "…".
+    view.show("/edit-benefit/plan-1/retirement");
+    expect(screen.getByTestId("header")).toHaveAttribute(
+      "data-full-title",
+      "true",
+    );
+
+    // Create Benefits prints the same plan + category subtitle.
+    view.show("/new-benefits");
+    expect(screen.getByTestId("header")).toHaveAttribute(
+      "data-full-title",
+      "true",
     );
   });
 

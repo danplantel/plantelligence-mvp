@@ -173,7 +173,12 @@ export default function Header({ stepper, stepTitle, fullTitle }: HeaderProps) {
           // different widths, which is what pushed it off-centre on /new-client.
           // Everything else (tab pages, plain pages) stays a flex row.
           stepper && !stepperFloats
-            ? "grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center"
+            ? fullTitle
+              ? // `fullTitle` (Create Benefits) prints a long plan + category
+                // subtitle whole: `max-content` keeps the title column wide enough
+                // for it instead of clipping in an equal 1fr share.
+                "grid grid-cols-[minmax(max-content,1fr)_auto_minmax(0,1fr)] items-center"
+              : "grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center"
             : "flex items-center",
           // Shared with the Editing Panel's own header so the two bars line up.
           stepper ? WIZARD_HEADER_HEIGHT_CLASS : APP_HEADER_HEIGHT_CLASS,
