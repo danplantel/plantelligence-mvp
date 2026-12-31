@@ -65,6 +65,7 @@ vi.mock("@/components/wizard/steps/sections/disclosure-footer-editor", () => ({
       <span data-testid="company">{props.companyName}</span>
       <span data-testid="preview-label">{props.previewLabel}</span>
       <span data-testid="brand">{props.primaryColor}</span>
+      <span data-testid="brand-secondary">{props.secondaryColor}</span>
       <span data-testid="footer-bg-mode">{props.footerBgMode}</span>
       <span data-testid="footer-bg-custom">{props.footerBgCustomColor}</span>
       <button
@@ -282,6 +283,53 @@ describe("BenefitsStep5", () => {
       expect(screen.getByTestId("default-text").textContent).toContain(
         "separate and unaffiliated entities",
       );
+    });
+  });
+
+  describe("brand colours after a refresh", () => {
+    it("paints the disclosure with the plan's colours when the store has no plan row", async () => {
+      // A refresh strips `selectedPlan` from the persisted wizard store and resumes on
+      // Step 5, so Step 1 is never mounted to put the plan row back. The disclosure has
+      // to read it itself instead of waiting 5–10s on the default navy/grey.
+      mocks.reset({ planId: "plan-1", benefitCategory: "Retirement" }, {});
+      mocks.fetchClientOnce.mockResolvedValue({
+        brandColor: "#123456",
+        secondaryColor: "#654321",
+      });
+
+      renderStep();
+      await waitForEditor();
+
+      await waitFor(() =>
+        expect(screen.getByTestId("brand")).toHaveTextContent("#123456"),
+      );
+      expect(screen.getByTestId("brand-secondary")).toHaveTextContent("#654321");
+      expect(mocks.fetchClientOnce).toHaveBeenCalledWith("plan-1");
+    });
+
+    it("prefers the picker copy's colours when Step 1 already loaded the plan", async () => {
+      // The store's row is authoritative in the normal Step 1 -> Step 5 flow, so a row
+      // the API returns afterwards cannot repaint an editor the advisor is looking at.
+      mocks.fetchClientOnce.mockResolvedValue({
+        brandColor: "#123456",
+        secondaryColor: "#654321",
+      });
+      renderStep();
+      await waitForEditor();
+
+      expect(screen.getByTestId("brand")).toHaveTextContent("#111111");
+      expect(screen.getByTestId("brand-secondary")).toHaveTextContent("#222222");
+    });
+
+    it("falls back to the default palette when the row cannot be read", async () => {
+      mocks.reset({ planId: "plan-1", benefitCategory: "Retirement" }, {});
+      mocks.fetchClientOnce.mockRejectedValue(new Error("offline"));
+
+      renderStep();
+      await waitForEditor();
+
+      expect(screen.getByTestId("brand")).toHaveTextContent("#1F3A60");
+      expect(screen.getByTestId("brand-secondary")).toHaveTextContent("#6B7280");
     });
   });
 

@@ -332,6 +332,47 @@ export function BenefitsStep5() {
 
   // Resolve organisation & company name from the selected plan
   const selectedPlan = stepData.step1?.selectedPlan;
+
+  // ── The plan row after a page refresh ──
+  // `selectedPlan` is stripped when the wizard store is persisted (see the wizard's
+  // `partialize`), so a reload that RESUMES on Step 5 has no plan row at all — Step 1 is
+  // not mounted, so nothing re-loads it. The brand colours below then fell back to the
+  // default navy/grey and only snapped to the company's colours once something else
+  // re-wrote the picker copy (5–10s later). Read the row here, the same way Step 2 does.
+  // It is keyed to the plan it came from rather than cleared before the request, so a
+  // plan switch can never paint the previous plan's colours.
+  const [fetchedPlan, setFetchedPlan] = useState<{ planId: string; data: any } | null>(
+    null,
+  );
+  const planDetails: any =
+    selectedPlan ??
+    (fetchedPlan && fetchedPlan.planId === planId ? fetchedPlan.data : null);
+
+  useEffect(() => {
+    if (!planId) return;
+    // Step 1 already loaded this plan — nothing to fetch.
+    if (selectedPlan) return;
+    // This plan's row is already in hand.
+    if (fetchedPlan?.planId === planId) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        // Shared single-flight cache (lib/fetch-client): Step 1 normally already read this
+        // row, and the disclaimer seed below reads it too, so the reload path coalesces
+        // onto one request instead of issuing a duplicate GET /api/clients/<id>.
+        const data = await fetchClientOnce(planId);
+        if (cancelled || !data) return;
+        setFetchedPlan({ planId, data });
+      } catch {
+        /* keep the defaults the store provides */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [planId, selectedPlan, fetchedPlan?.planId]);
+
   // Only use the plan's explicit organization name — do NOT fall back to
   // companyName, otherwise [Organization Name] and [Company Name] both
   // resolve to the same value. The user's profile organizationName (from
@@ -812,19 +853,21 @@ export function BenefitsStep5() {
   const handleDisclaimerModeChange = (mode: DisclosureEditorMode) =>
     setCustomModeChosen(mode === "custom");
 
-  // ── Brand colours from the selected plan ──
+  // ── Brand colours from the plan row ──
+  // `planDetails` is the store's picker copy when the wizard has it, otherwise the row
+  // this component fetched after a refresh — so the Disclosure preview never waits on
+  // another step to learn the company's colours.
   const brandColor =
-    (selectedPlan as any)?.brandColor ||
-    (selectedPlan as any)?.primaryColor ||
+    planDetails?.brandColor ||
+    planDetails?.primaryColor ||
     "#1F3A60";
-  const secondaryColor =
-    (selectedPlan as any)?.secondaryColor || "#6B7280";
+  const secondaryColor = planDetails?.secondaryColor || "#6B7280";
 
   // ── Footer background colour (persisted alongside disclaimers) ──
   // The preference is plan-wide — it paints the footer on EVERY portal page — so it
   // is read with the shared helper instead of a local copy of the rule.
   const storedFooterBg =
-    parseFooterBackgroundPreference((selectedPlan as any)?.disclaimers) ?? {};
+    parseFooterBackgroundPreference(planDetails?.disclaimers) ?? {};
   const [footerBgMode, setFooterBgMode] = useState<"primary" | "secondary" | "custom">(
     (storedFooterBg.mode as "primary" | "secondary" | "custom") || "primary",
   );
