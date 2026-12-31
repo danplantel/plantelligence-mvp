@@ -1,6 +1,6 @@
 import React from "react";
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BenefitsStep4 } from "@/components/wizard/benefits-steps/step-4";
@@ -419,6 +419,49 @@ describe("BenefitsStep4", () => {
           ],
         }),
       );
+    });
+
+    it("shows the plan's document limit, with every benefit's count", async () => {
+      mocks.reset(
+        {
+          planId: "plan-1",
+          benefitCategory: "Retirement",
+          selectedPlan: {
+            name: "Acme Corp",
+            // The plan's own Custom benefit — the strip's last row wears this name
+            // instead of "Other Benefits", exactly as on the Documents page.
+            employeePortalPreview: {
+              benefits: [
+                { category: "Company / Plan Sponsor", title: "Mindfulness and Me" },
+              ],
+            },
+          },
+        },
+        [],
+      );
+      mocks.fetchPlanDocuments.mockResolvedValue([
+        retirementDoc,
+        { ...retirementDoc, id: "retirement-2", title: "Fee Disclosure" },
+        healthDoc,
+      ]);
+      renderStep();
+
+      const strip = await screen.findByTestId("document-capacity-strip");
+      expect(strip).toHaveTextContent(
+        "Document limit: 9 per benefit, per language",
+      );
+      // Plan-wide: this step edits Retirement, and Group Health is reported too.
+      await waitFor(() =>
+        expect(
+          within(strip).getByTestId("document-capacity-Retirement-EN"),
+        ).toHaveTextContent("EN 2/9"),
+      );
+      expect(
+        within(strip).getByTestId("document-capacity-Group Health-EN"),
+      ).toHaveTextContent("EN 1/9");
+      expect(
+        within(strip).getByTestId("document-capacity-Mindfulness and Me-EN"),
+      ).toHaveTextContent("EN 0/9");
     });
 
     it("counts this benefit's documents on the List tab", async () => {

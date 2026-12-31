@@ -18,6 +18,9 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Check, ChevronRight } from "lucide-react";
 import { DocumentListTab } from "@/components/pages/documents/tabs/document-list-tab";
+import { DocumentCapacityStrip } from "@/components/pages/documents/components/document-capacity-strip";
+import { documentCapacityBenefits } from "@/lib/documents/document-capacity";
+import { customBenefitTitleFromHubs } from "@/lib/benefit-custom-name";
 import { BenefitDocumentSection, RetirementDocumentItem } from "@/components/pages/client-portal/sections/benefit-document-section";
 import { deleteFromR2 } from "@/lib/upload-to-r2";
 import type {
@@ -180,6 +183,25 @@ export function BenefitsStep4() {
             setPreviewLanguage(availableLanguages[0]);
         }
     }, [availableLanguages, previewLanguage]);
+
+    /**
+     * The plan's document cap, on the same terms as the Documents page.
+     *
+     * Counts EVERY plan document, not just this benefit's: the cap is per plan ×
+     * benefit × language, and the strip has to be able to say "Group Health is full"
+     * while the advisor is uploading Retirement files. The last row wears the Custom
+     * benefit's own name when the plan has one, read from the plan's hub rows — the
+     * same name the Documents page gets from the API.
+     */
+    const capacityBenefits = useMemo(
+        () =>
+            documentCapacityBenefits(
+                customBenefitTitleFromHubs(
+                    (step1Data?.selectedPlan as any)?.employeePortalPreview?.benefits,
+                ),
+            ),
+        [step1Data?.selectedPlan],
+    );
 
     // When creating a benefit for a specific category, only show documents for that category
     const benefitCategory = step1Data?.benefitCategory;
@@ -522,6 +544,14 @@ export function BenefitsStep4() {
                     </TabsTrigger>
                     <TabsTrigger value="preview">Preview</TabsTrigger>
                 </TabsList>
+
+                {/* Where this plan stands against the 9-per-benefit, per-language cap —
+                    the same strip the Documents page shows, on every tab here. */}
+                <DocumentCapacityStrip
+                    documents={documents}
+                    benefits={capacityBenefits}
+                    className="mt-4"
+                />
 
                 <TabsContent value="list" className="mt-6">
                     <DismissibleAlert

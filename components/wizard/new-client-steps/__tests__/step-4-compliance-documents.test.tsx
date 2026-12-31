@@ -1,6 +1,6 @@
 import React from "react";
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -260,6 +260,37 @@ describe("NewClientStep4", () => {
     );
     expect(mocks.fetch).not.toHaveBeenCalled();
     expect(screen.getByTestId("uploader-count")).toHaveTextContent("0");
+  });
+
+  it("shows where the plan stands against the 9-per-benefit document limit", () => {
+    mocks.resetState({
+      stepData: {
+        complianceDocuments: {
+          retirementPlanDocuments: [
+            storedDoc({ id: "doc-1", language: "EN" }),
+            storedDoc({ id: "doc-2", language: "EN" }),
+            storedDoc({ id: "doc-3", language: "ES" }),
+          ],
+        },
+      },
+    });
+    render(<NewClientStep4 />);
+
+    const strip = screen.getByTestId("document-capacity-strip");
+    expect(strip).toHaveTextContent(
+      "Document limit: 9 per benefit, per language",
+    );
+    // Every benefit is accounted for, not just the one being uploaded — an
+    // uncategorised row is filed under Other Benefits, as the API files it.
+    expect(
+      within(strip).getByTestId("document-capacity-Other Benefits-EN"),
+    ).toHaveTextContent("EN 2/9");
+    expect(
+      within(strip).getByTestId("document-capacity-Other Benefits-ES"),
+    ).toHaveTextContent("ES 1/9");
+    expect(
+      within(strip).getByTestId("document-capacity-Retirement-EN"),
+    ).toHaveTextContent("EN 0/9");
   });
 
   it("renders the list without its own card chrome", () => {

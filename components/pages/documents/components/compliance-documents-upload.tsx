@@ -15,6 +15,10 @@ import {
   guessLanguageFromDocument,
 } from "@/lib/compliance-document-utils";
 import { persistNewDocumentsToApi } from "@/lib/benefits-document-persist";
+import {
+  describeDocumentCapacityViolation,
+  findDocumentCapacityViolations,
+} from "@/lib/documents/document-capacity";
 import { Document, BenefitsCategory } from "@/types/new-client-wizard";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -558,6 +562,26 @@ export function ComplianceDocumentsUpload({
       );
     });
     if (tempDocs.length === 0 || isPersistingRef.current) return;
+
+    // The document cap is a hard nine per benefit per language, and the API refuses
+    // anything over it with a 409. Check it HERE first — with the same rules (and the
+    // same sentence) the Documents page's own uploader uses — so the advisor reads
+    // which benefit is full instead of a generic "couldn't save". Nothing is marked as
+    // persisted on this path, so removing a row and retrying saves the rest.
+    const capacityViolations = findDocumentCapacityViolations(
+      docs.filter((d) => !isTempDocumentId(d.id)) as any,
+      tempDocs as any,
+    );
+    if (capacityViolations.length > 0) {
+      toast.error("Document limit reached", {
+        id: SAVE_STATUS_TOAST_ID,
+        description: describeDocumentCapacityViolation(
+          capacityViolations[0],
+        ),
+        duration: Infinity,
+      });
+      return;
+    }
 
     // Mark these storage keys as persisted BEFORE the async call,
     // so re-entrant effect runs skip them.

@@ -24,6 +24,7 @@ import type {
 } from "@/components/pages/documents/types";
 import { RetirementDocumentItem } from "@/components/pages/client-portal/sections/benefit-document-section";
 import { DocumentPreviewModal } from "@/components/pages/documents/components/document-preview-modal";
+import { DocumentCapacityStrip } from "@/components/pages/documents/components/document-capacity-strip";
 import { AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { DismissibleAlert } from "@/components/ui/dismissible-alert";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -746,6 +747,10 @@ export function NewClientStep4({
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
+      {/* Where this plan stands against the 9-per-benefit, per-language cap — the
+          same strip the Documents page shows, so the limit is visible here too and
+          not discovered on the tenth upload. */}
+      <DocumentCapacityStrip documents={retirementPlanDocuments} />
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="upload">Upload</TabsTrigger>

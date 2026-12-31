@@ -9,6 +9,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { TabCount } from "@/components/ui/tab-count";
 import { DocumentPreviewTab } from "@/components/pages/documents/tabs/document-preview-tab";
 import { DocumentListTab } from "@/components/pages/documents/tabs/document-list-tab";
+import { DocumentCapacityStrip } from "@/components/pages/documents/components/document-capacity-strip";
 import type {
   Document as DocumentsModuleDocument,
   SortColumn,
@@ -541,6 +542,14 @@ export function BenefitsDocumentsSection({
 
   return (
     <>
+      {/* Where this plan stands against the 9-per-benefit, per-language cap — the
+          same strip the Documents page shows. Counts the WHOLE plan's documents, not
+          just this benefit's, because the cap is per benefit and the strip must be
+          able to name a bucket that is full while another one still has room. */}
+      <DocumentCapacityStrip
+        documents={documents}
+        className="mb-4"
+      />
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="upload">Upload</TabsTrigger>

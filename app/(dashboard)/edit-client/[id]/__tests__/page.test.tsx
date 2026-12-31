@@ -605,6 +605,32 @@ describe("EditClientPage header, title and tabs", () => {
     );
   });
 
+  it("shows the 9-per-benefit document limit on its Documents tab", async () => {
+    mocks.editClient.documentsData = {
+      spdFile: null,
+      retirementPlanDocuments: [
+        { id: "doc-1", name: "SPD 2026", type: "spd", language: "EN" },
+        { id: "doc-2", name: "Fee Disclosure", type: "other", language: "EN" },
+      ],
+      otherDocuments: [],
+      recordkeeper: "",
+    };
+    window.history.replaceState({}, "", "/edit-client/plan-1?tab=documents");
+    renderPage();
+
+    const strip = await screen.findByTestId("document-capacity-strip");
+    expect(strip).toHaveTextContent(
+      "Document limit: 9 per benefit, per language",
+    );
+    // The SPD counts against Retirement — the bucket the API files it in.
+    expect(
+      within(strip).getByTestId("document-capacity-Retirement-EN"),
+    ).toHaveTextContent("EN 1/9");
+    expect(
+      within(strip).getByTestId("document-capacity-Other Benefits-EN"),
+    ).toHaveTextContent("EN 1/9");
+  });
+
   it("publishes the plan comment surface", () => {
     renderPage();
 

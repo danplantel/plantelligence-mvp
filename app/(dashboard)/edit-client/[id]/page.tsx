@@ -120,6 +120,7 @@ import { BrandImagesSection } from "@/components/wizard/new-client-steps/section
 import { ComplianceDocumentsUpload } from "@/components/pages/documents/components/compliance-documents-upload";
 import { DocumentPreviewTab } from "@/components/pages/documents/tabs/document-preview-tab";
 import { DocumentListTab } from "@/components/pages/documents/tabs/document-list-tab";
+import { DocumentCapacityStrip } from "@/components/pages/documents/components/document-capacity-strip";
 import { DocumentPreviewModal } from "@/components/pages/documents/components/document-preview-modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -2998,6 +2999,10 @@ function EditComplianceDocumentsSection({
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
+      {/* Where this plan stands against the 9-per-benefit, per-language cap — the
+          same strip the Documents page and Create Client's Step 4 show, so the limit
+          is visible here too and not discovered on the tenth upload. */}
+      <DocumentCapacityStrip documents={retirementPlanDocuments} />
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="upload">Upload</TabsTrigger>
