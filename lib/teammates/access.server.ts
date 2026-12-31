@@ -807,9 +807,26 @@ export async function resolveObjectAccess({
       permission: permissionForR2Folder(folder),
       level,
     });
-    return result.allowed
-      ? { allowed: true }
-      : { allowed: false, reason: result.reason };
+    if (result.allowed) return { allowed: true };
+
+    // A plan-scoped key whose plan NO LONGER EXISTS is still the organization's own
+    // asset, so fall through to the org-level checks below instead of refusing.
+    //
+    // Company logos are adopted from a plan at creation time — the New Client logo an
+    // advisor picked, and every Company / Plan Sponsor contact seeded from it — and an
+    // uploaded logo's key carries the plan it was first uploaded under. Delete that
+    // plan and the copies still point at `org/{advisorId}/plans/{gone}/branding/logo/…`,
+    // which resolved to `plan_not_found` and 403'd on every read. `BrandingImage` then
+    // printed "Image unavailable" on each Company / Plan Sponsor card that carried such
+    // a logo — My Benefits Team, the hubs' "Have Questions?" band, and the dashboard's
+    // own contact and benefit previews — while the same bytes loaded fine anywhere else.
+    //
+    // ONLY that case falls through. A live plan the caller is not assigned to, or a
+    // category they do not hold, keeps its refusal: softening those would hand a
+    // collaborator a file outside their assignment.
+    if (result.reason !== "plan_not_found") {
+      return { allowed: false, reason: result.reason };
+    }
   }
 
   // Legacy / org-level key: the segment is the legacy owner id.

@@ -21,6 +21,9 @@ const settingsTests = [
   // advisor's own background only when nothing still points at it
   "lib/__tests__/branding-rehome.test.ts",
   "app/api/r2/release/__tests__/route.test.ts",
+  // The R2 image proxy: a plan-scoped branding key whose plan has been deleted is
+  // still the organization's own asset (it used to 403 and render "Image unavailable")
+  "app/api/r2/object/__tests__/route.test.ts",
 ];
 
 const baseTest = (baseConfig as { test?: Record<string, unknown> }).test ?? {};
