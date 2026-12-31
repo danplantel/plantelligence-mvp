@@ -17,6 +17,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ContactCtaPicker } from "@/components/ui/contact-cta-picker";
 import { ContactEmailConflictHint } from "@/components/ui/contact-email-conflict-notice";
 import { ContactFormFields } from "@/components/ui/contact-form-fields";
+import { ContactFormTopicBuilder } from "@/components/ui/contact-form-topic-builder";
 import { ChipTypeahead } from "@/components/ui/chip-typeahead";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -28,6 +29,13 @@ import {
   designationLabel,
   getDesignationOptions,
 } from "@/config/onboarding/designations";
+import { buildContactFormHref } from "@/lib/contact-form-link";
+import {
+  getActiveContactFormTopicLabels,
+  normalizeContactTopicCategory,
+  resolveContactFormTopics,
+} from "@/lib/contact-form-topics";
+import type { ContactFormTopic } from "@/lib/contact-form-topics";
 import { toContactCtaOptions, toStoredCtaTypes } from "@/lib/contact-cta";
 import { cn } from "@/lib/utils";
 import type { KeyContact } from "@/types/new-client-wizard";
@@ -111,6 +119,16 @@ export interface KeyContactsEditorProps {
    */
   focusContactId?: string | number | null;
   focusContactNonce?: number;
+  /**
+   * The advisor's own name for the plan's Custom benefit.
+   *
+   * The Company / Plan Sponsor topic list names that benefit, so the "Custom
+   * Benefits" placeholder is *displayed* with this title (the stored label keeps
+   * the placeholder, so it keeps tracking the benefit if it is renamed). A host
+   * that cannot know it — a brand-new plan has no benefit row yet — simply omits
+   * it and the list keeps the generic wording.
+   */
+  customBenefitTitle?: string | null;
 }
 
 /**
@@ -134,6 +152,7 @@ export const KeyContactsEditor = memo(function KeyContactsEditor({
   sectionNumber,
   focusContactId = null,
   focusContactNonce,
+  customBenefitTitle = null,
 }: KeyContactsEditorProps) {
   // Which contact's card is open. Only one at a time, as the wizard has it.
   const [expandedContactId, setExpandedContactId] = useState<
@@ -221,6 +240,30 @@ export const KeyContactsEditor = memo(function KeyContactsEditor({
   );
 
   /**
+   * The Plantelligence `/contact` link for a contact, carrying the topic choices
+   * the advisor activated.
+   *
+   * The Contact Form CTA opens this URL, so the field belongs to the CTA rather
+   * than to a typed-in box: it is rebuilt whenever the CTA or its topics change —
+   * with the same helper the contact form's slide and the edit dialogs use, so
+   * every surface builds the same link.
+   */
+  const contactFormLink = useCallback(
+    (contact: KeyContact, topics: ContactFormTopic[]) =>
+      buildContactFormHref(
+        contact.email || "",
+        contact.companyName || "",
+        contact.name || "",
+        contact.headshot || "",
+        contact.companyLogo || "",
+        contact.title || "",
+        getActiveContactFormTopicLabels(topics, { customBenefitTitle }),
+        resolveCategory(contact),
+      ),
+    [customBenefitTitle],
+  );
+
+  /**
    * Make one contact the primary for its category.
    *
    * The flag is per category, so promoting one demotes whichever contact led that
@@ -301,6 +344,16 @@ export const KeyContactsEditor = memo(function KeyContactsEditor({
             // contact still shows the button it always had.
             const ctaTypes = toContactCtaOptions(contact);
             const hasCtaEnabled = !!(contact as any).enableContactButton;
+            // The participant-facing "Topic of Interest" choices. The list is
+            // stored on the contact, with the category's suggestions standing in
+            // until the advisor shapes it — the same resolution the contact form
+            // and the /contact page apply, so all three agree.
+            const contactTopicCategory =
+              normalizeContactTopicCategory(category) ?? category;
+            const contactFormTopics = resolveContactFormTopics(
+              contactTopicCategory,
+              (contact as any).contactFormTopics,
+            );
 
             return (
               // ONE border, square-edged. `<Card>` would draw its own rounded
@@ -732,6 +785,17 @@ export const KeyContactsEditor = memo(function KeyContactsEditor({
                                   displayScheduleAppointment:
                                     stored.includes("calendar"),
                                   displayUrl: stored.includes("url"),
+                                  // Turning the contact form on mints the URL it
+                                  // opens, so the button renders without a trip
+                                  // to another editor.
+                                  ...(next.includes("contact")
+                                    ? {
+                                        websiteUrl: contactFormLink(
+                                          contact,
+                                          contactFormTopics,
+                                        ),
+                                      }
+                                    : {}),
                                 });
                               }}
                             />
@@ -758,21 +822,23 @@ export const KeyContactsEditor = memo(function KeyContactsEditor({
                           )}
 
                           {ctaTypes.includes("contact") && (
-                            <div className="space-y-1">
-                              <Label className="text-xs font-medium">
-                                Contact Form URL
-                              </Label>
-                              <Input
-                                value={(contact as any).websiteUrl || ""}
-                                onChange={(
-                                  e: React.ChangeEvent<HTMLInputElement>,
-                                ) =>
+                            <div className="border-t border-gray-100 dark:border-gray-700 pt-3 mt-1">
+                              {/* The very builder the contact form renders:
+                                  the category's suggestions are pre-loaded and
+                                  the advisor decides which ones participants
+                                  actually see. */}
+                              <ContactFormTopicBuilder
+                                category={contactTopicCategory}
+                                customBenefitTitle={customBenefitTitle}
+                                topics={contactFormTopics}
+                                onChange={(topics) =>
                                   patchContact(contact.id, {
-                                    websiteUrl: e.target.value,
+                                    contactFormTopics: topics,
+                                    // The link carries the active choices, so it
+                                    // is rebuilt with them.
+                                    websiteUrl: contactFormLink(contact, topics),
                                   })
                                 }
-                                placeholder="https://forms.company.com/..."
-                                className="h-9 text-sm"
                               />
                             </div>
                           )}

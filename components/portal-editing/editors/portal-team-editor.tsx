@@ -10,6 +10,7 @@ import { usePortalDirtyReport } from "@/components/portal-editing/portal-draft-b
 import { usePortalEditing } from "@/components/portal-editing/portal-editing-provider";
 import { SectionHeader } from "@/components/wizard/new-client-steps/sections/components/editor-panel-wrapper";
 import { useClientPortal } from "@/contexts/client-portal-context";
+import { customBenefitTitleFromHubs } from "@/lib/benefit-custom-name";
 import {
   contactIdFromAnchor,
   PORTAL_SECTION_IDS,
@@ -98,6 +99,16 @@ export function PortalTeamEditor() {
    * scroll and the accordion cannot address different things.
    */
   const focusContactId = contactIdFromAnchor(focusRequest?.id);
+
+  /**
+   * The advisor's own name for the plan's Custom benefit.
+   *
+   * The Company / Plan Sponsor topic list names that benefit, so its topic wears
+   * this title here exactly as it does on the participant's /contact page.
+   */
+  const customBenefitTitle = customBenefitTitleFromHubs(
+    (clientData as any)?.benefitHubs,
+  );
 
   const [blob, setBlob] = useState<KeyContactsBlob>(() =>
     normalizeBlob(clientData?.keyContacts),
@@ -305,6 +316,7 @@ export function PortalTeamEditor() {
           onPatch={patchContact}
           onSaveContact={saveContact}
           onDeleteContact={deleteContact}
+          customBenefitTitle={customBenefitTitle}
           // Opened by a card's own edit button; `nonce` re-opens the same row.
           focusContactId={focusContactId}
           focusContactNonce={focusRequest?.nonce}

@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useCallback } from "react";
+import useSWR from "swr";
 import { toast } from "sonner";
 
 import { KeyContactsEditor } from "@/components/contacts/key-contacts-editor";
@@ -36,8 +37,33 @@ export const ContactSectionEditor = memo(function ContactSectionEditor({
   // in this file.
   useContactStyles();
 
-  const { stepData, saveStepDataLocally, saveStepDataToServer, saveAsDraft } =
-    useNewClientWizardStore();
+  const {
+    stepData,
+    saveStepDataLocally,
+    saveStepDataToServer,
+    saveAsDraft,
+    draftClientId,
+  } = useNewClientWizardStore();
+
+  /**
+   * The plan's *custom* benefit title.
+   *
+   * The Company / Plan Sponsor topic list names that benefit, so its topic is
+   * shown with the benefit's own wording. It is only knowable when this wizard
+   * is already working on a plan — the same request the contact form's own slide
+   * makes — so a brand-new plan keeps the generic "Custom Benefits" label.
+   */
+  const { data: customBenefitResponse } = useSWR(
+    draftClientId
+      ? `/api/clients/${draftClientId}/benefits/${encodeURIComponent(
+          "Company / Plan Sponsor",
+        )}`
+      : null,
+    (url: string) => fetch(url).then((r) => r.json()),
+    { revalidateOnFocus: false },
+  );
+  const customBenefitTitle: string =
+    customBenefitResponse?.benefit?.title ?? "";
 
   const keyContactsData = (stepData.keyContacts as KeyContactsBlob) || {
     contacts: [],
@@ -123,6 +149,7 @@ export const ContactSectionEditor = memo(function ContactSectionEditor({
       onSaveContact={handleSaveContact}
       onDeleteContact={handleDeleteContact}
       errorFields={errorFields}
+      customBenefitTitle={customBenefitTitle}
     />
   );
 });
