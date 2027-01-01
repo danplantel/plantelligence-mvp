@@ -558,6 +558,44 @@ const PORTAL_PREVIEW_WIDTH = 1280;
 
 
 /**
+ * Where an In-Person (or Online & In-Person) meeting is, as ONE line.
+ *
+ * A meeting's place is four columns and only the street is required: the dialog asks
+ * for the address, and the city / state / zip ride along from the address autocomplete
+ * when the advisor picks a suggestion. A location typed by hand — or saved before the
+ * autocomplete filled them — therefore has an `address` with an empty `city` and
+ * `state`, and rendering `${city}, ${state}` unconditionally printed a bare ", " on
+ * the card with the street nowhere in sight.
+ *
+ * Composed from whatever exists instead: the city/state pair first (it is the shorter,
+ * more readable line, and what the card has always shown), then the street address,
+ * and an empty string when the meeting has no place at all — which is what the card
+ * reads as "TBA".
+ */
+function meetingLocationLine(
+  meeting: Pick<Meeting, "address" | "city" | "state">,
+): string {
+  const region = [meeting.city, meeting.state]
+    .map((part) => (part ?? "").trim())
+    .filter(Boolean)
+    .join(", ");
+  if (region) return region;
+  return (meeting.address ?? "").trim();
+}
+
+/** The card's Location value: the composed line, or "TBA" when there is none. */
+function MeetingLocationLine({ meeting }: { meeting: Meeting }) {
+  const location = meetingLocationLine(meeting);
+  return location ? (
+    <p className="truncate" title={location}>
+      {location}
+    </p>
+  ) : (
+    <p className="font-normal text-muted-foreground">TBA</p>
+  );
+}
+
+/**
  * One labelled fact on a meeting card.
  *
  * The Date / Duration / Attendees / Location block used to be four hand-indented
@@ -1660,11 +1698,10 @@ export default function MeetingsPage() {
                             {meeting.format !== "In-Person" && !meeting.meetingLink && (
                               <p className="truncate font-normal text-muted-foreground">No link</p>
                             )}
-                            {(meeting.format === "In-Person" || meeting.format === "Virtual & In-Person") && meeting.address && (
-                              <p className="truncate">{meeting.city}, {meeting.state}</p>
-                            )}
-                            {(meeting.format === "In-Person" || meeting.format === "Virtual & In-Person") && !meeting.address && (
-                              <p className="font-normal text-muted-foreground">TBA</p>
+                            {/* The place, from whichever of address / city / state the
+                                meeting actually carries — never a bare ", ". */}
+                            {(meeting.format === "In-Person" || meeting.format === "Virtual & In-Person") && (
+                              <MeetingLocationLine meeting={meeting} />
                             )}
                           </MeetingFact>
                         </div>

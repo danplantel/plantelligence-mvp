@@ -2529,6 +2529,48 @@ describe("Meetings page edge cases", () => {
     ).toHaveAttribute("href", "https://hybrid.example");
   });
 
+  it("prints an in-person meeting's street when it carries no city or state", async () => {
+    const base = { ...MEETINGS[0], client: "Acme Corp", clientId: "plan-1" };
+    mocks.meetingsData = {
+      data: [
+        {
+          ...base,
+          id: "v-street",
+          meeting: "In Person Street Only",
+          format: "In-Person",
+          // A location typed by hand: the dialog only requires the address, and
+          // city / state ride along from the autocomplete.
+          address: "500 Congress Ave",
+          city: "",
+          state: "",
+        },
+        {
+          ...base,
+          id: "v-city",
+          meeting: "In Person Half Region",
+          format: "In-Person",
+          address: "1 Main St",
+          city: "Austin",
+          state: "",
+        },
+      ],
+    };
+    renderPage();
+
+    expect(await screen.findByText("In Person Street Only")).toBeInTheDocument();
+
+    // The street shows instead of the bare ", " that `${city}, ${state}` printed.
+    const streetCard = cardFor("In Person Street Only");
+    expect(within(streetCard).getByText("500 Congress Ave").textContent).toBe(
+      "500 Congress Ave",
+    );
+
+    // A partial region names what it has rather than a trailing comma.
+    expect(
+      within(cardFor("In Person Half Region")).getByText("Austin"),
+    ).toBeInTheDocument();
+  });
+
   it("names the Virtual format 'Online' without touching the stored value", async () => {
     const user = userEvent.setup();
     mocks.meetingsData = {
