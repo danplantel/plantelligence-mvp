@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import {
   Form,
   FormControl,
@@ -22,6 +22,7 @@ import { useFormWithLoading } from "@/hooks/useFormWithLoading";
 import { LoadingButton } from "@/components/ui/loading-button";
 import { Eye, EyeOff } from "lucide-react";
 import { signinSchema, type SigninFormValues } from "@/lib/form-schema";
+import { cn } from "@/lib/utils";
 import {
   DEFAULT_LANDING_PATH,
   resolvePostSignInPath,
@@ -208,14 +209,21 @@ export default function UserAuthForm() {
           <span className="px-2 bg-background text-muted-foreground">Or</span>
         </div>
       </div>
+      {/* Sign Up leads the alternatives row: full width, on its own line above
+          the Google button — it used to be a small underlined link buried below
+          the form. Same accent colour as "Continue with email", drawn as an
+          outline so the two cannot be mistaken for each other. */}
+      <Link
+        href="/signup"
+        className={cn(
+          buttonVariants({ variant: "outline" }),
+          "w-full border-accent-blue font-medium text-accent-blue hover:border-accent-blue hover:bg-accent-blue/10 dark:border-accent-blue",
+        )}
+      >
+        Sign Up
+      </Link>
       <GoogleSignInButton />
       <div className="flex flex-col">
-        <Link
-          href="/signup"
-          className="mx-auto text-sm underline text-muted-foreground"
-        >
-          Create New Account
-        </Link>
         <Link
           href="/forget"
           className="mx-auto text-sm underline text-muted-foreground"

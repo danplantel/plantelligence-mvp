@@ -46,7 +46,9 @@ export default function GoogleSignInButton() {
       onHoverEnd={() => setIsHovering(false)}
     >
       <Button
-        className="w-full relative bg-[#F2F2F4] dark:bg-[#0e0e0e] hover:bg-[#E8E8EA] dark:hover:bg-[#1a1a1a] py-8 border-[#efefef] dark:border-[#1c1c1c]"
+        // Same height as the Sign Up button beside it in the stack — the old
+        // `py-8` made this one taller than every other button in the card.
+        className="w-full relative bg-[#F2F2F4] dark:bg-[#0e0e0e] hover:bg-[#E8E8EA] dark:hover:bg-[#1a1a1a] border-[#efefef] dark:border-[#1c1c1c]"
         variant="outline"
         type="button"
         onClick={() =>

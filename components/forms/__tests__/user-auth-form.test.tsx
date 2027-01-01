@@ -227,15 +227,38 @@ describe("UserAuthForm (sign in)", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders the alternate auth links and Google button", () => {
+  it("offers Sign Up as its own full-width button, in the accent colour", () => {
+    renderForm();
+
+    const google = screen.getByTestId("google-button");
+    const signUp = screen.getByRole("link", { name: "Sign Up" });
+    expect(signUp).toHaveAttribute("href", "/signup");
+    // Full width on its own row.
+    expect(signUp.className).toContain("w-full");
+    // Same accent colour as "Continue with email", drawn as an outline so the
+    // two buttons still read as different actions.
+    expect(signUp.className).toContain("border-accent-blue");
+    expect(signUp.className).toContain("text-accent-blue");
+    expect(signUp.className).not.toContain("bg-accent-blue ");
+    // …and it leads the row of alternatives, above the Google button.
+    expect(
+      signUp.compareDocumentPosition(google) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("replaces the buried Create New Account link with that button", () => {
     renderForm();
 
     expect(
-      screen.getByRole("link", { name: "Create New Account" }),
-    ).toHaveAttribute("href", "/signup");
+      screen.queryByRole("link", { name: /Create New Account/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("still offers the forgot-password link", () => {
+    renderForm();
+
     expect(
       screen.getByRole("link", { name: "Forgot Password?" }),
     ).toHaveAttribute("href", "/forget");
-    expect(screen.getByTestId("google-button")).toBeInTheDocument();
   });
 });

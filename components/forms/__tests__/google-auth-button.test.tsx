@@ -28,6 +28,18 @@ describe("GoogleSignInButton", () => {
     ).toBeInTheDocument();
   });
 
+  it("draws at the standard button height, like the Sign Up button above it", () => {
+    render(<GoogleSignInButton />);
+
+    const button = screen.getByRole("button", {
+      name: /continue with google/i,
+    });
+    // The old `py-8` made this the tallest button in the card; it now takes the
+    // same h-9 row height as every other button in the form.
+    expect(button.className).not.toContain("py-8");
+    expect(button.className).toContain("h-9");
+  });
+
   it("does not start OAuth until the button is pressed", () => {
     render(<GoogleSignInButton />);
 
