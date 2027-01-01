@@ -271,6 +271,7 @@ vi.mock("@/components/ui/modalGallery", () => ({
 
 import MarketingAssetModal from "../marketing-asset-modal";
 import homepageBackgrounds from "@/data/gallery-homepage-backgrounds.json";
+import { todayScheduleDayKey } from "@/lib/date";
 
 const editingNotice = {
   id: "notice-1",
@@ -2055,6 +2056,50 @@ describe("MarketingAssetModal", () => {
     expect(slider).toHaveStyle({ transform: "translateX(-100%)" });
     expect(screen.getByRole("button", { name: /Save Portal Notice/ })).toBeInTheDocument();
   });
+
+  it("ticks Today on the Start date and fills it with the app's day", async () => {
+    const user = userEvent.setup();
+    renderModal({
+      assetType: "portal-notice",
+      initialPortalElement: "top-banner",
+    });
+
+    const startDate = document.getElementById("startDate") as HTMLInputElement;
+    const todayTick = screen.getByRole("checkbox", {
+      name: "Today",
+    }) as HTMLInputElement;
+
+    // Nothing chosen yet, so the tick is clear.
+    expect(startDate.value).toBe("");
+    expect(todayTick.checked).toBe(false);
+
+    await user.click(todayTick);
+
+    // One click writes the scheduling day — the same key the rest of the app
+    // validates a notice's window against.
+    expect(startDate.value).toBe(todayScheduleDayKey());
+    expect(todayTick.checked).toBe(true);
+
+    // It states a fact about the field, so unticking it clears the date again.
+    await user.click(todayTick);
+    expect(startDate.value).toBe("");
+    expect(todayTick.checked).toBe(false);
+  });
+
+  it.each(["pop-up", "news-post"] as const)(
+    "offers the Today tick on a %s too",
+    (element) => {
+      renderModal({
+        assetType: "portal-notice",
+        initialPortalElement: element,
+      });
+
+      expect(
+        screen.getByRole("checkbox", { name: "Today" }),
+      ).toBeInTheDocument();
+      expect(document.getElementById("startDate")).toBeInTheDocument();
+    },
+  );
 
   it("targets the Countdown Banner at the End date the advisor already picked", async () => {
     const user = userEvent.setup();

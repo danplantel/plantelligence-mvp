@@ -22,6 +22,7 @@ import {
   DialogClose,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -43,7 +44,7 @@ import {
 import { ModalGallery } from "@/components/ui/modalGallery";
 import homepageBackgrounds from "@/data/gallery-homepage-backgrounds.json";
 import { useToast } from "@/components/ui/use-toast";
-import { formatUsDate } from "@/lib/date";
+import { formatUsDate, todayScheduleDayKey } from "@/lib/date";
 import { isPastMeeting } from "@/lib/meetings/meeting-status";
 import { getFlyerCategoryDisclaimer } from "@/lib/disclaimer-constants";
 import { flyerSupportsColoredText } from "@/lib/marketing/flyer-color-fields";
@@ -542,6 +543,56 @@ const FLYER_IMAGE_REGIONS: Record<string, { width: number; height: number }> = {
   MeetingTemplate2: { width: 612, height: 253 },
   MeetingTemplate3: { width: 612, height: 156 },
 };
+
+/**
+ * The Start date field every portal notice opens with, plus a "Today" tick.
+ *
+ * A notice almost always starts the day the advisor is writing it, and the native date
+ * input made that three taps (open the picker, find today, confirm) to say what the
+ * browser already knows. The tick sits on the label's own row, at its end, so it reads
+ * as a property OF the date rather than another control beside it — and it is a
+ * checkbox because it states a fact ("this starts today"), not an action: it is checked
+ * exactly when the field already holds today, and unticking it clears the date again.
+ *
+ * It uses `todayScheduleDayKey()` — the app's US scheduling day, the same key the rest
+ * of the app validates a date against — so "today" is the day the notice goes live for
+ * its participants, never the viewer's own midnight.
+ */
+function StartDateField({
+  id,
+  value,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const today = todayScheduleDayKey();
+  const isToday = Boolean(value) && value === today;
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <Label htmlFor={id}>
+          Start date
+          <span className="text-red-500 ml-0.5">*</span>
+        </Label>
+        <label className="flex cursor-pointer select-none items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+          <Checkbox
+            checked={isToday}
+            onCheckedChange={(checked) => onChange(checked === true ? today : "")}
+          />
+          Today
+        </label>
+      </div>
+      <Input
+        id={id}
+        type="date"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </div>
+  );
+}
 
 export default function MarketingAssetModal({
   open,
@@ -3401,13 +3452,7 @@ export default function MarketingAssetModal({
           </div>
           {/* Date range — shown directly under the headline for Top Banner */}
           <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="startDate">
-                Start date
-                <span className="text-red-500 ml-0.5">*</span>
-              </Label>
-              <Input id="startDate" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
-            </div>
+            <StartDateField id="startDate" value={startDate} onChange={setStartDate} />
             <div className="space-y-1.5">
               <Label htmlFor="endDate">
                 End date
@@ -3495,13 +3540,7 @@ export default function MarketingAssetModal({
           </div>
           {/* Date range — shown directly under the headline for Pop-Up */}
           <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="startDate">
-                Start date
-                <span className="text-red-500 ml-0.5">*</span>
-              </Label>
-              <Input id="startDate" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
-            </div>
+            <StartDateField id="startDate" value={startDate} onChange={setStartDate} />
             <div className="space-y-1.5">
               <Label htmlFor="endDate">
                 End date
@@ -3606,13 +3645,7 @@ export default function MarketingAssetModal({
           </div>
           {/* Date range — shown directly under the headline for News & Events Post */}
           <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="startDate">
-                Start date
-                <span className="text-red-500 ml-0.5">*</span>
-              </Label>
-              <Input id="startDate" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
-            </div>
+            <StartDateField id="startDate" value={startDate} onChange={setStartDate} />
             <div className="space-y-1.5">
               <Label htmlFor="endDate">
                 End date
