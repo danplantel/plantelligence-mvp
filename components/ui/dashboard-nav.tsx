@@ -30,7 +30,9 @@ export const DashboardNav = memo(function DashboardNav({
   }
 
   return (
-    <nav className="space-y-2">
+    // Rows carry their own padding now (see `NAV_ROW_OPEN`), so the list keeps a
+    // tighter rhythm than the old `space-y-2`.
+    <nav className="space-y-1.5">
       {items.map((item, index) => (
         // Suspense required because NavItemComponent uses useSearchParams()
         <Suspense key={item.href ?? item.title ?? index} fallback={null}>

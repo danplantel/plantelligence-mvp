@@ -143,4 +143,59 @@ describe("NavItemComponent", () => {
     expect(subItem.className).toContain("w-full");
     expect(subItem.className).toContain("items-center");
   });
+
+  it("uses the tighter row padding instead of the old xl padding", () => {
+    render(
+      <NavItemComponent item={{ title: "Benefits", href: "/benefits" }} isOpen />,
+    );
+
+    const link = screen.getByRole("link", { name: "Benefits" });
+    // `px-2.5 / xl:px-3` and `py-2 / xl:py-2.5` — the old `px-2 xl:px-4` /
+    // `py-2 xl:py-3` inset left a long label too little room in a 13rem rail.
+    expect(link.className).toContain("px-2.5");
+    expect(link.className).toContain("xl:px-3");
+    expect(link.className).toContain("xl:py-2.5");
+    expect(link.className).not.toContain("xl:px-4");
+    expect(link.className).not.toContain("xl:py-3");
+  });
+
+  it("marks the current destination with aria-current", () => {
+    mocks.pathname = "/benefits";
+    render(
+      <NavItemComponent item={{ title: "Benefits", href: "/benefits" }} isOpen />,
+    );
+
+    expect(screen.getByRole("link", { name: "Benefits" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  it("announces a group as a disclosure tied to its submenu", async () => {
+    const user = userEvent.setup();
+    render(
+      <NavItemComponent
+        item={{
+          title: "Plans",
+          href: "/clients",
+          items: [{ title: "View Plans", href: "/clients" }],
+        }}
+        isOpen
+      />,
+    );
+
+    const toggle = screen.getByRole("button", { name: /Plans/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(toggle);
+
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const submenu = document.getElementById(
+      toggle.getAttribute("aria-controls") as string,
+    );
+    expect(submenu).not.toBeNull();
+    expect(submenu).toContainElement(
+      screen.getByRole("link", { name: "View Plans" }),
+    );
+  });
 });

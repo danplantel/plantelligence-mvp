@@ -48,13 +48,15 @@ function writeSidebarPreference(isOpen: boolean) {
  */
 function NavSkeleton({ isOpen }: { isOpen: boolean }) {
   return (
-    <nav className="space-y-2" aria-hidden="true">
+    <nav className="space-y-1.5" aria-hidden="true">
       {navItems.map((item, index) => (
         <div
           key={item.title ?? index}
-          className="flex items-center px-2 py-2 xl:px-4 xl:py-3"
+          // Matches `NAV_ROW_OPEN` in nav-item.tsx, so the reveal is a fade
+          // rather than a relayout.
+          className="flex items-center rounded-lg px-2.5 py-2 xl:px-3 xl:py-2.5"
         >
-          <Skeleton className="mr-2 size-5 shrink-0 rounded-md xl:mr-3 xl:size-6" />
+          <Skeleton className="mr-2 size-[18px] shrink-0 rounded-md xl:mr-2.5 xl:size-5" />
           {isOpen ? <Skeleton className="h-3.5 w-20 xl:h-4 xl:w-24" /> : null}
         </div>
       ))}
@@ -222,9 +224,13 @@ const Sidebar = memo(function Sidebar() {
         <button
           onClick={toggleSidebar}
           aria-label={effectiveOpen ? "Collapse sidebar" : "Expand sidebar"}
+          title={effectiveOpen ? "Collapse sidebar" : "Expand sidebar"}
           className={cn(
-            "absolute p-2 bg-white dark:bg-background border-[#efefef] dark:border-[#1c1c1c] border rounded-full shadow-lg z-30",
-            "top-[76px] -right-4 transform -translate-y-1/2",
+            "absolute grid h-7 w-7 place-items-center rounded-full z-30",
+            "bg-white dark:bg-background border border-[#efefef] dark:border-[#1c1c1c]",
+            "shadow-lg transition-shadow hover:shadow-xl hover:border-accent-blue/50",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue/60",
+            "top-[76px] -right-3.5 transform -translate-y-1/2",
           )}
           type="button"
         >
@@ -237,7 +243,7 @@ const Sidebar = memo(function Sidebar() {
       )}
 
       {/* Logo */}
-      <div className="flex flex-shrink-0 items-center overflow-hidden p-3 xl:p-4">
+      <div className="flex flex-shrink-0 items-center overflow-hidden px-3 py-3 xl:px-3.5 xl:py-3.5">
         <Link href={"#"} target="_blank" className="block w-full h-8 relative">
           {/* Full logo — fades out as sidebar collapses */}
           <img
@@ -266,7 +272,16 @@ const Sidebar = memo(function Sidebar() {
 
       {/* Navigation — a placeholder while the access summary decides the list, so the nav never
           flashes links this viewer cannot use (see `NavSkeleton`). */}
-      <div className="mt-4 flex-1 overflow-y-auto px-3 xl:mt-6 xl:px-4">
+      <div
+        className={cn(
+          "mt-3 flex-1 overflow-y-auto px-2.5 xl:mt-5 xl:px-3",
+          // A hairline scrollbar instead of the OS one: the rail is narrow, and a
+          // 15px scrollbar stole a whole row's worth of width when the nav grew.
+          "[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent",
+          "[&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border",
+        )}
+        style={{ scrollbarWidth: "thin" }}
+      >
         {isAccessLoading ? (
           <NavSkeleton isOpen={effectiveOpen} />
         ) : (
@@ -280,7 +295,7 @@ const Sidebar = memo(function Sidebar() {
           in-progress dashboard workflow. Only drawn while the rail is open: the
           icon-only column has no room for a line of text. */}
       {effectiveOpen && (
-        <div className="flex-shrink-0 border-t border-[#efefef] px-3 py-3 dark:border-[#1c1c1c] xl:px-4 xl:py-4">
+        <div className="flex-shrink-0 border-t border-[#efefef] px-3 py-3 dark:border-[#1c1c1c] xl:px-3.5 xl:py-3.5">
           <p className="flex flex-wrap items-center gap-x-1 text-[10px] leading-relaxed text-muted-foreground xl:text-[11px]">
             <Link
               href="/legal/privacy"
