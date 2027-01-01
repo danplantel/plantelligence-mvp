@@ -168,8 +168,9 @@ export function NewsPostList({
                     />
                   )}
 
-                  {/* Dark overlay — left-to-right gradient: darker on left for text readability, transparent on right for image visibility */}
-                  <div className="absolute inset-0 bg-gradient-to-r from-black/100 from-30% via-black/30 via-55% to-transparent sm:from-black/95 sm:via-black/50 sm:to-transparent" />
+                  {/* Dark overlay — left-to-right gradient: darker on left for text readability, transparent on right for image visibility. The phone's
+                      middle stop runs deeper (`via-black/45`) because the copy there is wider and must stay readable over a busy photograph. */}
+                  <div className="absolute inset-0 bg-gradient-to-r from-black/100 from-30% via-black/45 via-55% to-transparent sm:from-black/95 sm:via-black/50 sm:to-transparent" />
 
                   {/* Content — wider on mobile for better readability, constrained on desktop */}
                   <div className="relative z-10 flex flex-col h-full p-5 sm:p-8 max-w-[80%] sm:max-w-[55%]">
@@ -183,7 +184,7 @@ export function NewsPostList({
                         {category}
                       </span>
                       {post.createdAt && (
-                        <span className="text-[10px] sm:text-xs text-white/60 sm:text-white/70 flex items-center gap-1">
+                        <span className="text-[10px] sm:text-xs text-white/85 sm:text-white/70 flex items-center gap-1">
                           <Calendar className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
                           {new Date(post.createdAt).toLocaleDateString(
                             "en-US",
@@ -204,22 +205,25 @@ export function NewsPostList({
 
                     {/* Subtitle */}
                     {subtitle && (
-                      <p className="text-xs sm:text-sm text-white/80 mt-1 sm:mt-1.5 line-clamp-2 sm:line-clamp-none">
+                      <p className="text-xs sm:text-sm text-white/90 mt-1 sm:mt-1.5 line-clamp-2 sm:line-clamp-none">
                         {subtitle}
                       </p>
                     )}
 
                     {/* Date range */}
                     {dateStr && (
-                      <p className="text-[10px] sm:text-xs text-white/50 sm:text-white/60 mt-1.5 sm:mt-2 flex items-center gap-1">
+                      <p className="text-[10px] sm:text-xs text-white/75 sm:text-white/60 mt-1.5 sm:mt-2 flex items-center gap-1">
                         <Calendar className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
                         {dateStr}
                       </p>
                     )}
 
-                    {/* Body */}
+                    {/* Body — the phone prints it whole: the card grows with the copy
+                        instead of clipping a 300-character notice at two lines, and
+                        the copy runs at `text-white/90` so it reads over the dark
+                        overlay. */}
                     {post.body && (
-                      <p className="text-lg sm:text-sm text-gray-300 sm:text-gray-200 leading-relaxed line-clamp-2 sm:line-clamp-3 mt-2 sm:mt-3 flex-1">
+                      <p className="text-lg sm:text-sm text-white/90 sm:text-gray-200 leading-relaxed sm:line-clamp-3 mt-2 sm:mt-3 flex-1">
                         {post.body}
                       </p>
                     )}

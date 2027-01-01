@@ -125,6 +125,19 @@ describe("NewsPostList", () => {
     expect(screen.getByText("Full body copy")).toBeInTheDocument();
   });
 
+  it("prints the whole body on the phone card instead of clamping it", () => {
+    mocks.assets = [post({ body: "Full body copy" })];
+    renderList();
+
+    const body = screen.getByText("Full body copy");
+    // Only the desktop card clamps; a phone shows every character, so a
+    // 300-character notice is not cut at two lines.
+    expect(body.className).toContain("sm:line-clamp-3");
+    expect(body.className).not.toContain("line-clamp-2");
+    // White copy over the dark overlay, rather than a grey that sank into it.
+    expect(body.className).toContain("text-white/90");
+  });
+
   it("renders the created date", () => {
     mocks.assets = [post({ createdAt: "2026-02-10T12:00:00Z" })];
     renderList();

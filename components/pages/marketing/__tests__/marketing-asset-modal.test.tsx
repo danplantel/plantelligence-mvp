@@ -2687,6 +2687,75 @@ describe("MarketingAssetModal", () => {
     }
   });
 
+  it("draws a news post in the portal's phone card on the mobile preview", async () => {
+    const user = userEvent.setup();
+    renderModal({ assetType: "news-post" });
+
+    // The notice's run, so the date range has something to print.
+    fireEvent.change(document.getElementById("startDate")!, {
+      target: { value: "2026-01-05" },
+    });
+    fireEvent.change(document.getElementById("endDate")!, {
+      target: { value: "2026-01-20" },
+    });
+    // A body long enough that a two-line clamp would cut it in half.
+    const longBody =
+      "Retirees should review their benefit elections before the window closes at the end of the month, then confirm every dependent record with the plan's benefits team so nothing is missed.";
+    fireEvent.change(document.getElementById("np-body")!, {
+      target: { value: longBody },
+    });
+    await user.click(screen.getByRole("button", { name: "Mobile" }));
+
+    // The preview prints the editor's own headline placeholder.
+    const headline = screen.getByText("Post Headline");
+    // The phone's headline step, not the desktop card's `sm:text-xl`.
+    expect(headline.className).toContain("text-lg");
+    expect(headline.className).not.toContain("text-xl");
+
+    // The portal's phone card gives the copy 80% of the width at `p-5`, so the dark
+    // run of the gradient reaches further across (`from-30%` / `via-55%`).
+    const column = headline.parentElement as HTMLElement;
+    expect(column.className).toContain("p-5");
+    expect(column.className).toContain("max-w-[80%]");
+    expect(
+      (column.previousElementSibling as HTMLElement).className,
+    ).toContain("from-30%");
+    expect(
+      (column.previousElementSibling as HTMLElement).className,
+    ).toContain("via-55%");
+
+    // …and the run is printed under the subtitle, which the old mobile preview
+    // never showed at all.
+    expect(column.textContent).toMatch(/ - /);
+
+    // It is a card on the portal's page, not a poster across the phone's edges:
+    // the rounded card sits inside the page's `px-4` gutters, beneath the
+    // "Announcements" heading the portal prints above it.
+    const card = column.parentElement as HTMLElement;
+    expect(card.className).toContain("rounded-xl");
+    expect(card.className).toContain("min-h-[380px]");
+    const page = card.parentElement as HTMLElement;
+    expect(page.className).toContain("px-4");
+    expect(page.textContent).toContain("Announcements");
+
+    // The body prints whole: the card grows with the copy and the phone's page
+    // scrolls, so a 300-character notice is never clipped at two lines.
+    const bodyText = screen.getByText(longBody, { selector: "p" });
+    expect(bodyText.className).toContain("text-lg");
+    expect(bodyText.className).not.toContain("line-clamp");
+
+    // It wears the plan's typography theme, exactly as `.portal-root` scopes it:
+    // the headline is the theme's headline font, and the copy inherits the theme's
+    // UI font instead of the dashboard's Red Hat default.
+    const themed = page.parentElement as HTMLElement;
+    expect(themed.style.getPropertyValue("--font-headline")).toContain(
+      "Playfair",
+    );
+    expect(themed.style.fontFamily).toBe("var(--font-ui)");
+    expect(headline.className).toContain("font-dm-serif");
+    expect(bodyText.className).not.toContain("font-red-hat");
+  });
+
   it("widens the desktop preview by folding the form away", async () => {
     const user = userEvent.setup();
     renderModal({ assetType: "news-post" });

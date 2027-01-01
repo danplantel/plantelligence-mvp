@@ -50,6 +50,7 @@ import { getFlyerCategoryDisclaimer } from "@/lib/disclaimer-constants";
 import { flyerSupportsColoredText } from "@/lib/marketing/flyer-color-fields";
 import { flyerHeadlineAccentColor } from "@/lib/marketing/flyer-headline-color";
 import { cn } from "@/lib/utils";
+import { getPortalThemeCssVars } from "@/lib/typography-themes";
 import {
   FlyerPreview,
   FLYER_TEMPLATE_BENEFITS_CATEGORY,
@@ -682,6 +683,16 @@ export default function MarketingAssetModal({
   );
   const planSecondaryColor: string | undefined = useMemo(
     () => (planData?.data as { secondaryColor?: string })?.secondaryColor,
+    [planData],
+  );
+  /**
+   * The plan's typography theme. The portal publishes it on `.portal-root` as
+   * `--font-headline` / `--font-body` / `--font-ui`; here in the dashboard those
+   * variables still hold the legacy `:root` stacks, so the news-post preview has
+   * to scope the theme itself or it prints in fonts the participant never sees.
+   */
+  const planTypographyTheme: string | undefined = useMemo(
+    () => (planData?.data as { typographyTheme?: string })?.typographyTheme,
     [planData],
   );
 
@@ -4248,6 +4259,8 @@ export default function MarketingAssetModal({
                         portalCtaUrl={portalCtaUrl}
                         buttonColor={buttonColor}
                         bgImage={resolvedType === "news-post" ? selectedBgImage : undefined}
+                        brandColor={planBrandColor}
+                        typographyTheme={planTypographyTheme}
                         postCategory={postCategory}
                         previewMode="mobile"
                         onFlyerFieldClick={previewOnly ? undefined : focusFlyerField}
@@ -4300,6 +4313,8 @@ export default function MarketingAssetModal({
                   portalCtaUrl={portalCtaUrl}
                   buttonColor={buttonColor}
                   bgImage={resolvedType === "news-post" ? selectedBgImage : undefined}
+                  brandColor={planBrandColor}
+                  typographyTheme={planTypographyTheme}
                   postCategory={postCategory}
                   previewMode={previewMode}
                   expanded={previewExpanded || (previewOnly && resolvedType === "flyer")}
@@ -4884,6 +4899,8 @@ function PreviewPane({
   buttonColor,
   bgImage,
   postCategory,
+  brandColor,
+  typographyTheme,
   previewMode,
   expanded,
   onFlyerFieldClick,
@@ -4938,6 +4955,10 @@ function PreviewPane({
   buttonColor?: string;
   bgImage?: string;
   postCategory?: string;
+  /** The plan's own brand colour — what the portal paints a post page with. */
+  brandColor?: string;
+  /** The plan's typography theme, which the portal scopes on `.portal-root`. */
+  typographyTheme?: string;
   previewMode?: "desktop" | "mobile";
   /** Flyer "Full view": the preview pane is the whole dialog, so enlarge the page. */
   expanded?: boolean;
@@ -5176,7 +5197,7 @@ function PreviewPane({
     case "pop-up":
       return <PopUpPreview headline={headline} body={body} ctaText={ctaText} bgColor={bgColor} planName={planName} planLogo={planLogo} isMobile={isMobile} />;
     case "news-post":
-      return <NewsPostPreview headline={headline} body={body} planName={planName} ctaText={ctaText} subtitle={flyerSubtitle} bgImage={bgImage} postCategory={postCategory} startDate={startDate} isMobile={isMobile} />;
+      return <NewsPostPreview headline={headline} body={body} planName={planName} ctaText={ctaText} subtitle={flyerSubtitle} bgImage={bgImage} postCategory={postCategory} brandColor={brandColor} typographyTheme={typographyTheme} startDate={startDate} endDate={endDate} isMobile={isMobile} />;
   }
 }
 
@@ -5520,7 +5541,10 @@ function NewsPostPreview({
   subtitle,
   bgImage,
   postCategory,
+  brandColor,
+  typographyTheme,
   startDate,
+  endDate,
   isMobile,
 }: {
   headline: string;
@@ -5530,14 +5554,50 @@ function NewsPostPreview({
   subtitle?: string;
   bgImage?: string;
   postCategory?: string;
+  brandColor?: string;
+  typographyTheme?: string;
   startDate?: string;
+  endDate?: string;
   isMobile?: boolean;
 }) {
   const bgSrc = bgImage ? getBgImageSrc(bgImage) : "";
   const hasBg = !!bgSrc;
+  /**
+   * The plan's brand colour, as the portal paints a post page with it: the
+   * "Announcements" heading and the card's fallback gradient.
+   */
+  const brand = brandColor || "#1F3A60";
+  /**
+   * The plan's typography theme, scoped exactly as `.portal-root` scopes it —
+   * the card's headline reads `--font-headline` and its copy inherits
+   * `--font-ui`, so the preview prints the fonts the participant actually gets
+   * instead of the dashboard's legacy DM Serif / Red Hat / Manrope defaults.
+   */
+  const themeStyle = {
+    ...getPortalThemeCssVars(typographyTheme),
+    fontFamily: "var(--font-ui)",
+  } as React.CSSProperties;
 
   /** Display date: prefer startDate, fall back to today so the date UI is always visible in preview */
   const displayDate = startDate || new Date().toISOString().split("T")[0];
+
+  /**
+   * The notice's run, as the portal prints it under the subtitle: "Jan 1, 2026 -
+   * Feb 1, 2026" (or just the start when no end is set).
+   */
+  const dateRangeLabel = (() => {
+    const fmt = (value?: string) =>
+      value
+        ? new Date(value).toLocaleDateString("en-US", {
+            year: "numeric",
+            month: "short",
+            day: "numeric",
+          })
+        : "";
+    return [fmt(startDate), fmt(endDate) ? `- ${fmt(endDate)}` : ""]
+      .filter(Boolean)
+      .join(" ");
+  })();
 
   // ── Desktop scale ──
   // Draw the card at the portal's real desktop width and shrink it with a
@@ -5586,79 +5646,122 @@ function NewsPostPreview({
     startDate,
   ]);
 
-  const cardContent = (
-    <>
-      <div className="relative z-10 flex flex-col h-full p-6 sm:p-8 lg:p-10 max-w-[60%] sm:max-w-[55%]">
-        {/* Category badge + Date */}
-        <div className="flex flex-row flex-wrap items-center gap-1.5 mb-2 sm:mb-3">
-          <span className="inline-flex items-center rounded-full border border-white/30 bg-white/20 backdrop-blur-sm px-2 py-0.5 text-[10px] sm:text-[11px] font-semibold text-white self-start">
-            {postCategory || "Retirement"}
-          </span>
-          <span className="text-[10px] sm:text-xs text-white/60 sm:text-white/70 flex items-center gap-1">
-            <Calendar className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
-            {new Date(displayDate).toLocaleDateString("en-US", {
-              year: "numeric",
-              month: "short",
-              day: "numeric",
-            })}
-          </span>
-        </div>
-
-        {/* Headline */}
-        <h3 className="font-dm-serif text-xl font-bold leading-tight text-white sm:text-2xl lg:text-[28px]">
-          {headline || "News Post Title"}
-        </h3>
-        <p className={cn("text-sm mt-1.5 font-red-hat", subtitle ? "text-white/80" : "text-white/40 italic")}>
-          {subtitle || "A short description\u2026"}
-        </p>
-        {/* Body */}
-        {body ? (
-          <p className="text-sm text-gray-200 leading-relaxed mt-3 flex-1 line-clamp-3 font-red-hat">
-            {body}
-          </p>
-        ) : (
-          <div className="space-y-2 mt-3 flex-1">
-            <div className="h-2 w-full rounded bg-white/20" />
-            <div className="h-2 w-5/6 rounded bg-white/20" />
-            <div className="h-2 w-4/6 rounded bg-white/20" />
-          </div>
-        )}
-        {/* CTA — the portal's own frosted-glass button, verbatim (NewsPostList):
-            translucent white on the photograph, white text, white hairline. */}
-        <div className="mt-auto pt-3 sm:pt-4">
-          {ctaText && (
-            <span className="inline-flex items-center gap-1.5 rounded-lg bg-white/20 backdrop-blur-sm px-3 py-1.5 sm:px-4 sm:py-2 text-[11px] sm:text-xs font-semibold text-white shadow-sm border border-white/30 cursor-default">
-              {ctaText}
-              <svg className="h-3 w-3 sm:h-3.5 sm:w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M5 12h14" /><polyline points="12 5 19 12 12 19" />
-              </svg>
-            </span>
-          )}
-        </div>
-      </div>
-    </>
-  );
-
+  /**
+   * PHONE — the portal's own mobile card, class for class (see NewsPostList).
+   *
+   * It is not the desktop card at a smaller size: on a phone the copy takes 80% of the
+   * card instead of 55%, so the dark run of the gradient reaches further across
+   * (`from-30%`, `via-55%`) to keep the text legible; the body steps UP to `text-lg`;
+   * the headline drops to `text-lg`; the padding is `p-5`; and the notice's run is
+   * printed under the subtitle, which the old mobile preview never showed at all.
+   * Re-using the desktop block here drew a shrunken desktop card, not the page a
+   * participant actually scrolls on their phone.
+   */
   if (isMobile) {
     return (
-      <div className="w-full h-full">
-        <div
-          className="relative h-full rounded-lg overflow-hidden shadow-sm"
-          style={hasBg ? {} : { background: "linear-gradient(135deg, #1F3A60 0%, #2c4b80 100%)" }}
-        >
-          {hasBg && (
-            <img src={bgSrc} alt="" className="absolute inset-0 w-full h-full object-cover" />
-          )}
-          {/* Dark overlay — left-to-right gradient: dark on left for text, transparent on right for image */}
-          <div className="absolute inset-0 bg-gradient-to-r from-black/100 via-black/50 to-transparent" />
-          {cardContent}
+      // The portal's phone *page*, not a poster. NewsPostList draws the card inside
+      // the page's own gutters (`px-4`), beneath its "Announcements" heading, on the
+      // page's `bg-gray-50`. Stretched to the phone's edges the card read as a
+      // full-bleed banner, so the preview gives it back the page it sits on.
+      <div
+        className="h-full w-full overflow-y-auto bg-gray-50"
+        style={themeStyle}
+      >
+        <div className="px-4 py-6">
+          <h2
+            className="mb-6 text-center font-dm-serif text-2xl font-normal leading-tight"
+            style={{ color: brand }}
+          >
+            Announcements
+          </h2>
+          <div
+            className="relative min-h-[380px] rounded-xl overflow-hidden shadow-sm"
+            style={hasBg ? {} : { background: `linear-gradient(135deg, ${brand} 0%, #2c4b80 100%)` }}
+          >
+            {hasBg && (
+              <img src={bgSrc} alt="" className="absolute inset-0 w-full h-full object-cover" />
+            )}
+            {/* Phone gradient — darker further across, because the copy is wider, and
+                deeper through the middle so the white copy stays readable over a busy
+                photograph. */}
+            <div className="absolute inset-0 bg-gradient-to-r from-black/100 from-30% via-black/45 via-55% to-transparent" />
+
+            <div className="relative z-10 flex flex-col h-full p-5 max-w-[80%]">
+              {/* Category badge + date */}
+              <div className="flex flex-row flex-wrap items-center gap-1.5 mb-2">
+                <span className="inline-flex items-center rounded-full border border-white/30 bg-white/20 backdrop-blur-sm px-2 py-0.5 text-[10px] font-semibold text-white self-start">
+                  {postCategory || "Retirement"}
+                </span>
+                <span className="text-[10px] text-white/85 flex items-center gap-1">
+                  <Calendar className="h-2.5 w-2.5" />
+                  {new Date(displayDate).toLocaleDateString("en-US", {
+                    year: "numeric",
+                    month: "short",
+                    day: "numeric",
+                  })}
+                </span>
+              </div>
+
+              {/* Headline */}
+              <h3 className="font-dm-serif text-lg font-bold leading-snug text-white">
+                {headline || "News Post Title"}
+              </h3>
+              <p
+                className={cn(
+                  "text-xs mt-1 line-clamp-2",
+                  subtitle ? "text-white/90" : "text-white/50 italic",
+                )}
+              >
+                {subtitle || "A short description\u2026"}
+              </p>
+
+              {/* The notice's run, exactly where the portal prints it on a phone. */}
+              {dateRangeLabel && (
+                <p className="text-[10px] text-white/75 mt-1.5 flex items-center gap-1">
+                  <Calendar className="h-2.5 w-2.5" />
+                  {dateRangeLabel}
+                </p>
+              )}
+
+              {/* Body — a step up to `text-lg` on the portal's phone card. The card
+                  grows with the copy and the phone's page scrolls, so the whole body
+                  prints: clamping it clipped a 300-character notice at ~70. */}
+              {body ? (
+                <p className="text-lg text-white/90 leading-relaxed mt-2 flex-1">
+                  {body}
+                </p>
+              ) : (
+                <div className="space-y-2 mt-2 flex-1">
+                  <div className="h-2 w-full rounded bg-white/20" />
+                  <div className="h-2 w-5/6 rounded bg-white/20" />
+                  <div className="h-2 w-4/6 rounded bg-white/20" />
+                </div>
+              )}
+
+              {/* CTA — the portal's frosted-glass button, verbatim (NewsPostList). */}
+              <div className="mt-auto pt-3">
+                {ctaText && (
+                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-white/20 backdrop-blur-sm px-3 py-1.5 text-[11px] font-semibold text-white shadow-sm border border-white/30 cursor-default">
+                    {ctaText}
+                    <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M5 12h14" /><polyline points="12 5 19 12 12 19" />
+                    </svg>
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div ref={desktopFrameRef} className="w-full max-w-full overflow-hidden">
+    <div
+      ref={desktopFrameRef}
+      className="w-full max-w-full overflow-hidden"
+      style={themeStyle}
+    >
       <div
         className="relative w-full"
         style={{
@@ -5681,7 +5784,7 @@ function NewsPostPreview({
               participant sees. */}
           <div
             className="relative rounded-xl overflow-hidden shadow-sm min-h-[380px] sm:min-h-[360px]"
-            style={hasBg ? {} : { background: "linear-gradient(135deg, #1F3A60 0%, #2c4b80 100%)" }}
+            style={hasBg ? {} : { background: `linear-gradient(135deg, ${brand} 0%, #2c4b80 100%)` }}
           >
             {hasBg && (
               <img src={bgSrc} alt="" className="absolute inset-0 w-full h-full object-cover" />
@@ -5711,14 +5814,15 @@ function NewsPostPreview({
                 {headline || "News Post Title"}
               </h3>
 
-              {/* Subtitle */}
-              <p className={cn("text-xs sm:text-sm mt-1 sm:mt-1.5 font-red-hat", subtitle ? "text-white/80" : "text-white/40 italic")}>
+              {/* Subtitle — no font utility: like the portal's card, the copy
+                  inherits `--font-ui` from the themed root. */}
+              <p className={cn("text-xs sm:text-sm mt-1 sm:mt-1.5", subtitle ? "text-white/80" : "text-white/40 italic")}>
                 {subtitle || "A short description\u2026"}
               </p>
 
               {/* Body */}
               {body ? (
-                <p className="text-lg sm:text-sm text-gray-300 sm:text-gray-200 leading-relaxed line-clamp-2 sm:line-clamp-3 mt-2 sm:mt-3 flex-1 font-red-hat">
+                <p className="text-lg sm:text-sm text-gray-300 sm:text-gray-200 leading-relaxed line-clamp-2 sm:line-clamp-3 mt-2 sm:mt-3 flex-1">
                   {body}
                 </p>
               ) : (
