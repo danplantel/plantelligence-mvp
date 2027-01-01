@@ -92,4 +92,55 @@ describe("NavItemComponent", () => {
     const link = screen.getByRole("link", { name: "Placeholder" });
     expect(fireEvent.click(link)).toBe(false);
   });
+
+  it("draws an open leaf row as a full-width flex row, not an inline anchor", () => {
+    render(
+      <NavItemComponent item={{ title: "Benefits", href: "/benefits" }} isOpen />,
+    );
+
+    const link = screen.getByRole("link", { name: "Benefits" });
+    // `width` and vertical padding do not apply to an inline box, so the anchor
+    // this used to be painted its hover/active background as a ragged strip
+    // around the text — the row wobbled on hover and when it was the active
+    // page. A flex row fills the track, like the group buttons do.
+    expect(link.className).toContain("flex");
+    expect(link.className).toContain("w-full");
+    expect(link.className).toContain("items-center");
+    expect(link.className).toContain("py-2");
+  });
+
+  it("draws a collapsed leaf row full-width and centred", () => {
+    render(
+      <NavItemComponent
+        item={{ title: "Benefits", href: "/benefits" }}
+        isOpen={false}
+      />,
+    );
+
+    const link = screen.getByRole("link", { name: "Benefits" });
+    expect(link.className).toContain("flex");
+    expect(link.className).toContain("w-full");
+    expect(link.className).toContain("justify-center");
+  });
+
+  it("draws expanded sub-item rows as flex rows too", async () => {
+    const user = userEvent.setup();
+    render(
+      <NavItemComponent
+        item={{
+          title: "Plans",
+          href: "/clients",
+          items: [{ title: "View Plans", href: "/clients" }],
+        }}
+        isOpen
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Plans/ }));
+
+    const subItem = screen.getByRole("link", { name: "View Plans" });
+    expect(subItem.className).toContain("flex");
+    expect(subItem.className).toContain("w-full");
+    expect(subItem.className).toContain("items-center");
+  });
 });

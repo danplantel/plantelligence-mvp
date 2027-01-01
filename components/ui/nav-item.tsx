@@ -108,9 +108,11 @@ export function NavItemComponent({
                   : "text-muted-foreground hover:bg-muted hover:text-foreground",
             )}
           >
-            <div className="flex items-center">
+            <div className="flex min-w-0 items-center">
               <Icon className="mr-2 size-5 shrink-0 xl:mr-3 xl:size-6" />
-              <span className="flex-1 truncate text-sm">{item.title}</span>
+              <span className="min-w-0 flex-1 truncate text-sm">
+                {item.title}
+              </span>
               <Icons.chevronRight
                 className={cn(
                   "size-4 shrink-0 transition-transform duration-200 xl:size-6",
@@ -170,14 +172,16 @@ export function NavItemComponent({
                         setIsPopoverOpen(false);
                       }}
                       className={cn(
-                        "w-full text-left px-3 py-2 rounded-md transition-colors duration-200 flex items-center gap-3",
+                        "w-full text-left px-3 py-2 rounded-md transition-colors duration-200 flex items-center gap-2",
                         isSubActive
                           ? "bg-accent-blue text-white hover:bg-accent-blue hover:text-white"
                           : "text-muted-foreground hover:bg-muted hover:text-foreground",
                       )}
                     >
-                      {SubIcon && <SubIcon className="w-4 h-4" />}
-                      <span className="text-sm">{subItem.title}</span>
+                      {SubIcon && <SubIcon className="size-4 shrink-0" />}
+                      <span className="min-w-0 flex-1 truncate text-sm">
+                        {subItem.title}
+                      </span>
                     </Link>
                   );
                 })}
@@ -201,23 +205,30 @@ export function NavItemComponent({
           }}
           aria-label={!isOpen ? item.title : undefined}
           title={!isOpen ? item.title : undefined}
+          // A FLEX ROW, not a bare inline anchor. `width` and vertical padding do
+          // not apply to an inline box, so `<a className="w-full py-2 …">` painted
+          // its hover/active background as a ragged strip around the text — the
+          // row "wobbled" on hover and when it was the active page. It now fills
+          // the row exactly like the group buttons above and below it.
           className={cn(
-            "w-full text-left py-2 rounded-md transition-colors duration-200 xl:py-3",
-            isOpen ? "px-2 xl:px-4" : "px-0 flex justify-center",
+            "flex w-full items-center text-left py-2 rounded-md transition-colors duration-200 xl:py-3",
+            isOpen ? "px-2 xl:px-4" : "justify-center px-0",
             isActive
               ? "bg-accent-blue text-white hover:bg-accent-blue hover:text-white"
               : "text-muted-foreground hover:bg-muted hover:text-foreground",
           )}
         >
-          <div className={cn("flex items-center", !isOpen && "justify-center")}>
-            <Icon
-              className={cn(
-                "size-5 shrink-0 xl:size-6",
-                isOpen && "mr-2 xl:mr-3",
-              )}
-            />
-            {isOpen && <span className="truncate text-sm">{item.title}</span>}
-          </div>
+          <Icon
+            className={cn(
+              "size-5 shrink-0 xl:size-6",
+              isOpen && "mr-2 xl:mr-3",
+            )}
+          />
+          {isOpen && (
+            <span className="min-w-0 flex-1 truncate text-sm">
+              {item.title}
+            </span>
+          )}
         </Link>
       )}
 
@@ -254,19 +265,21 @@ export function NavItemComponent({
                       // child route.
                       setIsExpanded(false);
                     }}
+                    // Flex too: a sub-item link is the same inline-anchor trap as
+                    // the leaf rows above.
                     className={cn(
-                      "w-full text-left px-2 py-1.5 rounded-md transition-colors duration-200 xl:px-3 xl:py-2",
+                      "flex w-full items-center text-left px-2 py-1.5 rounded-md transition-colors duration-200 xl:px-3 xl:py-2",
                       isSubActive
                         ? "bg-accent-blue text-white hover:bg-accent-blue hover:text-white"
                         : "text-muted-foreground hover:bg-muted hover:text-foreground",
                     )}
                   >
-                    <div className="flex items-center">
-                      {SubIcon && (
-                        <SubIcon className="mr-2 size-3.5 shrink-0 xl:mr-3 xl:size-4" />
-                      )}
-                      <span className="truncate text-sm">{subItem.title}</span>
-                    </div>
+                    {SubIcon && (
+                      <SubIcon className="mr-2 size-3.5 shrink-0 xl:mr-3 xl:size-4" />
+                    )}
+                    <span className="min-w-0 flex-1 truncate text-sm">
+                      {subItem.title}
+                    </span>
                   </Link>
                 );
               })}
