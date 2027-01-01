@@ -171,6 +171,41 @@ describe("VideosCardSection meetings", () => {
     expect(screen.getAllByText("05/10/2026").length).toBeGreaterThan(0);
   });
 
+  it("centres a part-full row of meeting cards", async () => {
+    routeFetch({
+      meetings: meetingsPayload(
+        [
+          meeting({ id: "up-1", meeting: "Open Enrollment" }),
+          meeting({ id: "up-2", meeting: "Benefits Overview" }),
+        ],
+        [meeting({ id: "past-1", meeting: "Plan Review" })],
+      ),
+    });
+    renderSection();
+
+    const upcomingCard = await screen.findByText("Open Enrollment");
+    const pastCard = await screen.findByText("Plan Review");
+
+    // Both bands are centred flex rows now: a grid packed a part-full row to the
+    // left, so one or two sessions hugged the corner under a centred heading.
+    for (const card of [upcomingCard, pastCard]) {
+      const row = card.closest<HTMLElement>(".flex.flex-wrap");
+      expect(row).not.toBeNull();
+      expect(row!.className).toContain("justify-center");
+      expect(row!.className).not.toContain("grid");
+    }
+
+    // Each card keeps the measure its column gave it (three-up on desktop), so a
+    // full row lays out exactly as before.
+    const upcomingRow = upcomingCard.closest<HTMLElement>(".flex.flex-wrap")!;
+    const items = Array.from(upcomingRow.children) as HTMLElement[];
+    expect(items).toHaveLength(2);
+    for (const item of items) {
+      expect(item.className).toContain("w-full");
+      expect(item.className).toContain("lg:w-[calc(33.333%-1rem)]");
+    }
+  });
+
   it("drops meeting rows that cannot be rendered", async () => {
     routeFetch({
       meetings: meetingsPayload([

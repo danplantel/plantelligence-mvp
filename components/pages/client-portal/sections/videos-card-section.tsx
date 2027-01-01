@@ -1310,13 +1310,22 @@ export function VideosCardSection({
             />
           )}
           {upcomingWebinars.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            // A CENTRED flex row rather than a grid: a grid packs a part-full row to
+            // the left edge, so a plan with one or two upcoming sessions had them
+            // hugging the corner under a centred heading. Each item keeps the same
+            // 1 / 2 / 3-up measure the columns gave it, and `justify-center` centres
+            // whatever the last row holds.
+            <div className="flex flex-wrap justify-center gap-6">
               {upcomingWebinars.map((webinar: UpcomingWebinar) => (
-                <UpcomingWebinarCard
+                <div
                   key={webinar.id}
-                  webinar={webinar}
-                  secondaryColor={secondaryColor}
-                />
+                  className="w-full md:w-[calc(50%-0.75rem)] lg:w-[calc(33.333%-1rem)]"
+                >
+                  <UpcomingWebinarCard
+                    webinar={webinar}
+                    secondaryColor={secondaryColor}
+                  />
+                </div>
               ))}
             </div>
           ) : null}
@@ -1346,13 +1355,18 @@ export function VideosCardSection({
               />
             )}
             {!isLoading && pastMeetings.length > 0 ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              // Same centred row as the upcoming band — see the note above.
+              <div className="flex flex-wrap justify-center gap-6">
                 {pastMeetings.map((webinar: UpcomingWebinar) => (
-                  <UpcomingWebinarCard
+                  <div
                     key={webinar.id}
-                    webinar={webinar}
-                    secondaryColor={secondaryColor}
-                  />
+                    className="w-full md:w-[calc(50%-0.75rem)] lg:w-[calc(33.333%-1rem)]"
+                  >
+                    <UpcomingWebinarCard
+                      webinar={webinar}
+                      secondaryColor={secondaryColor}
+                    />
+                  </div>
                 ))}
               </div>
             ) : null}
