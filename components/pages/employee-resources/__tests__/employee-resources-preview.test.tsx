@@ -1,5 +1,5 @@
 import React from "react";
-import { render, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EmployeeResourcesPreview } from "@/components/pages/employee-resources/employee-resources-preview";
@@ -19,6 +19,9 @@ const mocks = vi.hoisted(() => {
     companyName: "Acme Corp",
     brandColor: "#1F3A60",
     secondaryColor: "#6B7280",
+    // Set per test: the plan's typography theme, which decides the font roles the
+    // portal root publishes (`--font-headline` / `--font-body` / `--font-ui`).
+    typographyTheme: undefined as string | undefined,
   };
   // Stable identities: `PanelControlBridge` re-reports on provider identity
   // changes, so a fresh object per call would loop forever.
@@ -167,6 +170,55 @@ describe("EmployeeResourcesPreview header", () => {
       );
     } finally {
       window.removeEventListener("step5EditorStateChange", listener);
+    }
+  });
+});
+
+/**
+ * The preview is a PHOTOGRAPH of the portal page, so it has to be drawn with the
+ * plan's typography theme — every font role, not just the corner treatment.
+ *
+ * The radius alone was the gap: without `--font-headline` / `--font-body` scoped to
+ * the replica, the section headings fell through to the app's `:root` default, the
+ * legacy DM Serif Display stack — a heavy display face that reads BOLD — while the
+ * live portal drew them in the plan's own theme headline, and body copy fell back to
+ * Red Hat where the portal uses the theme's body font.
+ */
+describe("EmployeeResourcesPreview theme scope", () => {
+  it("scopes the plan's typography theme over the replica, as the portal root does", () => {
+    const original = mocks.clientPortal.clientData;
+    // Editorial: Playfair Display headlines over a Lora body, round corners.
+    mocks.clientPortal.clientData = { ...original, typographyTheme: "editorial" };
+
+    try {
+      render(<EmployeeResourcesPreview planId="plan-1" />);
+
+      const page = screen.getByTestId("portal-page");
+      const replicaRoot = page.closest<HTMLElement>(
+        '[style*="--font-headline"]',
+      );
+
+      expect(replicaRoot).not.toBeNull();
+      // The headline role is the plan's theme font, never the legacy DM Serif stack
+      // the dashboard's `:root` falls back to.
+      expect(
+        replicaRoot!.style.getPropertyValue("--font-headline"),
+      ).toContain("Playfair Display");
+      expect(
+        replicaRoot!.style.getPropertyValue("--font-headline"),
+      ).not.toContain("DM Serif Display");
+      // …and the body role rides along, so paragraphs match the portal too.
+      expect(replicaRoot!.style.getPropertyValue("--font-body")).toContain(
+        "Lora",
+      );
+      // The theme's shape still comes through.
+      expect(replicaRoot!.style.getPropertyValue("--portal-radius")).toBe(
+        "0.75rem",
+      );
+      // UI chrome uses the theme's UI font, the way `.portal-root` sets it.
+      expect(replicaRoot!.style.fontFamily).toContain("var(--font-ui)");
+    } finally {
+      mocks.clientPortal.clientData = original;
     }
   });
 });

@@ -38,7 +38,7 @@ import { portalLegalHref } from "@/lib/legal/legal-config";
 import { readLandingDisclosureText } from "@/lib/portal-disclosures";
 import { resolvePortalFooterColor } from "@/lib/portal-footer-color";
 import { PORTAL_FOOTER_ID } from "@/lib/portal-section-anchors";
-import { getPortalShapeCssVars } from "@/lib/typography-themes";
+import { getPortalThemeCssVars } from "@/lib/typography-themes";
 import { usePreviewEditorLayout } from "@/lib/preview-editor-layout";
 import { cn } from "@/lib/utils";
 
@@ -232,14 +232,28 @@ function PreviewPortalPageChrome({
       : null);
 
   return (
-    // The plan's typography tokens (`--portal-radius` and friends) are scoped here, the
-    // way the portal layout scopes them. Without this the editor's Typography section
-    // would change the header and nothing else in the preview.
+    // EVERYTHING the live portal's own root sets from the plan's typography theme:
+    // the three font ROLES (headline / body / UI) AND the corner radius — the same
+    // object `app/(portal)/[id]/layout.tsx` spreads onto `.portal-root`.
+    //
+    // The radius alone was not enough, and the gap is visible: without the font roles
+    // the headings fell through to the app's `:root` default, the legacy DM Serif
+    // Display stack — a heavy display face that reads BOLD — while the live portal
+    // drew them in the plan's theme headline (Playfair Display), and body copy fell
+    // back to Red Hat where the portal uses the theme's body font. Scoping the whole
+    // theme is what makes this replica and the page it photographs agree.
     <div
       style={
-        getPortalShapeCssVars(
-          clientData?.typographyTheme,
-        ) as unknown as React.CSSProperties
+        {
+          ...(getPortalThemeCssVars(
+            clientData?.typographyTheme,
+          ) as unknown as React.CSSProperties),
+          // UI chrome (nav, buttons, labels, inputs) uses the theme's UI role, exactly
+          // as `.portal-root` sets it. Headline and body text override this through
+          // `font-dm-serif` / `font-red-hat`, which read `--font-headline` /
+          // `--font-body` above.
+          fontFamily: "var(--font-ui)",
+        } as React.CSSProperties
       }
     >
       <EmployeeResourcesPortalPage key={reloadKey} clientId={planId} />
