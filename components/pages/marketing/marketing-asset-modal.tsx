@@ -3478,7 +3478,7 @@ export default function MarketingAssetModal({
                   type="button"
                   className={`flex-1 rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
                     noticeType === t
-                      ? "border-gray-900 bg-gray-900 text-white dark:bg-accent-blue dark:text-gray-900"
+                      ? "border-gray-900 bg-gray-900 text-white dark:border-accent-blue dark:bg-accent-blue dark:text-white"
                       : "border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400"
                   }`}
                   onClick={() => setNoticeType(t)}

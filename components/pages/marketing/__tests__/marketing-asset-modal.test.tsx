@@ -2057,6 +2057,32 @@ describe("MarketingAssetModal", () => {
     expect(screen.getByRole("button", { name: /Save Portal Notice/ })).toBeInTheDocument();
   });
 
+  it("writes the active notice type in white on the accent-blue fill", async () => {
+    const user = userEvent.setup();
+    renderModal({
+      assetType: "portal-notice",
+      initialPortalElement: "top-banner",
+    });
+
+    // Text Banner is the default, so it is the one wearing the fill; dark mode
+    // swaps that fill to accent-blue and the label must stay white on it.
+    const textBanner = screen.getByRole("button", { name: "Text Banner" });
+    expect(textBanner.className).toContain("text-white");
+    expect(textBanner.className).not.toContain("dark:text-gray-900");
+    expect(
+      screen.getByRole("button", { name: "Countdown Banner" }).className,
+    ).not.toContain("text-white");
+
+    await user.click(
+      screen.getByRole("button", { name: "Countdown Banner" }),
+    );
+
+    const active = screen.getByRole("button", { name: "Countdown Banner" });
+    expect(active.className).toContain("dark:bg-accent-blue");
+    expect(active.className).toContain("dark:text-white");
+    expect(active.className).not.toContain("dark:text-gray-900");
+  });
+
   it("ticks Today on the Start date and fills it with the app's day", async () => {
     const user = userEvent.setup();
     renderModal({
