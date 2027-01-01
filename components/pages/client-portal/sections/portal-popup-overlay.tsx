@@ -187,10 +187,10 @@ export function PortalPopUpOverlay({
         className="relative mx-4 w-full max-w-md animate-in fade-in zoom-in-95 duration-300"
         style={{ animationDuration: "300ms" }}
       >
-        <div
-          className="rounded-2xl border-2 bg-white shadow-2xl overflow-hidden"
-          style={{ borderColor: brandColor }}
-        >
+        {/* No coloured frame: the card is a white sheet lifted off the page by its
+            shadow, and the brand colour belongs to the call to action inside it, not
+            to an outline around it. */}
+        <div className="rounded-2xl bg-white shadow-2xl overflow-hidden">
           {/* Header area */}
           <div className="p-6 pb-3">
             <div className="flex items-start justify-between gap-3">

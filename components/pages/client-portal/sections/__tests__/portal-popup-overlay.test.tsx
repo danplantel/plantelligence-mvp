@@ -67,4 +67,21 @@ describe("PortalPopUpOverlay placement", () => {
     expect(dialog.className).toContain("inset-y-0");
     expect(dialog.className).toContain("z-[100]");
   });
+
+  it("draws the pop-up card without a coloured frame", async () => {
+    render(<PortalPopUpOverlay clientId="plan-1" companyName="Acme" />);
+
+    const dialog = await screen.findByRole(
+      "dialog",
+      { name: "Open enrollment" },
+      { timeout: 2000 },
+    );
+    const card = dialog.querySelector<HTMLElement>(".rounded-2xl");
+
+    expect(card).not.toBeNull();
+    // A white sheet lifted off the page by its shadow: the plan's colour belongs to
+    // the call to action INSIDE the card, not to an outline drawn around it.
+    expect(card!.className).not.toContain("border");
+    expect(card!.getAttribute("style") ?? "").not.toContain("border");
+  });
 });

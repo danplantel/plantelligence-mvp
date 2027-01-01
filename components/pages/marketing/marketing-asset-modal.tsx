@@ -5412,7 +5412,10 @@ function PopUpPreview({
         </div>
         {/* Popup card */}
         <div className="relative w-full max-w-[400px] mx-4">
-          <div className="rounded-2xl border-2 bg-white shadow-2xl p-6 space-y-4" style={{ borderColor: bgColor }}>
+          {/* No coloured frame — the portal draws this card as a plain white sheet
+              lifted by its shadow, so the preview must not add an outline the
+              participant never sees. */}
+          <div className="rounded-2xl bg-white shadow-2xl p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex-1 min-w-0">
                 <h3 className="text-lg font-bold text-gray-900 leading-snug">{headline || "Announcement"}</h3>
@@ -5460,7 +5463,7 @@ function PopUpPreview({
         <div className="h-20 rounded-lg bg-gray-200 mt-2" />
       </div>
       <div className="absolute inset-0 flex items-center justify-center p-5">
-        <div className="w-full rounded-2xl border-2 bg-white shadow-2xl p-6 space-y-4" style={{ borderColor: bgColor }}>
+        <div className="w-full rounded-2xl bg-white shadow-2xl p-6 space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div className="flex-1 min-w-0">
               <h3 className="text-lg font-bold text-gray-900 leading-snug">{headline || "Announcement"}</h3>
