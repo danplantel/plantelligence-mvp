@@ -46,6 +46,7 @@ import homepageBackgrounds from "@/data/gallery-homepage-backgrounds.json";
 import { useToast } from "@/components/ui/use-toast";
 import { formatUsDate, todayScheduleDayKey } from "@/lib/date";
 import { isPastMeeting } from "@/lib/meetings/meeting-status";
+import { meetingPlaceLine } from "@/lib/meetings/meeting-location";
 import { getFlyerCategoryDisclaimer } from "@/lib/disclaimer-constants";
 import { flyerSupportsColoredText } from "@/lib/marketing/flyer-color-fields";
 import { flyerHeadlineAccentColor } from "@/lib/marketing/flyer-headline-color";
@@ -1089,10 +1090,9 @@ export default function MarketingAssetModal({
         .map((m) => ({
           id: m.id,
           time: formatMeetingTime12h(m.time || ""),
-          location:
-            m.format === "In-Person"
-              ? [m.city, m.state].filter(Boolean).join(", ")
-              : m.platform || m.hubLocation || m.format || "",
+          // One composed place line, so an in-person meeting prints its street
+          // when the row only carries an `address` (see meeting-location.ts).
+          location: meetingPlaceLine(m),
           date: m.date,
           // Drives the flyer's benefit chips: only categories in play are shown.
           category: m.customBenefitsCategory || m.benefitsCategory || "",
@@ -1653,11 +1653,7 @@ export default function MarketingAssetModal({
       setStartDate(m.date);
       setMeetingTime(m.time || "");
       setMeetingPlatform(m.platform || "");
-      setMeetingLocation(
-        m.format === "In-Person"
-          ? [m.city, m.state].filter(Boolean).join(", ") || "In-Person"
-          : m.platform || m.hubLocation || m.format || "Virtual",
-      );
+      setMeetingLocation(meetingPlaceLine(m) || "Virtual");
       setMeetingType(m.meetingType || "");
 
       // The meeting already carries its benefit category — use it for the
@@ -2514,6 +2510,7 @@ export default function MarketingAssetModal({
                 <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
                   {selectableMeetings.map((m) => {
                     const checked = selectedMeetingIds.includes(m.id);
+                    const placeLine = meetingPlaceLine(m);
                     // Sessions must share the flyer's one date.
                     const offDate =
                       !checked &&
@@ -2559,6 +2556,19 @@ export default function MarketingAssetModal({
                             {m.time ? ` · ${formatMeetingTime12h(m.time)}` : ""}
                             {m.meetingType ? ` · ${m.meetingType}` : ""}
                           </span>
+                          {/* Where it happens — an in-person meeting's venue, which
+                              the card never printed at all. The whole address wraps
+                              onto as many lines as it needs: an ellipsis cuts it to
+                              "24108 Manistee Lane, Fl…", which says nothing. */}
+                          {placeLine && (
+                            <span
+                              className="mt-0.5 flex items-start gap-1 text-[11px] text-muted-foreground/80"
+                              title={placeLine}
+                            >
+                              <MapPin className="mt-0.5 h-3 w-3 shrink-0" />
+                              <span className="break-words">{placeLine}</span>
+                            </span>
+                          )}
                           {(m.customBenefitsCategory || m.benefitsCategory) && (
                             <span className="mt-0.5 block text-[11px] text-muted-foreground/80">
                               {m.customBenefitsCategory || m.benefitsCategory}

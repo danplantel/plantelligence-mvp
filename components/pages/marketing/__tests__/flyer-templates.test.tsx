@@ -1508,6 +1508,33 @@ describe("MeetingTemplate2", () => {
     expect(container.textContent).not.toContain("Body copy that should be hidden");
   });
 
+  it("prints an in-person session's whole address on its card", () => {
+    const address = "24108 Manistee Lane, Florence, KY 41042";
+    const { container } = render(
+      <MeetingTemplate2
+        {...baseProps}
+        flyerTemplate="MeetingTemplate2"
+        headline="Open Enrollment"
+        meetingSessions={[
+          { id: "a", time: "9:00 AM", location: address },
+          { id: "b", time: "10:00 AM", location: "East Wing" },
+          { id: "c", time: "11:00 AM", location: "East Wing" },
+          { id: "d", time: "12:00 PM", location: "East Wing" },
+        ]}
+      />,
+    );
+
+    // Four cards on one row leave ~105px of copy per card, so the venue wraps
+    // onto a second line rather than being ellipsized at 26 characters — the
+    // address is the reason the room is findable.
+    const printed = Array.from(container.querySelectorAll("text"))
+      .map((el) => (el.textContent ?? "").trim())
+      .filter(Boolean)
+      .join(" ")
+      .replace(/\s+/g, " ");
+    expect(printed).toContain(address);
+  });
+
   it("dresses the date badge in the flyer theme", () => {
     // Dark: the badge is the theme surface, with white date ink.
     const dark = render(
@@ -1910,6 +1937,42 @@ describe("MeetingTemplate3", () => {
     expect(labels).toHaveLength(2);
     expect(labels[0].getAttribute("y")).toBe(labels[1].getAttribute("y"));
     expect(labels[0].getAttribute("x")).not.toBe(labels[1].getAttribute("x"));
+  });
+
+  it("prints an in-person session's whole address on its item", () => {
+    const address = "24108 Manistee Lane, Florence, KY 41042";
+    const { container } = render(
+      <MeetingTemplate3
+        {...baseProps}
+        flyerTemplate="MeetingTemplate3"
+        headline="Open Enrollment"
+        meetingSessions={[
+          {
+            id: "a",
+            time: "10:00 AM",
+            location: address,
+            date: "2027-05-10",
+            category: "Retirement",
+          },
+          {
+            id: "b",
+            time: "2:00 PM",
+            location: "East",
+            date: "2027-05-11",
+            category: "Group Health",
+          },
+        ]}
+      />,
+    );
+
+    // The venue used to be cut at 26 characters ("24108 Manistee Lane, Fl…");
+    // the whole address prints, wrapping inside its own row when it must.
+    const printed = Array.from(container.querySelectorAll("text"))
+      .map((el) => (el.textContent ?? "").trim())
+      .filter(Boolean)
+      .join(" ")
+      .replace(/\s+/g, " ");
+    expect(printed).toContain(address);
   });
 
   it("wraps a long headline instead of truncating it", () => {

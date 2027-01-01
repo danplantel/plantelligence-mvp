@@ -3386,6 +3386,24 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
               session.category || fallbackCategory,
               isEs,
             );
+            /**
+             * The venue, wrapped onto the card's own width instead of ellipsized at
+             * 26 characters: an in-person session's address is the reason the room
+             * is findable, and "24108 Manistee Lane, Fl…" names nothing. Two lines
+             * is what the card has room for (it ends at y=554).
+             */
+            const locationFont = compact ? 8.5 : 10;
+            const locationChars = Math.max(
+              16,
+              Math.floor(((cardW - 20) * 2) / locationFont),
+            );
+            const locationLines = wrapText(
+              session.location || "",
+              locationChars,
+            ).slice(0, 2);
+            // Lift both lines a touch when the venue needs the second one.
+            const locationY =
+              (benefit ? 542 : 530) - (locationLines.length > 1 ? 5 : 0);
             return (
               <g key={session.id ?? i}>
                 <rect
@@ -3428,15 +3446,26 @@ export function MeetingTemplate2(allProps: FlyerPreviewProps & { sid?: string; s
                   </text>
                 )}
                 {/* Location/platform — a line of its own below the category, so
-                    the two never crowd each other on a narrow card. */}
+                    the two never crowd each other on a narrow card. A long venue
+                    takes a second line rather than being cut short. */}
                 <text
                   x={cardX + 10}
-                  y={benefit ? 542 : 530}
+                  y={locationY}
                   fill="#39404d"
-                  fontSize={compact ? 8.5 : 10}
+                  fontSize={locationFont}
                 >
-                  {truncateText(session.location || "", compact ? 20 : 26)}
+                  {locationLines[0] ?? ""}
                 </text>
+                {locationLines[1] && (
+                  <text
+                    x={cardX + 10}
+                    y={locationY + locationFont + 1}
+                    fill="#39404d"
+                    fontSize={locationFont}
+                  >
+                    {locationLines[1]}
+                  </text>
+                )}
               </g>
             );
           })}
@@ -3820,6 +3849,19 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
             ]
               .filter(Boolean)
               .join(" \u00b7 ");
+            /**
+             * The venue wraps instead of being ellipsized: an in-person session's
+             * address is why the room is findable, and a card has room for a second
+             * line inside its own row. The benefit label shares the first line, so
+             * it shortens the run of text that fits there.
+             */
+            const locationChars = benefit
+              ? Math.floor((sessionColWidth - 70) / 5)
+              : Math.floor(sessionColWidth / 5);
+            const locationLines = wrapText(
+              session.location || "",
+              Math.max(16, locationChars),
+            ).slice(0, 2);
             return (
               <g key={session.id ?? i}>
                 {col === 1 && (
@@ -3838,7 +3880,8 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
                 <text x={itemX} y={labelY + sessionDetailOffset} fill={NAVY} fontSize="12.5" fontWeight="800">
                   {truncateText(detail, 36)}
                 </text>
-                {/* Location row — the item's benefit category sits to its left */}
+                {/* Location row — the item's benefit category sits to its left; a
+                    long venue carries on to a second line under it. */}
                 <text x={itemX} y={labelY + sessionLocationOffset} fill="#39404d" fontSize="10">
                   {benefit && (
                     <tspan fill={NAVY} fontWeight="700" fontSize="8.5" letterSpacing="0.4">
@@ -3848,10 +3891,18 @@ export function MeetingTemplate3(allProps: FlyerPreviewProps & { sid?: string; s
                   {benefit && (
                     <tspan dx="5" fill="#9aa0aa">{"\u00b7"}</tspan>
                   )}
-                  <tspan dx={benefit ? 5 : 0}>
-                    {truncateText(session.location || "", benefit ? 26 : 40)}
-                  </tspan>
+                  <tspan dx={benefit ? 5 : 0}>{locationLines[0] ?? ""}</tspan>
                 </text>
+                {locationLines[1] && (
+                  <text
+                    x={itemX}
+                    y={labelY + sessionLocationOffset + 11}
+                    fill="#39404d"
+                    fontSize="10"
+                  >
+                    {locationLines[1]}
+                  </text>
+                )}
               </g>
             );
           })}

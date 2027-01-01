@@ -645,6 +645,77 @@ describe("MarketingAssetModal", () => {
     expect(screen.queryByText("Past Session")).not.toBeInTheDocument();
   });
 
+  it("prints an in-person meeting's address on its card", async () => {
+    mocks.meetings = [
+      {
+        id: "in-person-street",
+        meeting: "Lunch & Learn",
+        meetingType: "Open Enrollment",
+        client: "Acme",
+        date: "2999-01-01",
+        time: "10:00",
+        duration: "1 hour",
+        format: "In-Person",
+        // The autocomplete never filled these, so only the street exists — the
+        // card used to print nothing at all for the place.
+        address: "400 Market Street",
+        city: "",
+        state: "",
+        attendees: 0,
+        status: "Upcoming",
+      },
+      {
+        id: "in-person-region",
+        meeting: "Room Session",
+        meetingType: "Open Enrollment",
+        client: "Acme",
+        date: "2999-01-02",
+        time: "10:00",
+        duration: "1 hour",
+        format: "In-Person",
+        address: "1 Main Street",
+        city: "Austin",
+        state: "TX",
+        attendees: 0,
+        status: "Upcoming",
+      },
+    ];
+    const user = userEvent.setup();
+    renderModal();
+
+    await user.click(screen.getByText("Meeting Based"));
+
+    const streetCard = screen
+      .getByText("Lunch & Learn")
+      .closest("button") as HTMLElement;
+    expect(streetCard).toHaveTextContent("400 Market Street");
+
+    // The whole address prints: nothing on the line ellipsizes it.
+    const placeLine = screen.getByTitle("400 Market Street");
+    expect(placeLine.querySelector(".truncate")).toBeNull();
+    expect(placeLine.querySelector(".break-words")).not.toBeNull();
+    expect(placeLine).toHaveTextContent("400 Market Street");
+    // A recorded city/state pair still wins — the shorter, more readable line.
+    const regionCard = screen
+      .getByText("Room Session")
+      .closest("button") as HTMLElement;
+    expect(regionCard).toHaveTextContent("Austin, TX");
+
+    // The flyer itself prints the street too, not "In-Person": the summary card
+    // on the editor step carries the same composed place line.
+    await user.click(screen.getByText("Lunch & Learn"));
+    expect(screen.getByText("1/4 selected")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByText("Select a template")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(
+      screen.getByText("Fine-tune the content for your flyer below."),
+    ).toBeInTheDocument();
+
+    expect(screen.getAllByText("400 Market Street").length).toBeGreaterThan(0);
+    expect(screen.queryByText("In-Person")).not.toBeInTheDocument();
+  });
+
   it("explains when every meeting is already past", async () => {
     mocks.meetings = [
       {

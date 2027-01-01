@@ -84,6 +84,7 @@ import {
   isPlaceholderBenefitName,
 } from "@/lib/benefit-custom-name";
 import { meetingStatusLabel } from "@/lib/meetings/meeting-status";
+import { meetingLocationLine } from "@/lib/meetings/meeting-location";
 import { PlanSearchBar } from "@/components/plan-selector/plan-search-bar";
 import {
   getLastPlanId,
@@ -558,37 +559,12 @@ const PORTAL_PREVIEW_WIDTH = 1280;
 
 
 
-/**
- * Where an In-Person (or Online & In-Person) meeting is, as ONE line.
- *
- * A meeting's place is four columns and only the street is required: the dialog asks
- * for the address, and the city / state / zip ride along from the address autocomplete
- * when the advisor picks a suggestion. A location typed by hand — or saved before the
- * autocomplete filled them — therefore has an `address` with an empty `city` and
- * `state`, and rendering `${city}, ${state}` unconditionally printed a bare ", " on
- * the card with the street nowhere in sight.
- *
- * Composed from whatever exists instead: the city/state pair first (it is the shorter,
- * more readable line, and what the card has always shown), then the street address,
- * and an empty string when the meeting has no place at all — which is what the card
- * reads as "TBA".
- */
-function meetingLocationLine(
-  meeting: Pick<Meeting, "address" | "city" | "state">,
-): string {
-  const region = [meeting.city, meeting.state]
-    .map((part) => (part ?? "").trim())
-    .filter(Boolean)
-    .join(", ");
-  if (region) return region;
-  return (meeting.address ?? "").trim();
-}
-
 /** The card's Location value: the composed line, or "TBA" when there is none. */
 function MeetingLocationLine({ meeting }: { meeting: Meeting }) {
   const location = meetingLocationLine(meeting);
   return location ? (
-    <p className="truncate" title={location}>
+    // Wraps rather than ellipsizing: "24108 Manistee Lane, Fl…" names nothing.
+    <p className="break-words" title={location}>
       {location}
     </p>
   ) : (
