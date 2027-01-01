@@ -87,6 +87,26 @@ interface SavedAsset {
 
 const jsonFetcher = (url: string) => fetch(url).then((r) => r.json());
 
+/** The kind pills the Flyers accordion's filter bar offers. */
+type FlyerKindFilter = "All" | "Meeting" | "Topical";
+
+/** The template id a saved flyer was built with ("" when the row records none). */
+function flyerTemplateOf(asset: SavedAsset): string {
+  if (asset.type !== "flyer") return "";
+  const template = ((asset.data ?? {}) as Record<string, unknown>).flyerTemplate;
+  return typeof template === "string" ? template : "";
+}
+
+/**
+ * Which kind of flyer this is — the same reading `formatFlyerMeta` prints for the
+ * row's descriptor. `TopicalTemplate*` is a Topical flyer; everything else
+ * (including a row with no template recorded, which the modal opens as
+ * MeetingTemplate1) is a Meeting one.
+ */
+function flyerKind(asset: SavedAsset): "Meeting" | "Topical" {
+  return flyerTemplateOf(asset).startsWith("Topical") ? "Topical" : "Meeting";
+}
+
 /** Human-friendly topic labels for the built-in topical flyer templates. */
 const TOPICAL_TEMPLATE_TOPICS: Record<string, string> = {
   TopicalTemplate1: "All Your Benefits, One Place",
@@ -106,7 +126,7 @@ function formatFlyerMeta(asset: SavedAsset): string | null {
   const d = (asset.data ?? {}) as Record<string, unknown>;
   const template = (d.flyerTemplate as string) || "";
   const category = (d.flyerCategory as string) || "All Benefits";
-  const isTopical = template.startsWith("Topical");
+  const isTopical = flyerKind(asset) === "Topical";
 
   const parts: string[] = [isTopical ? "Topical" : "Meeting", category];
   if (isTopical) {
@@ -215,6 +235,12 @@ interface MarketingAssetListProps {
   planLogo?: string;
   /** When false, hides the status filter pills (e.g. for the Flyers accordion). */
   showStatusFilter?: boolean;
+  /**
+   * Offers the Flyers accordion's kind pills — All / Meeting / Topical — beside
+   * the Select All tick. Flyers are not notices, so they carry no statuses to
+   * filter by; their kind is the property worth splitting on.
+   */
+  showFlyerKindFilter?: boolean;
 }
 
 /**
@@ -238,9 +264,11 @@ function MarketingAssetListAccordionItem({
   companyName,
   planLogo,
   showStatusFilter = true,
+  showFlyerKindFilter = false,
 }: MarketingAssetListProps) {
   const [statusFilter, setStatusFilter] = useState<MarketingAssetStatus | "All">("All");
   const [typeFilter, setTypeFilter] = useState<AssetType | "All">("All");
+  const [kindFilter, setKindFilter] = useState<FlyerKindFilter>("All");
   const [selectedAssets, setSelectedAssets] = useState<Set<string>>(new Set());
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -252,15 +280,16 @@ function MarketingAssetListAccordionItem({
       assets.filter(
         (a) =>
           (statusFilter === "All" || a.status === statusFilter) &&
-          (typeFilter === "All" || a.type === typeFilter)
+          (typeFilter === "All" || a.type === typeFilter) &&
+          (kindFilter === "All" || (a.type === "flyer" && flyerKind(a) === kindFilter))
       ),
-    [assets, statusFilter, typeFilter],
+    [assets, statusFilter, typeFilter, kindFilter],
   );
 
   // Clear selection when the asset list or filters change
   useEffect(() => {
     setSelectedAssets(new Set());
-  }, [statusFilter, typeFilter, assets]);
+  }, [statusFilter, typeFilter, kindFilter, assets]);
 
   const toggleSelectAsset = useCallback((assetId: string) => {
     setSelectedAssets((prev) => {
@@ -364,6 +393,30 @@ function MarketingAssetListAccordionItem({
                       </button>
                     );
                   })}
+                {/* Kind pills — the Flyers accordion's own filter, the same pill and
+                    the same counts the notices' status pills use. */}
+                {showFlyerKindFilter &&
+                  (["All", "Meeting", "Topical"] as const).map((k) => {
+                    const count =
+                      k === "All"
+                        ? assets.length
+                        : assets.filter((a) => flyerKind(a) === k).length;
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => setKindFilter(k)}
+                        className={cn(
+                          "whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                          kindFilter === k
+                            ? "bg-gray-900 text-white dark:bg-accent-blue dark:text-white"
+                            : "bg-gray-100 text-gray-500 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700",
+                        )}
+                      >
+                        {k} <span className="opacity-60">({count})</span>
+                      </button>
+                    );
+                  })}
               </div>
               {/* Type filter dropdown */}
               {typeOptions.length > 1 && (
@@ -420,14 +473,18 @@ function MarketingAssetListAccordionItem({
                     </svg>
                   </div>
                   <p className="text-sm font-medium text-gray-600 dark:text-gray-400">
-                    {statusFilter === "All"
-                      ? emptyTitle
-                      : `No assets with "${statusFilter}" status`}
+                    {statusFilter !== "All"
+                      ? `No assets with "${statusFilter}" status`
+                      : kindFilter !== "All"
+                        ? `No ${kindFilter} flyers`
+                        : emptyTitle}
                   </p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {statusFilter === "All"
-                      ? emptyDescription
-                      : "Try selecting a different status filter or create a new asset."}
+                    {statusFilter !== "All"
+                      ? "Try selecting a different status filter or create a new asset."
+                      : kindFilter !== "All"
+                        ? "Try the other kind, or create a new flyer above."
+                        : emptyDescription}
                   </p>
                 </div>
               ) : (
@@ -958,6 +1015,7 @@ export default function MarketingPage() {
               isLoading={isLoadingAssets}
               typeOptions={[{ value: "All", label: "All Types" }]}
               showStatusFilter={false}
+              showFlyerKindFilter
               emptyTitle="No flyers yet"
               emptyDescription="Create your first flyer above."
               onPreview={handlePreviewAsset}

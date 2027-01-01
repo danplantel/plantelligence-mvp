@@ -451,6 +451,49 @@ describe("Marketing asset lists", () => {
     expect(screen.queryByText("News")).not.toBeInTheDocument();
   });
 
+  it("filters the flyers by kind", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    // The kind pills sit beside the Flyers accordion's Select All tick and count
+    // the flyers they filter.
+    expect(screen.getByRole("button", { name: "All (2)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Meeting (1)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Topical (1)" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Meeting (1)" }));
+
+    expect(screen.getByText(/Meeting · Retirement · Webinar ·/)).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "Topical · Group Health · Retirement Savings From Former Employer",
+      ),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Topical (1)" }));
+
+    expect(
+      screen.getByText(
+        "Topical · Group Health · Retirement Savings From Former Employer",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Meeting · Retirement · Webinar ·/)).not.toBeInTheDocument();
+  });
+
+  it("explains an empty kind filter", async () => {
+    const user = userEvent.setup();
+    // Only the meeting flyer — nothing to show under Topical.
+    mocks.assetsData = { data: [ASSETS[0]] };
+    renderPage();
+
+    await user.click(screen.getByRole("button", { name: "Topical (0)" }));
+
+    expect(screen.getByText("No Topical flyers")).toBeInTheDocument();
+    expect(
+      screen.getByText("Try the other kind, or create a new flyer above."),
+    ).toBeInTheDocument();
+  });
+
   it("renders type labels and flyer metadata", () => {
     renderPage();
 
