@@ -67,12 +67,22 @@ export interface ConnectedMailbox {
   email: string;
 }
 
+/**
+ * The mailbox this advisor has connected — at most ONE.
+ *
+ * One mailbox at a time is the product rule: the advisor picks a single
+ * provider, and every "Send on …" action names it. `saveMailboxConnection`
+ * deletes the other provider's row, so a clean database only ever holds one;
+ * this read-side guard keeps an account that connected both before the rule
+ * existed consistent too — the NEWEST connection is the one reported, instead
+ * of handing the UI a pair of mailboxes it would have to guess between.
+ */
 export async function listMailboxConnections(
   userId: string,
 ): Promise<ConnectedMailbox[]> {
   const rows = await mailbox.findMany({
     where: { userId },
-    orderBy: { createdAt: "asc" },
+    orderBy: { createdAt: "desc" },
     select: { provider: true, email: true },
   });
   return rows
@@ -82,7 +92,8 @@ export async function listMailboxConnections(
     }))
     .filter(
       (row) => row.provider === "google" || row.provider === "microsoft",
-    );
+    )
+    .slice(0, 1);
 }
 
 export async function saveMailboxConnection(input: {
@@ -121,6 +132,15 @@ export async function saveMailboxConnection(input: {
       scope: input.tokens.scope ?? null,
     },
   });
+
+  // ONE mailbox per advisor. Writing this provider's tokens replaces whichever
+  // other mailbox was connected, so the database can never hold both: the next
+  // read reports the mailbox that was just granted, and every send action names
+  // it. Deleting AFTER the upsert means a failed write leaves the previous
+  // connection intact rather than dropping the advisor to none.
+  const otherProvider: MailboxProviderId =
+    input.provider === "google" ? "microsoft" : "google";
+  await mailbox.deleteMany({ where: { userId: input.userId, provider: otherProvider } });
 }
 
 export async function deleteMailboxConnection(

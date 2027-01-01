@@ -12,13 +12,21 @@ import { useMailboxStatus, type MailboxProviderKey } from "@/hooks/useMailboxSta
 import { cn } from "@/lib/utils";
 
 /**
- * "Connect email providers" — one toggle per supported mailbox.
+ * "Connect email providers" — one toggle per supported mailbox, and only ONE
+ * mailbox connected at a time.
  *
  * Shared by the Share Meeting dialog (under *Include resources*) and Settings →
  * Profile, so a mailbox is connected or disconnected in exactly one way from
  * either surface: **off** starts the provider's OAuth grant **in this tab** (the
  * advisor comes straight back here), **on** forgets the stored connection with
  * `DELETE /api/mailbox/{provider}`.
+ *
+ * The single-mailbox rule is enforced in three places so the UI can never
+ * disagree with the data: while one provider is connected the other toggle is
+ * CLOSED (`data-state="blocked"`, disabled, telling the advisor to disconnect
+ * the first); `POST /api/mailbox/connect/<other>` refuses to start a second
+ * grant; and `saveMailboxConnection` drops any other provider's row, so the
+ * database holds at most one connection per advisor.
  */
 export interface EmailProvidersSectionProps {
   /**
@@ -175,6 +183,13 @@ export function EmailProvidersSection({
   const renderNotice = (provider: MailboxProviderKey) => {
     if (!notice || notice.provider !== provider) return null;
     const label = provider === "microsoft" ? "Outlook" : "Gmail";
+    const otherLabel = provider === "microsoft" ? "Gmail" : "Outlook";
+    // The one-mailbox refusal has a sentence of its own — the raw code reads as
+    // "another provider connected", which does not say what to do about it.
+    const detail =
+      notice.code === "another_provider_connected"
+        ? `only one mailbox can be connected at a time — disconnect ${otherLabel} first`
+        : notice.code.replace(/_/g, " ");
     return (
       <p
         role="status"
@@ -183,8 +198,7 @@ export function EmailProvidersSection({
       >
         <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
         <span>
-          Couldn&rsquo;t connect {label}:{" "}
-          {notice.code.replace(/_/g, " ")}.
+          Couldn&rsquo;t connect {label}: {detail}.
         </span>
       </p>
     );
@@ -192,6 +206,8 @@ export function EmailProvidersSection({
 
   const renderToggle = (provider: MailboxProviderKey) => {
     const label = provider === "microsoft" ? "Outlook" : "Gmail";
+    const otherProvider = PROVIDERS.find((entry) => entry !== provider)!;
+    const otherLabel = otherProvider === "microsoft" ? "Outlook" : "Gmail";
     const Logo = provider === "microsoft" ? OutlookLogo : GmailLogo;
     const unavailable = mailboxStatus?.configured?.[provider] === false;
     const connected = connectedProviders.has(provider);
@@ -199,6 +215,13 @@ export function EmailProvidersSection({
     const busy = disconnecting === provider;
     const shell =
       "flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors";
+    /**
+     * The OTHER provider is the one connected. Only one mailbox may be connected
+     * at a time, so this toggle is closed until that one is disconnected — the
+     * advisor always knows which mailbox their invitations are sent from.
+     */
+    const blockedByOther =
+      !connected && connectedProviders.has(otherProvider);
 
     if (unavailable) {
       return (
@@ -221,6 +244,34 @@ export function EmailProvidersSection({
             </span>
             <span className="block text-[11px] text-muted-foreground">
               Not available
+            </span>
+          </span>
+        </button>
+      );
+    }
+
+    if (blockedByOther) {
+      return (
+        <button
+          key={provider}
+          type="button"
+          disabled
+          aria-pressed={false}
+          data-testid={`${testIdPrefix}-${provider}`}
+          data-state="blocked"
+          title={`Only one mailbox can be connected at a time — disconnect ${otherLabel} to use ${label}.`}
+          className={cn(
+            shell,
+            "cursor-not-allowed border-dashed border-border/70 bg-muted/20 opacity-70",
+          )}
+        >
+          <Logo className="h-5 w-5 shrink-0" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-medium text-foreground">
+              {label}
+            </span>
+            <span className="block text-[11px] text-muted-foreground">
+              Disconnect {otherLabel} first
             </span>
           </span>
         </button>
@@ -292,7 +343,11 @@ export function EmailProvidersSection({
           className="text-[11px] text-muted-foreground"
           data-testid={`${testIdPrefix}-count`}
         >
-          {connectedProviders.size} of 2 connected
+          {connectedProviders.size === 0
+            ? "No mailbox connected"
+            : connectedProviders.size === 1
+              ? "1 mailbox connected"
+              : `${connectedProviders.size} mailboxes connected`}
         </span>
       </div>
       <div className="grid gap-2 sm:grid-cols-2" data-testid={`${testIdPrefix}-toggles`}>
@@ -305,8 +360,9 @@ export function EmailProvidersSection({
       </div>
       {showHint && (
         <p className="text-[11px] leading-relaxed text-muted-foreground">
-          Turn a provider on to connect it, off to disconnect it. A connected
-          mailbox powers its{" "}
+          Turn a provider on to connect it, off to disconnect it. One mailbox at
+          a time — disconnect it to switch providers. A connected mailbox powers
+          its{" "}
           <span className="font-medium text-foreground/80">Send on …</span>{" "}
           action wherever the branded email is shared.
         </p>

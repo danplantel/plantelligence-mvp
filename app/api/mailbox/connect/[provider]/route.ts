@@ -10,6 +10,7 @@ import {
   mailboxRedirectUri,
   safeReturnTo,
 } from "@/lib/mailbox/providers";
+import { listMailboxConnections } from "@/lib/mailbox/store.server";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +48,25 @@ export async function GET(
   }
 
   const origin = new URL(request.url).origin;
+
+  // ONE mailbox at a time. The settings panel closes the other provider's
+  // toggle, but a bookmark or a stale tab could still land here: refuse the
+  // grant and say why under the toggle the advisor clicked, instead of quietly
+  // replacing the mailbox their invitations are sent from.
+  const otherProvider = provider.id === "google" ? "microsoft" : "google";
+  const connections = await listMailboxConnections(session.user.id).catch(
+    () => [],
+  );
+  if (connections.some((row) => row.provider === otherProvider)) {
+    const destination = new URL(
+      safeReturnTo(request.nextUrl.searchParams.get("returnTo")),
+      origin,
+    );
+    destination.searchParams.set("mailbox_error", "another_provider_connected");
+    destination.searchParams.set("mailbox_provider", provider.id);
+    return NextResponse.redirect(destination);
+  }
+
   const state = crypto.randomUUID();
   const redirectUri = mailboxRedirectUri(provider.id, origin);
   // One line, so a provider-side "redirect_uri is not valid" is one glance away

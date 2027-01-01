@@ -31,6 +31,10 @@ const meetingsTests = [
   "lib/mailbox/__tests__/mailbox-crypto.test.ts",
   "lib/mailbox/__tests__/mailbox-drafts.test.ts",
   "lib/mailbox/__tests__/mailbox-providers.test.ts",
+  // One mailbox per advisor: the store drops the other provider, and the shared
+  // "Connect email providers" panel closes the other toggle
+  "lib/mailbox/__tests__/mailbox-store.test.ts",
+  "components/settings/__tests__/email-providers-section.test.tsx",
   "components/share/__tests__/share-meeting-dialog.test.tsx",
   "lib/__tests__/meeting-reminders.test.ts",
   "lib/__tests__/meeting-status.test.ts",

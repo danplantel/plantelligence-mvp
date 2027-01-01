@@ -548,7 +548,9 @@ describe("ShareMeetingDialog", () => {
     expect(screen.getByTestId("share-provider-google")).toBeInTheDocument();
   });
 
-  it("renames the mailbox actions to Send on Gmail / Send on Outlook once connected", async () => {
+  it("offers the one connected mailbox's action as Send on Gmail", async () => {
+    // ONE mailbox per advisor: the status route reports a single connection, so
+    // exactly one send action appears in the footer.
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url?: string) => {
@@ -558,7 +560,6 @@ describe("ShareMeetingDialog", () => {
             json: async () => ({
               connections: [
                 { provider: "google", email: "advisor@gmail.com" },
-                { provider: "microsoft", email: "advisor@outlook.com" },
               ],
               configured: { google: true, microsoft: true },
             }),
@@ -575,9 +576,10 @@ describe("ShareMeetingDialog", () => {
     await mutate("/api/mailbox/status");
 
     const gmail = await screen.findByTestId("share-create-draft-google");
-    const outlook = await screen.findByTestId("share-create-draft-microsoft");
     await waitFor(() => expect(gmail).toHaveTextContent("Send on Gmail"));
-    expect(outlook).toHaveTextContent("Send on Outlook");
+    expect(
+      screen.queryByTestId("share-create-draft-microsoft"),
+    ).not.toBeInTheDocument();
   });
 
   it("offers Outlook then Gmail provider toggles under Include resources", async () => {
@@ -603,7 +605,7 @@ describe("ShareMeetingDialog", () => {
     expect(gmail).toHaveAttribute("data-state", "off");
     expect(outlook).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByTestId("share-provider-count")).toHaveTextContent(
-      "0 of 2 connected",
+      "No mailbox connected",
     );
     expect(outlook.querySelector("svg")).not.toBeNull();
     expect(gmail.querySelector("svg")).not.toBeNull();
@@ -701,7 +703,12 @@ describe("ShareMeetingDialog", () => {
     expect(outlook).toHaveAttribute("aria-pressed", "true");
     expect(outlook).toHaveTextContent("advisor@outlook.com");
     expect(screen.getByTestId("share-provider-count")).toHaveTextContent(
-      "1 of 2 connected",
+      "1 mailbox connected",
+    );
+    // The other provider is closed while Outlook is connected.
+    expect(screen.getByTestId("share-provider-google")).toHaveAttribute(
+      "data-state",
+      "blocked",
     );
 
     // On → the toggle forgets the stored connection.
