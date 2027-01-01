@@ -656,11 +656,21 @@ describe("PortalHeader typography theme", () => {
     expect(cta.className).not.toContain("rounded-full");
   });
 
-  it("leaves the theme alone when the caller does not pass one", () => {
+  it("resolves an unset theme to Classic, as .portal-root does", () => {
     mocks.pathname = "/plan-1/retirement";
     render(<PortalHeader clientId="plan-1" />);
 
     const header = document.querySelector("header") as HTMLElement;
-    expect(header.getAttribute("style") ?? "").not.toContain("--portal-radius");
+    const style = header.getAttribute("style") ?? "";
+
+    // A plan with no stored theme IS Classic on the live portal, because `.portal-root`
+    // always publishes the three roles. The header has to publish the same ones: left
+    // unstyled it fell back to the app's `:root` defaults — the legacy DM Serif headline
+    // over the Manrope UI — and named a different typeface than the page beneath it.
+    expect(style).toContain("--portal-radius");
+    expect(style).toContain("--font-headline");
+    expect(style).toContain("Playfair Display");
+    expect(style).not.toContain("DM Serif Display");
+    expect(style).toContain("var(--font-ui)");
   });
 });

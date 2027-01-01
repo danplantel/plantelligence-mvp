@@ -224,13 +224,18 @@ export function PortalHeader({
    * buttons and labels: the live portal sets it on `.portal-root`, and without
    * it here a preview's header would fall back to the app's font while the page
    * beneath it used the plan's.
+   *
+   * Scoped UNCONDITIONALLY, including for a plan with no stored theme — that plan
+   * resolves to Classic on the live portal, because `.portal-root` always publishes
+   * the three roles. Leaving the style off in that case fell the header back to the
+   * app's `:root` defaults (the legacy DM Serif headline over the Manrope UI) while
+   * the page under it was drawn in Classic, so the two halves of one preview — or one
+   * dashboard replica — named two different typefaces.
    */
-  const themeStyle = typographyTheme
-    ? ({
-        ...getPortalThemeCssVars(typographyTheme),
-        fontFamily: "var(--font-ui)",
-      } as React.CSSProperties)
-    : undefined;
+  const themeStyle = {
+    ...getPortalThemeCssVars(typographyTheme),
+    fontFamily: "var(--font-ui)",
+  } as React.CSSProperties;
 
   // ── The header's one call to action ──
   // Both modes render only on a Benefit Hub page (see `showHeaderCta` below);
