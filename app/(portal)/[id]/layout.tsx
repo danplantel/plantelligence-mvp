@@ -39,6 +39,7 @@ import {
   isPlaceholderBenefitName,
 } from "@/lib/benefit-custom-name";
 import { getPortalCountdown, normalizePortalCtaUrl } from "@/lib/portal-banner";
+import { onBrandTextColor } from "@/lib/color-utils";
 import { resolvePortalFooterColor } from "@/lib/portal-footer-color";
 import { portalLegalHref } from "@/lib/legal/legal-config";
 import { holdPortalLightSurface } from "@/lib/portal-light-surface";
@@ -468,6 +469,21 @@ function ClientViewLayoutContent({ children }: { children: React.ReactNode }) {
   const portalCtaUrl = normalizePortalCtaUrl(
     bannerData.portalCtaUrl as string | undefined,
   );
+  /**
+   * The CTA button's OWN colour, as chosen in the Portal Notice editor (`buttonColor`).
+   *
+   * It was being ignored here: the button was hard-coded to a translucent black pill,
+   * so the advisor's pick showed in the editor's preview and then vanished in the
+   * portal. The label colour comes from the fill rather than from the banner's white
+   * text — a plan's secondary colour is often light, and white on it is unreadable.
+   *
+   * A notice saved before that control existed carries no colour, and keeps the
+   * translucent pill — it reads on any banner background.
+   */
+  const ctaButtonColor = String(bannerData.buttonColor ?? "").trim();
+  const ctaButtonStyle: React.CSSProperties = ctaButtonColor
+    ? { background: ctaButtonColor, color: onBrandTextColor(ctaButtonColor) }
+    : { background: "rgba(0,0,0,0.25)", color: "#ffffff" };
 
   const [countdown, setCountdown] = useState({
     d: 0,
@@ -635,15 +651,15 @@ function ClientViewLayoutContent({ children }: { children: React.ReactNode }) {
                       href={portalCtaUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex max-w-[45vw] items-center truncate rounded-lg px-3 py-1.5 text-[11px] font-semibold text-white shadow-sm hover:opacity-90 transition-opacity sm:max-w-none sm:px-4 sm:py-1.5 sm:text-xs"
-                      style={{ background: `rgba(0,0,0,0.25)` }}
+                      className="inline-flex max-w-[45vw] items-center truncate rounded-lg px-3 py-1.5 text-[11px] font-semibold shadow-sm hover:opacity-90 transition-opacity sm:max-w-none sm:px-4 sm:py-1.5 sm:text-xs"
+                      style={ctaButtonStyle}
                     >
                       {ctaText}
                     </a>
                   ) : (
                     <span
-                      className="inline-flex max-w-[45vw] items-center truncate rounded-lg px-3 py-1.5 text-[11px] font-semibold text-white shadow-sm sm:max-w-none sm:px-4 sm:py-1.5 sm:text-xs"
-                      style={{ background: `rgba(0,0,0,0.25)` }}
+                      className="inline-flex max-w-[45vw] items-center truncate rounded-lg px-3 py-1.5 text-[11px] font-semibold shadow-sm sm:max-w-none sm:px-4 sm:py-1.5 sm:text-xs"
+                      style={ctaButtonStyle}
                     >
                       {ctaText}
                     </span>

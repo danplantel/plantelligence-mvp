@@ -462,6 +462,85 @@ describe("portal layout banner", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("paints the CTA in the notice's own button colour", async () => {
+    mocks.fetch.mockResolvedValue(
+      jsonResponse({
+        success: true,
+        data: [
+          {
+            id: "a1",
+            headline: "Notice",
+            bgColor: "#111",
+            ctaText: "Learn more",
+            createdAt: "",
+            data: {
+              buttonColor: "#123456",
+              portalCtaUrl: "https://example.com",
+            },
+          },
+        ],
+      }),
+    );
+    renderLayout();
+
+    // The colour the advisor chose in the Portal Notice editor — the banner used to
+    // hard-code a translucent black pill, so their pick showed in the editor's preview
+    // and then vanished in the portal.
+    const cta = await screen.findByRole("link", { name: "Learn more" });
+    expect(cta).toHaveStyle({ backgroundColor: "#123456" });
+    expect(cta).toHaveStyle({ color: "#FFFFFF" });
+  });
+
+  it("gives a light button colour a dark label", async () => {
+    mocks.fetch.mockResolvedValue(
+      jsonResponse({
+        success: true,
+        data: [
+          {
+            id: "a1",
+            headline: "Notice",
+            bgColor: "#111",
+            ctaText: "Learn more",
+            createdAt: "",
+            data: {
+              buttonColor: "#ffffff",
+              portalCtaUrl: "https://example.com",
+            },
+          },
+        ],
+      }),
+    );
+    renderLayout();
+
+    const cta = await screen.findByRole("link", { name: "Learn more" });
+    expect(cta).toHaveStyle({ backgroundColor: "#ffffff" });
+    // White on a white pill would be invisible; the label follows the fill.
+    expect(cta).toHaveStyle({ color: "#000000" });
+  });
+
+  it("keeps the translucent pill for a notice with no button colour", async () => {
+    mocks.fetch.mockResolvedValue(
+      jsonResponse({
+        success: true,
+        data: [
+          {
+            id: "a1",
+            headline: "Notice",
+            bgColor: "#111",
+            ctaText: "Learn more",
+            createdAt: "",
+            data: { portalCtaUrl: "https://example.com" },
+          },
+        ],
+      }),
+    );
+    renderLayout();
+
+    const cta = await screen.findByRole("link", { name: "Learn more" });
+    expect(cta).toHaveStyle({ backgroundColor: "rgba(0, 0, 0, 0.25)" });
+    expect(cta).toHaveStyle({ color: "#ffffff" });
+  });
+
   it("counts down to the target and then reports it expired", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
