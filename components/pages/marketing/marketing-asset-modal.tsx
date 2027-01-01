@@ -761,6 +761,12 @@ export default function MarketingAssetModal({
   const [portalElement, setPortalElement] = useState<PortalNoticeElement | null>(null);
   const [noticeType, setNoticeType] = useState<"text" | "countdown">("text");
   const [countdownTarget, setCountdownTarget] = useState("");
+  /**
+   * The countdown target WE derived from the End date (see the effect below), kept so a
+   * time the advisor picked themselves — or one loaded from a saved notice — is never
+   * overwritten.
+   */
+  const autoCountdownTargetRef = useRef("");
   const [portalCtaUrl, setPortalCtaUrl] = useState("");
   const [buttonColor, setButtonColor] = useState(planSecondaryColor || "#ffffff");
 
@@ -1292,6 +1298,7 @@ export default function MarketingAssetModal({
       setAssetStatus("Draft");
       setNoticeType("text");
       setCountdownTarget("");
+      autoCountdownTargetRef.current = "";
       setPortalCtaUrl("");
       setButtonColor(planSecondaryColor || "#ffffff");
       setCtaText("");
@@ -1303,6 +1310,31 @@ export default function MarketingAssetModal({
       setPortalElement(null);
     }
   }, [open, assetType, editingAsset]);
+
+  /* ── A Countdown Banner counts down to its own End date ────────────────────
+     The Top Banner already asks for an End date — the last day it runs — so asking for
+     the same moment a second time, as a target date AND time, was a second place for the
+     two to disagree (the banner could keep running days after its countdown hit zero, or
+     vanish while the clock still read time left). The target is therefore derived from
+     the End date: that day at 23:59, the moment the countdown really should reach zero —
+     a midnight target would sit at "expired" for the banner's whole final day.
+
+     The advisor can still pick a time of their own: the fill only happens while the
+     field is empty, or still holds the value we derived ourselves. */
+  useEffect(() => {
+    if (noticeType !== "countdown") return;
+    if (!endDate) return;
+    const derived = `${endDate}T23:59`;
+    if (countdownTarget === derived) {
+      autoCountdownTargetRef.current = derived;
+      return;
+    }
+    const untouched =
+      !countdownTarget || countdownTarget === autoCountdownTargetRef.current;
+    if (!untouched) return;
+    autoCountdownTargetRef.current = derived;
+    setCountdownTarget(derived);
+  }, [noticeType, endDate, countdownTarget]);
 
   /* ── Unsaved-close guard ───────────────────────────────────────────────
      This editor has an explicit Save (the asset's status is chosen here), so
@@ -3421,6 +3453,10 @@ export default function MarketingAssetModal({
                 value={countdownTarget}
                 onChange={setCountdownTarget}
               />
+              <p className="text-[11px] text-muted-foreground">
+                Follows the End date above — pick a different time only if the
+                countdown should stop earlier that day.
+              </p>
             </div>
           )}
           <div className="space-y-1.5">

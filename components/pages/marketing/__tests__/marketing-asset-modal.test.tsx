@@ -2056,6 +2056,59 @@ describe("MarketingAssetModal", () => {
     expect(screen.getByRole("button", { name: /Save Portal Notice/ })).toBeInTheDocument();
   });
 
+  it("targets the Countdown Banner at the End date the advisor already picked", async () => {
+    const user = userEvent.setup();
+    renderModal({
+      assetType: "portal-notice",
+      initialPortalElement: "top-banner",
+    });
+
+    fireEvent.change(document.getElementById("endDate")!, {
+      target: { value: "2026-06-30" },
+    });
+    await user.click(screen.getByRole("button", { name: "Countdown Banner" }));
+
+    // The target is the banner's own last day at 23:59 — the moment the countdown
+    // should reach zero, rather than a second date the advisor had to type again.
+    const target = screen.getByLabelText("Select countdown date and time");
+    expect(target).toHaveValue("Jun 30, 2026 11:59 PM");
+  });
+
+  it("follows a later change of the End date until a time is picked by hand", async () => {
+    const user = userEvent.setup();
+    renderModal({
+      assetType: "portal-notice",
+      initialPortalElement: "top-banner",
+    });
+
+    const endDate = document.getElementById("endDate")!;
+    fireEvent.change(endDate, { target: { value: "2026-06-30" } });
+    await user.click(screen.getByRole("button", { name: "Countdown Banner" }));
+
+    // Still the derived value, so moving the End date moves the target with it.
+    fireEvent.change(endDate, { target: { value: "2026-07-15" } });
+    expect(
+      screen.getByLabelText("Select countdown date and time"),
+    ).toHaveValue("Jul 15, 2026 11:59 PM");
+
+    // A time the advisor chose themselves stands: the banner can stop its countdown
+    // before the day it runs out.
+    await user.click(screen.getByLabelText("Select countdown date and time"));
+    fireEvent.change(document.querySelector('input[type="time"]')!, {
+      target: { value: "09:30" },
+    });
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+
+    expect(
+      screen.getByLabelText("Select countdown date and time"),
+    ).toHaveValue("Jul 15, 2026 9:30 AM");
+
+    fireEvent.change(endDate, { target: { value: "2026-08-01" } });
+    expect(
+      screen.getByLabelText("Select countdown date and time"),
+    ).toHaveValue("Jul 15, 2026 9:30 AM");
+  });
+
   it("caps flyer fields on their visible text, ignoring formatting markers", async () => {
     const user = userEvent.setup();
     renderModal();
