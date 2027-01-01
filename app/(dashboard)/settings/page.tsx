@@ -12,6 +12,9 @@ import useSWR from "swr";
 import { useForm } from "react-hook-form";
 import { usePageTitleContext } from "@/hooks/usePageTitleContext";
 import { useViewerAccess } from "@/hooks/useViewerAccess";
+import { useAutosave } from "@/hooks/useAutosave";
+import { SaveStatusToast } from "@/components/layout/save-status-toast";
+import type { SaveStatus } from "@/components/layout/save-status-badge";
 import { useOnboardingWizardStore } from "@/lib/onboarding-wizard-store";
 import { fetchProfileOnce, invalidateProfileCache } from "@/lib/fetch-profile";
 import { step2ServicesToCategories } from "@/lib/service-categories";
@@ -56,8 +59,6 @@ import {
   User,
   Building2,
   Briefcase,
-  AlertTriangle,
-  Circle,
   Trash2,
   ShieldAlert,
   Loader2,
@@ -159,7 +160,14 @@ export default function SettingsPage() {
     () => !useOnboardingWizardStore.getState().stepData?.userSetup,
   );
   const [activeTab, setActiveTab] = useState("profile");
-  const [pendingTab, setPendingTab] = useState<string | null>(null);
+  /**
+   * Why the last automatic write failed, when one did.
+   *
+   * The autosave reports through the shared `SaveStatusToast`, and this is the
+   * sentence it wears — the same wording the handlers used for the explicit
+   * Save. A new edit clears it (`autosaveVersion` below).
+   */
+  const [autosaveFailure, setAutosaveFailure] = useState<string | null>(null);
   // Portal target for the tab bar — the Header renders <div id="header-tabs-portal" />
   // and the TabsList is portalled into it, so the tabs live in the fixed header and
   // stay visible while the page scrolls. Same arrangement as Edit Plan / Edit Client /
@@ -191,8 +199,6 @@ export default function SettingsPage() {
     ];
     if (knownTabs.includes(requested)) setActiveTab(requested);
   }, [isCollaborator]);
-  const [showUnsavedChangesDialog, setShowUnsavedChangesDialog] =
-    useState(false);
   const [showDeleteConfirmDialog, setShowDeleteConfirmDialog] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deletionSuccess, setDeletionSuccess] = useState(false);
@@ -1059,13 +1065,26 @@ export default function SettingsPage() {
   // no second writer to race.
 
   /**
+   * Say a write failed.
+   *
+   * The automatic write runs without a button of its own, so its failure is
+   * the `SaveStatusToast`'s to report (`silent`) — the bar then offers an
+   * explicit Save for the states autosave could not finish.
+   */
+  const reportSaveFailure = useCallback((message: string, silent: boolean) => {
+    if (silent) setAutosaveFailure(message);
+    else toast.error(message);
+  }, []);
+
+  /**
    * Save the Profile tab. Returns whether the save actually happened.
    *
-   * The boolean exists for `handleSaveAndContinue`: a validation failure or a
-   * rejected request has to stop the tab switch, otherwise the dialog would
-   * take "Save & Continue" at its word and abandon the edits it failed to save.
+   * `silent` is the autosave: the write goes through, but the outcome is
+   * reported by `SaveStatusToast` instead of a toast per keystroke.
    */
-  const handleSaveUserSetup = async (): Promise<boolean> => {
+  const handleSaveUserSetup = async ({
+    silent = false,
+  }: { silent?: boolean } = {}): Promise<boolean> => {
     setIsSaving(true);
     try {
       const data = userSetupForm.getValues();
@@ -1078,7 +1097,7 @@ export default function SettingsPage() {
           type: "manual",
           message: "Organization email is required",
         });
-        toast.error("Organization email is required");
+        reportSaveFailure("Organization email is required", silent);
         return false;
       }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(orgEmail)) {
@@ -1086,7 +1105,7 @@ export default function SettingsPage() {
           type: "manual",
           message: "Please enter a valid organization email",
         });
-        toast.error("Please enter a valid organization email");
+        reportSaveFailure("Please enter a valid organization email", silent);
         return false;
       }
       userSetupForm.clearErrors("organizationEmail");
@@ -1157,11 +1176,11 @@ export default function SettingsPage() {
       await refreshProfile();
       userSetupForm.reset(data, { keepDirtyValues: false });
       setInitialUserSetup(JSON.parse(JSON.stringify(data)));
-      toast.success("User profile updated successfully!");
+      if (!silent) toast.success("User profile updated successfully!");
       return true;
     } catch (error) {
       console.error("Error saving user setup:", error);
-      toast.error("Failed to save user profile");
+      reportSaveFailure("Failed to save user profile", silent);
       return false;
     } finally {
       setIsSaving(false);
@@ -1172,7 +1191,9 @@ export default function SettingsPage() {
    * Save the Branding tab. Returns false only when the whole save threw: the two
    * best-effort writes inside it warn instead, by design.
    */
-  const handleSaveBranding = async (): Promise<boolean> => {
+  const handleSaveBranding = async ({
+    silent = false,
+  }: { silent?: boolean } = {}): Promise<boolean> => {
     setIsSaving(true);
     try {
       const data = brandingForm.getValues();
@@ -1280,11 +1301,11 @@ export default function SettingsPage() {
       await refreshProfile();
       brandingForm.reset(brandingPayload, { keepDirtyValues: false });
       setInitialBranding(JSON.parse(JSON.stringify(brandingPayload)));
-      toast.success("Branding settings updated successfully!");
+      if (!silent) toast.success("Branding settings updated successfully!");
       return true;
     } catch (error) {
       console.error("Error saving branding:", error);
-      toast.error("Failed to save branding settings");
+      reportSaveFailure("Failed to save branding settings", silent);
       return false;
     } finally {
       setIsSaving(false);
@@ -1292,7 +1313,9 @@ export default function SettingsPage() {
   };
 
   /** Save the Organization tab. Returns whether the write succeeded. */
-  const handleSaveOrganization = async (): Promise<boolean> => {
+  const handleSaveOrganization = async ({
+    silent = false,
+  }: { silent?: boolean } = {}): Promise<boolean> => {
     setIsSaving(true);
     try {
       const formData = organizationForm.getValues();
@@ -1309,7 +1332,10 @@ export default function SettingsPage() {
       // the tenancy root holds the firm profile too.
       const userId = userProfile?.id || cachedProfile?.id;
       if (!userId) {
-        toast.error("Could not identify your account. Reload and try again.");
+        reportSaveFailure(
+          "Could not identify your account. Reload and try again.",
+          silent,
+        );
         return false;
       }
 
@@ -1329,18 +1355,21 @@ export default function SettingsPage() {
 
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
-        toast.error(body?.error || "Failed to save organization settings");
+        reportSaveFailure(
+          body?.error || "Failed to save organization settings",
+          silent,
+        );
         return false;
       }
 
       await refreshProfile();
       organizationForm.reset(formData, { keepDirtyValues: false });
       setInitialOrganization(JSON.parse(JSON.stringify(formData)));
-      toast.success("Organization settings updated successfully!");
+      if (!silent) toast.success("Organization settings updated successfully!");
       return true;
     } catch (error) {
       console.error("Error saving organization:", error);
-      toast.error("Failed to save organization settings");
+      reportSaveFailure("Failed to save organization settings", silent);
       return false;
     } finally {
       setIsSaving(false);
@@ -1373,26 +1402,9 @@ export default function SettingsPage() {
         : false) || teamDirty,
   };
 
-  // ── Tab change with unsaved check ───────────────────────────────────────
-  const handleTabChange = (newTab: string) => {
-    const currentDirty =
-      activeTab === "profile"
-        ? tabDirty.profile
-        : activeTab === "branding"
-        ? tabDirty.branding
-        : activeTab === "organization"
-        ? tabDirty.organization
-        : false;
-
-    if (currentDirty) {
-      setPendingTab(newTab);
-      setShowUnsavedChangesDialog(true);
-    } else {
-      setActiveTab(newTab);
-    }
-  };
-
   // ── Save current tab's data ─────────────────────────────────────────────
+  // The manual path behind the bottom bar's Save Changes, which is now shown
+  // ONLY for the states the automatic write cannot finish by itself.
   const handleSaveCurrentTab = async () => {
     setIsSaving(true);
     try {
@@ -1418,6 +1430,11 @@ export default function SettingsPage() {
           break;
         }
       }
+    } catch (error) {
+      console.error("Error saving the settings tab:", error);
+      // The explicit Save reports its own failure: a held tab is already
+      // wearing the pause warning, so the refusal would otherwise be lost.
+      toast.error("Failed to save changes");
     } finally {
       setIsSaving(false);
     }
@@ -1446,137 +1463,6 @@ export default function SettingsPage() {
     toast.info("Changes reverted");
   };
 
-  // ── Save and continue (from dialog) ─────────────────────────────────────
-  const handleSaveAndContinue = async () => {
-    if (!pendingTab) return;
-
-    setIsSaving(true);
-    try {
-      // "Save & Continue" must not continue after a failed save. The handlers
-      // report failure instead of throwing (they toast and return), so without
-      // this the dialog switched tabs on top of edits that were never written —
-      // and returning to Profile then re-populated the form from the server,
-      // silently dropping them.
-      let saved = true;
-      switch (activeTab) {
-        case "profile":
-          saved = await handleSaveUserSetup();
-          break;
-        case "branding":
-          saved = await handleSaveBranding();
-          break;
-        case "organization": {
-          const orgDirty = initialOrganization
-            ? JSON.stringify(organizationForm.getValues()) !==
-              JSON.stringify(initialOrganization)
-            : false;
-          if (disclaimersRef.current?.isDirty()) {
-            const ok = await disclaimersRef.current.save(true);
-            if (ok === false) return; // validation failed — stay on this tab
-          }
-          if (orgDirty) saved = await handleSaveOrganization();
-          break;
-        }
-      }
-      // Leave the dialog open so the user can retry, discard, or cancel.
-      if (!saved) return;
-      setActiveTab(pendingTab);
-      setPendingTab(null);
-      setShowUnsavedChangesDialog(false);
-    } catch (error) {
-      console.error("Error saving before tab change:", error);
-      toast.error("Failed to save changes");
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  // ── Discard and switch tab ──────────────────────────────────────────────
-  const handleDiscardChanges = () => {
-    if (pendingTab) {
-      switch (activeTab) {
-        case "profile": {
-          // Revert to the snapshot this tab last LOADED or SAVED — the same one
-          // `Reset` uses, and the same rule the Organization branch below already
-          // follows. Reading the wizard store instead meant a discard could blank
-          // an invited teammate's phone, title, designations and photo, because
-          // those were filled from their profile (the seat fallback), never from
-          // the store. The store is only a fallback for a first render that has
-          // no snapshot yet.
-          if (initialUserSetup) {
-            userSetupForm.reset(initialUserSetup);
-            break;
-          }
-          const userSetup = stepData.userSetup || ({} as any);
-          userSetupForm.reset({
-            name: userSetup.name || "",
-            email: userSetup.email || "",
-            organizationEmail: userSetup.organizationEmail || "",
-            phone: userSetup.phone || "",
-            phoneExtension: userSetup.phoneExtension || "",
-            title: userSetup.title || "",
-            designations: userSetup.designations || [],
-            headshot: userSetup.headshot || "",
-            headshotFileName: userSetup.headshotFileName || "",
-            headshotData: userSetup.headshotData || null,
-            backgroundImage: userSetup.backgroundImage || "",
-            backgroundFileName: userSetup.backgroundFileName || "",
-            saveAsContact: userSetup.saveAsContact ?? true,
-          });
-          break;
-        }
-        case "branding": {
-          // Same rule as Profile above: the loaded/saved snapshot, not the wizard
-          // store, which holds nothing for a teammate and would blank the
-          // organization's own branding values this tab filled from.
-          if (initialBranding) {
-            brandingForm.reset(initialBranding);
-            break;
-          }
-          const branding = stepData.branding || ({} as any);
-          brandingForm.reset({
-            organizationName: branding.organizationName || "",
-            website: branding.website || "",
-            logo: branding.logo || "",
-            logoFileName: branding.logoFileName || "",
-            brandColor: branding.brandColor || "#1F3A60",
-            primaryColor: branding.primaryColor || "",
-            secondaryColor: branding.secondaryColor || "",
-            missionStatement: branding.missionStatement || "",
-            backgroundImage: branding.backgroundImage || "",
-            backgroundFileName: branding.backgroundFileName || "",
-            aiAvatar: branding.aiAvatar || "",
-            avatarFileName: branding.avatarFileName || "",
-            isColorPickerOpen: false,
-            isGenerating: false,
-          });
-          break;
-        }
-        case "organization":
-          // Reset to the loaded SERVER values, not to the wizard store. The store is the
-          // onboarding draft; resetting from it would resurrect exactly the values this tab
-          // now writes past (`wizardSessions[0].clientProfile` / `.teamSize`).
-          organizationForm.reset(
-            initialOrganization ?? {
-              organizationType: "",
-              customOrganization: "",
-              teamSize: "",
-            },
-          );
-          disclaimersRef.current?.reset();
-          break;
-      }
-      setActiveTab(pendingTab);
-      setPendingTab(null);
-      setShowUnsavedChangesDialog(false);
-    }
-  };
-
-  const handleCancelTabChange = () => {
-    setPendingTab(null);
-    setShowUnsavedChangesDialog(false);
-  };
-
   const currentHasUnsaved =
     activeTab === "profile"
       ? tabDirty.profile
@@ -1585,6 +1471,125 @@ export default function SettingsPage() {
       : activeTab === "organization"
       ? tabDirty.organization
       : false;
+
+  // ── Autosave ──────────────────────────────────────────────────────────────
+  // Every editable Settings tab writes itself a beat after the last edit through
+  // the shared [`useAutosave`](../../../hooks/useAutosave.ts:1) hook — the same
+  // loop Create/Edit Plan and Create/Edit Benefit run.
+  //
+  // What that replaces: the amber "unsaved changes" dot on the tab bar and the
+  // permanent "You have unsaved changes" bar with its Save Changes button. There
+  // is no unsaved state to report any more — only a write that is pending, in
+  // flight, or refused, and `SaveStatusToast` says which. The bottom bar comes
+  // back for the two things the automatic write must NOT do on its own:
+  //
+  //  - a Profile whose Organization Email is missing or malformed (the field is
+  //    required, and it is the address advisor contact cards show);
+  //  - a disclosure change, which the advisor has to confirm in the attestation
+  //    dialog the disclosures section opens.
+  //
+  // The Password and Email changes are untouched: they live in their own
+  // sections (`PasswordChangeSection`, `EmailChangeSection`), verify themselves
+  // and never travel through this draft.
+
+  /**
+   * One string that changes whenever the open tab's draft does. The hook
+   * restarts its quiet period on this, so a sentence is one write rather than
+   * one per keystroke (`isDirty` alone stays true and would never restart it).
+   */
+  const autosaveVersion = useMemo(
+    () =>
+      JSON.stringify({
+        tab: activeTab,
+        userSetup: watchedUserSetup,
+        branding: watchedBranding,
+        organization: watchedOrg,
+        disclosures: teamDirty,
+      }),
+    [activeTab, watchedUserSetup, watchedBranding, watchedOrg, teamDirty],
+  );
+
+  /** Why the automatic write is holding off, in the bar's own words. */
+  const autosavePauseReason = (() => {
+    if (activeTab === "profile") {
+      const email = (
+        (watchedUserSetup as { organizationEmail?: string })
+          .organizationEmail ?? ""
+      ).trim();
+      if (!email) return "Add your Organization Email to save";
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return "Enter a valid Organization Email to save";
+      }
+      return null;
+    }
+    if (activeTab === "organization" && teamDirty) {
+      return "Confirm the disclosure change to save";
+    }
+    return null;
+  })();
+
+  // A new edit is a fresh attempt, so a refusal stops being reported the moment
+  // the advisor types again.
+  useEffect(() => {
+    setAutosaveFailure(null);
+  }, [autosaveVersion]);
+
+  /**
+   * The automatic write for whichever tab is open. Silent: the outcome is the
+   * status toast's to report, not a toast per save.
+   */
+  const autosaveCurrentTab = useCallback(async (): Promise<boolean> => {
+    if (autosavePauseReason) return true;
+    let ok = true;
+    switch (activeTab) {
+      case "profile":
+        ok = await handleSaveUserSetup({ silent: true });
+        break;
+      case "branding":
+        ok = await handleSaveBranding({ silent: true });
+        break;
+      case "organization":
+        ok = await handleSaveOrganization({ silent: true });
+        break;
+      default:
+        ok = true;
+    }
+    if (ok) setAutosaveFailure(null);
+    return ok;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, autosavePauseReason]);
+
+  const { saveNow } = useAutosave({
+    isDirty: currentHasUnsaved && !autosavePauseReason,
+    version: autosaveVersion,
+    save: autosaveCurrentTab,
+  });
+
+  // ── Tab change ──────────────────────────────────────────────────────────
+  // No guard and no "unsaved changes" dialog any more: the open tab writes
+  // itself. What a switch DOES need is a flush, because the debounce is tied to
+  // the tab it is watching — leaving inside the quiet period would cancel the
+  // write and the tab would re-load from the server without the edit. A held
+  // save is left alone: the bar already offers it explicitly.
+  const handleTabChange = (newTab: string) => {
+    if (currentHasUnsaved && !autosavePauseReason) void saveNow();
+    setActiveTab(newTab);
+  };
+
+  /**
+   * What the page is doing with the open tab's edits, so the advisor never has
+   * to wonder whether a change was kept.
+   */
+  const autosaveStatus: { status: SaveStatus; label: string } =
+    autosavePauseReason && !isLoading
+      ? { status: "paused", label: autosavePauseReason }
+      : autosaveFailure
+      ? { status: "error", label: autosaveFailure }
+      : isSaving
+      ? { status: "saving", label: "Saving…" }
+      : currentHasUnsaved
+      ? { status: "pending", label: "Saving automatically…" }
+      : { status: "saved", label: "All changes saved" };
 
   /**
    * The tab bar's entries, in display order.
@@ -1610,7 +1615,6 @@ export default function SettingsPage() {
     value: string;
     label: string;
     Icon: LucideIcon;
-    dirty: boolean;
     ownerOnly?: boolean;
     viewerHidden?: boolean;
   }[] = [
@@ -1618,33 +1622,28 @@ export default function SettingsPage() {
       value: "profile",
       label: "Profile",
       Icon: User,
-      dirty: tabDirty.profile,
     },
     {
       value: "branding",
       label: "Branding",
       Icon: Building2,
-      dirty: tabDirty.branding,
       viewerHidden: true,
     },
     {
       value: "organization",
       label: "Organization",
       Icon: Briefcase,
-      dirty: tabDirty.organization,
       viewerHidden: true,
     },
     {
       value: "members",
       label: "People & Access",
       Icon: UserPlus,
-      dirty: false,
     },
     {
       value: "billing",
       label: "Billing",
       Icon: CreditCard,
-      dirty: false,
       ownerOnly: true,
     },
   ];
@@ -1671,7 +1670,7 @@ export default function SettingsPage() {
         .filter((tab) => !tab.ownerOnly || viewerIsOrganizationOwner === true)
         // A Viewer is read-only, so the organization-level tabs are removed rather than denied.
         .filter((tab) => !(tab.viewerHidden && readOnlyViewer))
-        .map(({ value, label, Icon, dirty }) => (
+        .map(({ value, label, Icon }) => (
           <TabsTrigger
             key={value}
             value={value}
@@ -1681,12 +1680,8 @@ export default function SettingsPage() {
               the label down below `xl` and back up again at `xl`/`2xl`. */}
             <Icon className="shrink-0" />
             {label}
-            {dirty && (
-              // Inset rather than hanging outside the trigger: the strip is a horizontal
-              // scroll container, so a dot at `-top-1 -right-1` would fall outside its
-              // clip box.
-              <Circle className="absolute right-1 top-1 h-2 w-2 fill-amber-500 text-amber-500" />
-            )}
+            {/* No amber "unsaved changes" dot: the tab writes itself (see the
+                autosave above), so there is no unsaved state to mark. */}
           </TabsTrigger>
         ))}
     </TabsList>
@@ -1944,10 +1939,23 @@ export default function SettingsPage() {
           </TabsContent>
         </Tabs>
 
-        {/* ── Sticky Bottom Save Bar ──────────────────────────────────────── */}
-        {currentHasUnsaved && (
+        {/* The draft's state is reported as a toast, the same way Create/Edit
+            Plan and Create/Edit Benefit report theirs — nothing on arrival, a
+            short confirmation once a write lands, a warning while one is held. */}
+        <SaveStatusToast
+          status={autosaveStatus.status}
+          label={autosaveStatus.label}
+        />
+
+        {/* ── Bottom Save Bar — only when autosave cannot finish on its own ──
+            A held save (the Organization Email is missing or malformed, or a
+            disclosure change still needs confirming) and a refused write are the
+            only states left that need a button; everything else has already been
+            written by the time the advisor looks. */}
+        {(autosavePauseReason || autosaveFailure) && currentHasUnsaved && (
           <div
             className="fixed bottom-0 bg-background border-t z-50 dark:border-gray-700 shadow-lg"
+            data-testid="settings-save-bar"
             style={{
               left: "var(--sidebar-width, 16rem)",
               width: "calc(100% - var(--sidebar-width, 16rem))",
@@ -1958,7 +1966,7 @@ export default function SettingsPage() {
               <Card className="shadow-none border-0 bg-transparent">
                 <CardContent className="flex justify-between items-center p-4">
                   <p className="text-sm text-muted-foreground">
-                    You have unsaved changes
+                    {autosavePauseReason ?? autosaveFailure}
                   </p>
                   <div className="flex gap-3">
                     <Button
@@ -2244,51 +2252,6 @@ export default function SettingsPage() {
         }}
       />
 
-      {/* Unsaved Changes Dialog */}
-      <AlertDialog
-        open={showUnsavedChangesDialog}
-        onOpenChange={setShowUnsavedChangesDialog}
-      >
-        <AlertDialogContent className="sm:max-w-[500px]">
-          <AlertDialogHeader>
-            <div className="flex items-center gap-3 mb-2">
-              <div className="flex-shrink-0 w-8 h-8 rounded-full bg-amber-100 flex items-center justify-center">
-                <AlertTriangle className="w-4 h-4 text-amber-600" />
-              </div>
-              <AlertDialogTitle className="text-lg font-semibold text-gray-900 dark:text-gray-100">
-                Unsaved Changes
-              </AlertDialogTitle>
-            </div>
-            <AlertDialogDescription className="text-gray-600 dark:text-gray-400">
-              You have unsaved changes that will be lost. What would you like to
-              do?
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className="flex flex-row items-center gap-2 sm:gap-2 mt-4">
-            <AlertDialogCancel
-              onClick={handleCancelTabChange}
-              className="flex-1 m-0 border-gray-300 text-gray-700 dark:text-gray-300 dark:hover:bg-gray-700 hover:bg-gray-50"
-            >
-              Cancel
-            </AlertDialogCancel>
-            <Button
-              onClick={handleSaveAndContinue}
-              disabled={isSaving}
-              className="flex-1 bg-accent-blue text-white hover:bg-accent-blue/90"
-            >
-              {isSaving ? "Saving..." : "Save & Continue"}
-            </Button>
-            <Button
-              onClick={handleDiscardChanges}
-              variant="destructive"
-              disabled={isSaving}
-              className="flex-1 bg-red-600 text-white hover:bg-red-700"
-            >
-              Discard & Leave
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </TooltipProvider>
   );
 }

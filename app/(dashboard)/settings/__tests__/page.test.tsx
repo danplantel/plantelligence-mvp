@@ -39,6 +39,9 @@ const mocks = vi.hoisted(() => {
     setSubtitle: vi.fn(),
     toastSuccess: vi.fn(),
     toastError: vi.fn(),
+    toastWarning: vi.fn(),
+    toastLoading: vi.fn(),
+    toastDismiss: vi.fn(),
     toastInfo: vi.fn(),
     fetch: vi.fn(),
     redirectToSignIn: vi.fn(),
@@ -106,6 +109,9 @@ vi.mock("sonner", () => ({
   toast: {
     success: mocks.toastSuccess,
     error: mocks.toastError,
+    warning: mocks.toastWarning,
+    loading: mocks.toastLoading,
+    dismiss: mocks.toastDismiss,
     info: mocks.toastInfo,
   },
 }));
@@ -447,8 +453,24 @@ function tab(name: string | RegExp) {
   return screen.getByRole("tab", { name });
 }
 
+/**
+ * The bottom save bar. It is no longer a permanent fixture: the page autosaves,
+ * so the bar appears only when the automatic write cannot finish on its own
+ * (a held save or a refused write).
+ */
 function saveBar() {
-  return screen.queryByText("You have unsaved changes");
+  return screen.queryByTestId("settings-save-bar");
+}
+
+/**
+ * Let the autosave's quiet period (700ms) fire and its write settle. Real
+ * timers, like the other autosave suites: the hook is debounced, so the test
+ * waits for the write rather than poking at the timer.
+ */
+async function settleAutosave() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 900));
+  });
 }
 
 async function openDeleteDialog() {
@@ -543,6 +565,22 @@ afterEach(() => {
 
 // ══════════════════════════════════════════════════════════════════════════
 describe("Settings page shell", () => {
+  it("marks no tab with an unsaved-changes dot — the tabs write themselves", async () => {
+    await renderLoaded();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "edit-profile-name" }),
+    );
+
+    // The amber dot that used to sit on a dirty tab is gone: there is no
+    // unsaved state to mark now that the tab autosaves.
+    expect(tab("Profile").querySelector(".fill-amber-500")).toBeNull();
+    expect(tab("Branding").querySelector(".fill-amber-500")).toBeNull();
+
+    // Let the write land so nothing is left pending when the tree unmounts.
+    await settleAutosave();
+  });
+
   it("sets the page title and the organization subtitle", async () => {
     render(<SettingsPage />);
 
@@ -824,7 +862,7 @@ describe("Profile section", () => {
     );
   });
 
-  it("shows the save bar when the profile becomes dirty", async () => {
+  it("writes the profile by itself, with no save bar", async () => {
     await renderLoaded();
 
     expect(saveBar()).not.toBeInTheDocument();
@@ -834,7 +872,16 @@ describe("Profile section", () => {
     );
 
     expect(screen.getByTestId("profile-name")).toHaveTextContent("Edited Name");
-    expect(saveBar()).toBeInTheDocument();
+    // The bar is gone: an edit is written, not handed back for a Save.
+    expect(saveBar()).not.toBeInTheDocument();
+
+    await settleAutosave();
+
+    expect(mocks.store.saveStepDataToServer).toHaveBeenCalledWith(
+      "userSetup",
+      expect.objectContaining({ name: "Edited Name" }),
+    );
+    expect(saveBar()).not.toBeInTheDocument();
   });
 
   it("saves the profile to the wizard session and the User row", async () => {
@@ -843,13 +890,7 @@ describe("Profile section", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "edit-profile-name" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-
-    await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith(
-        "User profile updated successfully!",
-      ),
-    );
+    await settleAutosave();
 
     expect(mocks.store.saveStepDataToServer).toHaveBeenCalledWith(
       "userSetup",
@@ -866,52 +907,83 @@ describe("Profile section", () => {
     );
     expect(mocks.invalidateProfileCache).toHaveBeenCalled();
     expect(mocks.mutateProfile).toHaveBeenCalled();
-    await waitFor(() => expect(saveBar()).not.toBeInTheDocument());
+    // Reported by the shared autosave toast, not a toast per write.
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledWith(
+        "All changes saved",
+        expect.objectContaining({ id: "autosave-status" }),
+      ),
+    );
+    expect(mocks.toastSuccess).not.toHaveBeenCalledWith(
+      "User profile updated successfully!",
+    );
   });
 
-  it("requires an organization email before saving", async () => {
+  it("holds the autosave until an organization email is set", async () => {
     await renderLoaded();
 
     await userEvent.click(
       screen.getByRole("button", { name: "clear-org-email" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await settleAutosave();
 
+    // Nothing was written, and the toast says why.
+    expect(mocks.store.saveStepDataToServer).not.toHaveBeenCalled();
+    expect(fetchCall("/api/profile", "POST")).toBeUndefined();
+    await waitFor(() =>
+      expect(mocks.toastWarning).toHaveBeenCalledWith(
+        "Add your Organization Email to save",
+        expect.objectContaining({ id: "autosave-status" }),
+      ),
+    );
+    // The held state is what puts the bar (and its explicit Save) on screen.
+    expect(saveBar()).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
     expect(mocks.toastError).toHaveBeenCalledWith(
       "Organization email is required",
     );
     expect(mocks.store.saveStepDataToServer).not.toHaveBeenCalled();
-    expect(fetchCall("/api/profile", "POST")).toBeUndefined();
   });
 
-  it("rejects a malformed organization email", async () => {
+  it("holds the autosave when the organization email is malformed", async () => {
     await renderLoaded();
 
     await userEvent.click(
       screen.getByRole("button", { name: "bad-org-email" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await settleAutosave();
 
+    expect(mocks.store.saveStepDataToServer).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(mocks.toastWarning).toHaveBeenCalledWith(
+        "Enter a valid Organization Email to save",
+        expect.objectContaining({ id: "autosave-status" }),
+      ),
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
     expect(mocks.toastError).toHaveBeenCalledWith(
       "Please enter a valid organization email",
     );
-    expect(mocks.store.saveStepDataToServer).not.toHaveBeenCalled();
   });
 
-  it("reports a failed wizard-session save", async () => {
+  it("reports a failed wizard-session save and offers Save Changes", async () => {
     mocks.store.saveStepDataToServer.mockResolvedValue(false);
     await renderLoaded();
 
     await userEvent.click(
       screen.getByRole("button", { name: "edit-profile-name" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await settleAutosave();
 
     await waitFor(() =>
       expect(mocks.toastError).toHaveBeenCalledWith(
         "Failed to save user profile",
+        expect.objectContaining({ id: "autosave-status" }),
       ),
     );
+    expect(saveBar()).toBeInTheDocument();
   });
 
   it("still succeeds when the User-row write fails", async () => {
@@ -921,19 +993,23 @@ describe("Profile section", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "edit-profile-name" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await settleAutosave();
 
-    await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith(
-        "User profile updated successfully!",
-      ),
+    expect(mocks.store.saveStepDataToServer).toHaveBeenCalledWith(
+      "userSetup",
+      expect.objectContaining({ name: "Edited Name" }),
     );
     expect(mocks.toastError).not.toHaveBeenCalled();
   });
 
-  it("resets the profile back to the loaded baseline", async () => {
+  it("resets the profile back to the loaded baseline from the held bar", async () => {
     await renderLoaded();
 
+    // A cleared Organization Email holds the save — that is what puts the bar
+    // (and its Reset) on screen at all.
+    await userEvent.click(
+      screen.getByRole("button", { name: "clear-org-email" }),
+    );
     await userEvent.click(
       screen.getByRole("button", { name: "edit-profile-name" }),
     );
@@ -942,8 +1018,11 @@ describe("Profile section", () => {
     expect(screen.getByTestId("profile-name")).toHaveTextContent(
       "Ada Lovelace",
     );
+    expect(screen.getByTestId("profile-org-email")).toHaveTextContent(
+      "firm@acme.com",
+    );
     expect(mocks.toastInfo).toHaveBeenCalledWith("Changes reverted");
-    expect(saveBar()).not.toBeInTheDocument();
+    await waitFor(() => expect(saveBar()).not.toBeInTheDocument());
   });
 });
 
@@ -1045,18 +1124,19 @@ describe("Branding section", () => {
     );
   });
 
-  it("saves branding to the User row, the wizard session, and the store", async () => {
+  it("writes branding to the User row, the wizard session, and the store", async () => {
     await renderLoaded();
     await openTab("Branding");
 
     await userEvent.click(
       screen.getByRole("button", { name: "edit-branding-name" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await settleAutosave();
 
     await waitFor(() =>
       expect(mocks.toastSuccess).toHaveBeenCalledWith(
-        "Branding settings updated successfully!",
+        "All changes saved",
+        expect.objectContaining({ id: "autosave-status" }),
       ),
     );
 
@@ -1075,6 +1155,13 @@ describe("Branding section", () => {
       expect.objectContaining({ organizationName: "Edited Brand" }),
     );
     expect(mocks.invalidateProfileCache).toHaveBeenCalled();
+    // One write per edit: the save lands and the loop goes quiet. (The cleared
+    // background also clears the userSetup copy, hence the `branding` filter.)
+    expect(
+      mocks.store.saveStepDataToServer.mock.calls.filter(
+        (call: unknown[]) => call[0] === "branding",
+      ),
+    ).toHaveLength(1);
   });
 
   it("clears the wizard userSetup background when the branding background is removed", async () => {
@@ -1093,7 +1180,7 @@ describe("Branding section", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "clear-background" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await settleAutosave();
 
     await waitFor(() =>
       expect(mocks.store.saveStepDataToServer).toHaveBeenCalledWith(
@@ -1122,12 +1209,11 @@ describe("Branding section", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "edit-branding-name" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await settleAutosave();
 
-    await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith(
-        "Branding settings updated successfully!",
-      ),
+    expect(mocks.store.saveStepDataToServer).toHaveBeenCalledWith(
+      "branding",
+      expect.objectContaining({ organizationName: "Edited Brand" }),
     );
     expect(mocks.store.saveStepDataToServer).not.toHaveBeenCalledWith(
       "userSetup",
@@ -1143,17 +1229,13 @@ describe("Branding section", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "edit-branding-name" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await settleAutosave();
 
-    await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith(
-        "Branding settings updated successfully!",
-      ),
-    );
     expect(mocks.store.saveStepDataToServer).toHaveBeenCalledWith(
       "branding",
       expect.anything(),
     );
+    expect(mocks.toastError).not.toHaveBeenCalled();
   });
 
   it("still succeeds when the wizard-session branding save fails", async () => {
@@ -1164,36 +1246,15 @@ describe("Branding section", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "edit-branding-name" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await settleAutosave();
 
     await waitFor(() =>
       expect(mocks.toastSuccess).toHaveBeenCalledWith(
-        "Branding settings updated successfully!",
+        "All changes saved",
+        expect.objectContaining({ id: "autosave-status" }),
       ),
     );
     expect(mocks.toastError).not.toHaveBeenCalled();
-  });
-
-  it("resets branding edits back to the baseline", async () => {
-    mocks.cachedProfile = {
-      ...mocks.cachedProfile,
-      wizardSessions: [
-        { branding: { organizationName: "Brand Co", backgroundImage: "bg" } },
-      ],
-    };
-
-    await renderLoaded();
-    await openTab("Branding");
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "edit-branding-name" }),
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Reset" }));
-
-    expect(screen.getByTestId("branding-org-name")).toHaveTextContent(
-      "Brand Co",
-    );
-    expect(mocks.toastInfo).toHaveBeenCalledWith("Changes reverted");
   });
 });
 
@@ -1291,18 +1352,20 @@ describe("Organization section", () => {
     );
   });
 
-  it("saves the organization to /api/profile and refreshes", async () => {
+  it("writes the organization to /api/profile and refreshes, by itself", async () => {
     await renderLoaded();
     await openTab("Organization");
 
     await userEvent.click(
       screen.getByRole("button", { name: "edit-team-size" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    expect(saveBar()).not.toBeInTheDocument();
+    await settleAutosave();
 
     await waitFor(() =>
       expect(mocks.toastSuccess).toHaveBeenCalledWith(
-        "Organization settings updated successfully!",
+        "All changes saved",
+        expect.objectContaining({ id: "autosave-status" }),
       ),
     );
 
@@ -1316,7 +1379,7 @@ describe("Organization section", () => {
     expect(mocks.invalidateProfileCache).toHaveBeenCalled();
   });
 
-  it("refuses to save without an account id", async () => {
+  it("refuses to save without an account id, and says so", async () => {
     mocks.cachedProfile = {
       ...mocks.cachedProfile,
       id: undefined,
@@ -1328,12 +1391,17 @@ describe("Organization section", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "edit-team-size" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await settleAutosave();
 
-    expect(mocks.toastError).toHaveBeenCalledWith(
-      "Could not identify your account. Reload and try again.",
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        "Could not identify your account. Reload and try again.",
+        expect.objectContaining({ id: "autosave-status" }),
+      ),
     );
     expect(fetchCall("/api/profile", "POST")).toBeUndefined();
+    // The write never landed, so the bar keeps the explicit Save on offer.
+    expect(saveBar()).toBeInTheDocument();
   });
 
   it("shows the API error when the organization save is rejected", async () => {
@@ -1348,9 +1416,14 @@ describe("Organization section", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "edit-team-size" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await settleAutosave();
 
-    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Nope"));
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        "Nope",
+        expect.objectContaining({ id: "autosave-status" }),
+      ),
+    );
   });
 
   it("shows a generic error when the organization request throws", async () => {
@@ -1365,16 +1438,17 @@ describe("Organization section", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "edit-team-size" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await settleAutosave();
 
     await waitFor(() =>
       expect(mocks.toastError).toHaveBeenCalledWith(
         "Failed to save organization settings",
+        expect.objectContaining({ id: "autosave-status" }),
       ),
     );
   });
 
-  it("marks the Organization tab dirty when the disclosures section is dirty", async () => {
+  it("holds the Organization save until the disclosure change is confirmed", async () => {
     await renderLoaded();
     await openTab("Organization");
 
@@ -1383,8 +1457,23 @@ describe("Organization section", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "make-disclaimers-dirty" }),
     );
+    const saveBarNow = saveBar();
+    expect(saveBarNow).toBeInTheDocument();
+    expect(saveBarNow).toHaveTextContent(
+      "Confirm the disclosure change to save",
+    );
 
-    expect(saveBar()).toBeInTheDocument();
+    // The hold is real: the quiet period passes and neither write fires — the
+    // disclosures open their attestation dialog instead, behind Save Changes.
+    await settleAutosave();
+    expect(mocks.disclaimers.save).not.toHaveBeenCalled();
+    expect(fetchCall("/api/profile", "POST")).toBeUndefined();
+    await waitFor(() =>
+      expect(mocks.toastWarning).toHaveBeenCalledWith(
+        "Confirm the disclosure change to save",
+        expect.objectContaining({ id: "autosave-status" }),
+      ),
+    );
   });
 
   it("saves disclosures and organization changes with one Save", async () => {
@@ -1439,7 +1528,38 @@ describe("Organization section", () => {
 });
 
 // ══════════════════════════════════════════════════════════════════════════
-describe("Unsaved-changes guard", () => {
+describe("Tab switching with autosave", () => {
+  it("switches tabs with no unsaved-changes dialog", async () => {
+    await renderLoaded();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "edit-profile-name" }),
+    );
+    await openTab("Branding");
+
+    // No prompt: the Profile tab writes itself, so there is nothing to lose.
+    expect(tab("Branding")).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByText("Unsaved Changes")).not.toBeInTheDocument();
+  });
+
+  it("flushes the edit about to be left behind", async () => {
+    await renderLoaded();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "edit-profile-name" }),
+    );
+    // A switch made inside the quiet period still writes: the page flushes what
+    // the tab it is leaving had pending.
+    await openTab("Branding");
+
+    await waitFor(() =>
+      expect(mocks.store.saveStepDataToServer).toHaveBeenCalledWith(
+        "userSetup",
+        expect.objectContaining({ name: "Edited Name" }),
+      ),
+    );
+  });
+
   it("switches tabs immediately when nothing is dirty", async () => {
     await renderLoaded();
 
@@ -1447,197 +1567,6 @@ describe("Unsaved-changes guard", () => {
 
     expect(tab("Branding")).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByText("Unsaved Changes")).not.toBeInTheDocument();
-  });
-
-  it("prompts before leaving a dirty Profile tab", async () => {
-    await renderLoaded();
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "edit-profile-name" }),
-    );
-    await openTab("Branding");
-
-    expect(screen.getByText("Unsaved Changes")).toBeInTheDocument();
-    // The modal marks the rest of the page aria-hidden, so assert the retained
-    // content rather than querying a role behind the dialog.
-    expect(screen.getByTestId("profile-name")).toHaveTextContent("Edited Name");
-  });
-
-  it("Cancel keeps the user on the current tab", async () => {
-    await renderLoaded();
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "edit-profile-name" }),
-    );
-    await openTab("Branding");
-    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-
-    expect(tab("Profile")).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByTestId("profile-name")).toHaveTextContent("Edited Name");
-  });
-
-  it("Discard reverts the edits and switches tabs", async () => {
-    await renderLoaded();
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "edit-profile-name" }),
-    );
-    await openTab("Branding");
-    await userEvent.click(
-      screen.getByRole("button", { name: "Discard & Leave" }),
-    );
-
-    expect(tab("Branding")).toHaveAttribute("aria-selected", "true");
-    expect(saveBar()).not.toBeInTheDocument();
-
-    await openTab("Profile");
-    expect(screen.getByTestId("profile-name")).toHaveTextContent(
-      "Ada Lovelace",
-    );
-  });
-
-  it("Save & Continue saves the Profile tab before switching", async () => {
-    await renderLoaded();
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "edit-profile-name" }),
-    );
-    await openTab("Branding");
-    await userEvent.click(
-      screen.getByRole("button", { name: "Save & Continue" }),
-    );
-
-    await waitFor(() =>
-      expect(tab("Branding")).toHaveAttribute("aria-selected", "true"),
-    );
-    expect(mocks.store.saveStepDataToServer).toHaveBeenCalledWith(
-      "userSetup",
-      expect.objectContaining({ name: "Edited Name" }),
-    );
-    expect(mocks.toastSuccess).toHaveBeenCalledWith(
-      "User profile updated successfully!",
-    );
-  });
-
-  it("Save & Continue saves Branding before switching", async () => {
-    await renderLoaded();
-    await openTab("Branding");
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "edit-branding-name" }),
-    );
-    await openTab("Profile");
-    await userEvent.click(
-      screen.getByRole("button", { name: "Save & Continue" }),
-    );
-
-    await waitFor(() =>
-      expect(tab("Profile")).toHaveAttribute("aria-selected", "true"),
-    );
-    expect(fetchCall("/api/profile/update-profile", "POST")).toBeDefined();
-    expect(mocks.toastSuccess).toHaveBeenCalledWith(
-      "Branding settings updated successfully!",
-    );
-  });
-
-  it("Save & Continue validates and saves disclosures, then organization", async () => {
-    await renderLoaded();
-    await openTab("Organization");
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "edit-team-size" }),
-    );
-    await userEvent.click(
-      screen.getByRole("button", { name: "make-disclaimers-dirty" }),
-    );
-    await openTab("Branding");
-    await userEvent.click(
-      screen.getByRole("button", { name: "Save & Continue" }),
-    );
-
-    await waitFor(() =>
-      expect(mocks.disclaimers.save).toHaveBeenCalledWith(true),
-    );
-    expect(bodyOf(fetchCall("/api/profile", "POST"))).toEqual(
-      expect.objectContaining({ teamSize: "team-10" }),
-    );
-    await waitFor(() =>
-      expect(tab("Branding")).toHaveAttribute("aria-selected", "true"),
-    );
-  });
-
-  it("keeps the user on Organization when disclosure validation fails", async () => {
-    mocks.disclaimers.saveResult = false;
-    await renderLoaded();
-    await openTab("Organization");
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "make-disclaimers-dirty" }),
-    );
-    await openTab("Branding");
-    await userEvent.click(
-      screen.getByRole("button", { name: "Save & Continue" }),
-    );
-
-    await waitFor(() =>
-      expect(mocks.disclaimers.save).toHaveBeenCalledWith(true),
-    );
-    expect(screen.getByText("Unsaved Changes")).toBeInTheDocument();
-    expect(screen.getByTestId("org-team-size")).toHaveTextContent("");
-
-    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(tab("Organization")).toHaveAttribute("aria-selected", "true");
-  });
-
-  it("keeps the user on Profile when Save & Continue cannot validate it", async () => {
-    await renderLoaded();
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "clear-org-email" }),
-    );
-    await openTab("Branding");
-    await userEvent.click(
-      screen.getByRole("button", { name: "Save & Continue" }),
-    );
-
-    await waitFor(() =>
-      expect(mocks.toastError).toHaveBeenCalledWith(
-        "Organization email is required",
-      ),
-    );
-    // Nothing was written, so the dialog stays open and the tab does not move:
-    // continuing would have discarded the edit it just failed to save. The modal
-    // marks the page aria-hidden, so assert the retained content (the doc's
-    // standing rule for this dialog) and query the tab only after Cancel.
-    expect(screen.getByText("Unsaved Changes")).toBeInTheDocument();
-    // The cleared email is still in the form, so the edit survived the failure.
-    expect(screen.getByTestId("profile-org-email").textContent).toBe("");
-    expect(saveBar()).toBeInTheDocument();
-    expect(mocks.store.saveStepDataToServer).not.toHaveBeenCalled();
-
-    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(tab("Profile")).toHaveAttribute("aria-selected", "true");
-  });
-
-  it("keeps the user on Organization when Save & Continue is rejected", async () => {
-    mocks.profileWriteOk = false;
-    await renderLoaded();
-    await openTab("Organization");
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "edit-team-size" }),
-    );
-    await openTab("Branding");
-    await userEvent.click(
-      screen.getByRole("button", { name: "Save & Continue" }),
-    );
-
-    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Nope"));
-    expect(screen.getByText("Unsaved Changes")).toBeInTheDocument();
-    expect(screen.getByTestId("org-team-size")).toHaveTextContent("team-10");
-
-    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(tab("Organization")).toHaveAttribute("aria-selected", "true");
   });
 });
 
@@ -1988,15 +1917,16 @@ describe("Settings page edge cases", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "edit-profile-name" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await settleAutosave();
 
-    await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith(
-        "User profile updated successfully!",
-      ),
-    );
     expect(fetchCall("/api/profile", "POST")).toBeUndefined();
     expect(mocks.store.saveStepDataToServer).toHaveBeenCalled();
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledWith(
+        "All changes saved",
+        expect.objectContaining({ id: "autosave-status" }),
+      ),
+    );
   });
 
   it("still saves the profile when the local store write fails", async () => {
@@ -2006,13 +1936,9 @@ describe("Settings page edge cases", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "edit-profile-name" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await settleAutosave();
 
-    await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith(
-        "User profile updated successfully!",
-      ),
-    );
+    expect(mocks.store.saveStepDataToServer).toHaveBeenCalled();
     expect(mocks.toastError).not.toHaveBeenCalled();
   });
 
@@ -2024,13 +1950,13 @@ describe("Settings page edge cases", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "edit-branding-name" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await settleAutosave();
 
-    await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith(
-        "Branding settings updated successfully!",
-      ),
+    expect(mocks.store.saveStepDataToServer).toHaveBeenCalledWith(
+      "branding",
+      expect.anything(),
     );
+    expect(mocks.toastError).not.toHaveBeenCalled();
   });
 
   it("keeps the organization dirty after a rejected save", async () => {
@@ -2041,9 +1967,16 @@ describe("Settings page edge cases", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "edit-team-size" }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await settleAutosave();
 
-    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Nope"));
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        "Nope",
+        expect.objectContaining({ id: "autosave-status" }),
+      ),
+    );
+    // The write was refused, so the draft stays on screen and the bar keeps the
+    // explicit Save on offer.
     expect(saveBar()).toBeInTheDocument();
     expect(screen.getByTestId("org-team-size")).toHaveTextContent("team-10");
   });
@@ -2295,8 +2228,8 @@ describe("Delete Profile edge cases", () => {
 });
 
 // ══════════════════════════════════════════════════════════════════════════
-describe("Unsaved-changes edge cases", () => {
-  it("Discard restores Branding to the loaded baseline", async () => {
+describe("Autosave edge cases", () => {
+  it("writes a branding edit instead of offering a discard", async () => {
     mocks.store.stepData.branding = { organizationName: "Brand Co" };
     await renderLoaded();
     await openTab("Branding");
@@ -2304,21 +2237,15 @@ describe("Unsaved-changes edge cases", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "edit-branding-name" }),
     );
-    await openTab("Profile");
-    await userEvent.click(
-      screen.getByRole("button", { name: "Discard & Leave" }),
-    );
+    await settleAutosave();
 
-    // Discard leaves the dirty Branding tab for the tab the user asked for.
-    expect(tab("Profile")).toHaveAttribute("aria-selected", "true");
-
-    await openTab("Branding");
-    expect(screen.getByTestId("branding-org-name")).toHaveTextContent(
-      "Brand Co",
+    expect(bodyOf(fetchCall("/api/profile/update-profile", "POST"))).toEqual(
+      expect.objectContaining({ organizationName: "Edited Brand" }),
     );
+    expect(mocks.toastError).not.toHaveBeenCalled();
   });
 
-  it("Discard keeps the organization's branding for a teammate", async () => {
+  it("keeps the organization's branding values when a teammate edits them", async () => {
     mocks.store.stepData = {};
     mocks.cachedProfile = {
       ...mocks.cachedProfile,
@@ -2334,23 +2261,24 @@ describe("Unsaved-changes edge cases", () => {
     await renderLoaded();
     await openTab("Branding");
 
-    await userEvent.click(
-      screen.getByRole("button", { name: "edit-branding-name" }),
-    );
-    await openTab("Profile");
-    await userEvent.click(
-      screen.getByRole("button", { name: "Discard & Leave" }),
-    );
-    await openTab("Branding");
-
-    // The tab filled from the organization source, not the store, so a discard
-    // has to restore that source rather than blank the fields.
+    // The tab fills from the organization source, not the store…
     expect(screen.getByTestId("branding-org-name")).toHaveTextContent(
       "Org Brand",
     );
+
+    // …and the edit writes that source's values, not a blanked copy.
+    await userEvent.click(
+      screen.getByRole("button", { name: "edit-branding-name" }),
+    );
+    await settleAutosave();
+
+    expect(bodyOf(fetchCall("/api/profile/update-profile", "POST"))).toEqual(
+      expect.objectContaining({ organizationName: "Edited Brand" }),
+    );
+    expect(mocks.toastError).not.toHaveBeenCalled();
   });
 
-  it("Discard keeps an invited teammate's seat values on Profile", async () => {
+  it("Reset on the held Profile bar keeps an invited teammate's seat values", async () => {
     mocks.store.stepData = {};
     mocks.cachedProfile = {
       ...mocks.cachedProfile,
@@ -2367,11 +2295,11 @@ describe("Unsaved-changes edge cases", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "edit-profile-name" }),
     );
-    await openTab("Branding");
+    // A cleared Organization Email holds the save, which is what shows the bar.
     await userEvent.click(
-      screen.getByRole("button", { name: "Discard & Leave" }),
+      screen.getByRole("button", { name: "clear-org-email" }),
     );
-    await openTab("Profile");
+    await userEvent.click(screen.getByRole("button", { name: "Reset" }));
 
     expect(screen.getByTestId("profile-name")).toHaveTextContent(
       "Ada Lovelace",
@@ -2384,7 +2312,7 @@ describe("Unsaved-changes edge cases", () => {
     );
   });
 
-  it("Discard restores Organization and resets disclosures", async () => {
+  it("resets Organization and its disclosures from the held bar", async () => {
     await renderLoaded();
     await openTab("Organization");
 
@@ -2394,17 +2322,13 @@ describe("Unsaved-changes edge cases", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "make-disclaimers-dirty" }),
     );
-    await openTab("Branding");
-    await userEvent.click(
-      screen.getByRole("button", { name: "Discard & Leave" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Reset" }));
 
     expect(mocks.disclaimers.reset).toHaveBeenCalled();
-    await openTab("Organization");
     expect(screen.getByTestId("org-team-size")).toHaveTextContent("");
   });
 
-  it("reports a thrown save when leaving with Save & Continue", async () => {
+  it("reports a thrown disclosure save when Save Changes is pressed", async () => {
     mocks.disclaimers.save.mockRejectedValue(new Error("boom"));
     await renderLoaded();
     await openTab("Organization");
@@ -2412,15 +2336,12 @@ describe("Unsaved-changes edge cases", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "make-disclaimers-dirty" }),
     );
-    await openTab("Branding");
-    await userEvent.click(
-      screen.getByRole("button", { name: "Save & Continue" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
 
     await waitFor(() =>
       expect(mocks.toastError).toHaveBeenCalledWith("Failed to save changes"),
     );
-    expect(screen.getByText("Unsaved Changes")).toBeInTheDocument();
+    // Nothing was written, so the draft is still on screen.
     expect(screen.getByTestId("org-team-size")).toBeInTheDocument();
   });
 
