@@ -1,10 +1,11 @@
 import React from "react";
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { VideosCardSection } from "../videos-card-section";
+import { PORTAL_MEETINGS_CHANGED } from "@/lib/portal-data-events";
 
 /**
  * `VideosCardSection` — the News & Events page's meetings/replays band.
@@ -199,6 +200,29 @@ describe("VideosCardSection meetings", () => {
 
     expect(await screen.findByText("No upcoming sessions")).toBeInTheDocument();
     expect(screen.getByText("No past meetings")).toBeInTheDocument();
+  });
+
+  it("re-reads the plan's meetings when the page reports a save", async () => {
+    routeFetch({
+      meetings: meetingsPayload([meeting({ id: "up-1", meeting: "Open Enrollment" })]),
+    });
+    renderSection();
+
+    expect(await screen.findByText("Open Enrollment")).toBeInTheDocument();
+
+    const meetingsReads = () =>
+      mocks.fetch.mock.calls.filter(([url]) =>
+        String(url).startsWith("/api/clients/"),
+      ).length;
+    const before = meetingsReads();
+
+    // What `notifyPortalMeetingsChanged()` dispatches once a meeting is created,
+    // edited, duplicated or deleted — the one bridge to this section's own read.
+    act(() => {
+      window.dispatchEvent(new Event(PORTAL_MEETINGS_CHANGED));
+    });
+
+    await waitFor(() => expect(meetingsReads()).toBeGreaterThan(before));
   });
 });
 

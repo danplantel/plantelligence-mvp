@@ -3,6 +3,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { PORTAL_MEETINGS_CHANGED } from "@/lib/portal-data-events";
+
 const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
   push: vi.fn(),
@@ -1372,6 +1374,54 @@ describe("Schedule meeting dialog", () => {
     expect(mocks.refreshMeetings).toHaveBeenCalled();
     expect(screen.getByText("Yes, duplicate")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "No" })).toBeInTheDocument();
+  });
+
+  it("signals the Preview's meeting cards once a meeting is created", async () => {
+    const user = userEvent.setup();
+    const heard: string[] = [];
+    const listener = (event: Event) => heard.push(event.type);
+    window.addEventListener(PORTAL_MEETINGS_CHANGED, listener);
+
+    try {
+      renderPage();
+      await screen.findByText("Open Enrollment Session");
+
+      await createMeeting(user);
+
+      // The Preview renders the portal's own meeting cards, which read
+      // `.../meetings?forHub=1` themselves — without this signal they kept the list
+      // they loaded on mount until a full page reload.
+      expect(heard).toContain(PORTAL_MEETINGS_CHANGED);
+    } finally {
+      window.removeEventListener(PORTAL_MEETINGS_CHANGED, listener);
+    }
+  });
+
+  it("signals the Preview's meeting cards when a meeting is deleted", async () => {
+    const user = userEvent.setup();
+    const heard: string[] = [];
+    const listener = (event: Event) => heard.push(event.type);
+    window.addEventListener(PORTAL_MEETINGS_CHANGED, listener);
+
+    try {
+      renderPage();
+      await screen.findByText("Open Enrollment Session");
+
+      await user.click(
+        within(cardFor("Open Enrollment Session")).getByRole("button", {
+          name: "Delete",
+        }),
+      );
+      await user.click(
+        within(screen.getByTestId("confirm-dialog")).getByRole("button", {
+          name: /Delete/i,
+        }),
+      );
+
+      await waitFor(() => expect(heard).toContain(PORTAL_MEETINGS_CHANGED));
+    } finally {
+      window.removeEventListener(PORTAL_MEETINGS_CHANGED, listener);
+    }
   });
 
   it("reports a rejected create and keeps the dialog open", async () => {

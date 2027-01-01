@@ -98,6 +98,7 @@ import { MeetingDayDrawer, type DayDrawerMeeting } from "@/components/meetings/m
 import { MeetingsCalendarView } from "@/components/meetings/meetings-calendar-view";
 import { VideosCardSection } from "@/components/pages/client-portal/sections/videos-card-section";
 import { resolveRsvpUrl } from "@/lib/meetings/meeting-schedule-shared";
+import { notifyPortalMeetingsChanged } from "@/lib/portal-data-events";
 import { PlanChangeLoadingDialog } from "@/components/ui/plan-change-loading-dialog";
 import { ScaledPreviewFrame } from "@/components/ui/scaled-preview-frame";
 import { ShareMeetingDialog } from "@/components/share/share-meeting-dialog";
@@ -1163,6 +1164,10 @@ export default function MeetingsPage() {
         toast.success(isEditing ? "Meeting updated successfully!" : "Meeting created successfully!");
         if (isEditing) { setFormData({ ...DEFAULT_MEETING_FORM_DATA, meetingType: formData.meetingType, client: formData.client, clientId: formData.clientId }); setStartTimeText(""); setEndTimeText(""); setErrors({}); setEditingMeetingId(null); setMeetingModalOpen(false); }
         else { createdMeetingData.current = { ...formData }; setCreatedMeetingId(result?.data?.id ?? null); resetMeetingForm(); setMeetingModalOpen(false); setPostSaveView("created"); setPostSaveDialogOpen(true); }
+        // Tell the Preview's meeting cards to re-read: that section fetches the plan's
+        // meetings itself (`.../meetings?forHub=1`) and knows nothing about this write,
+        // so it kept showing the list it loaded on mount until a full page reload.
+        notifyPortalMeetingsChanged();
         await fetchMeetings();
       } else {
         const message = result.error || `Failed to ${isEditing ? "update" : "create"} meeting`;
@@ -1190,7 +1195,7 @@ export default function MeetingsPage() {
       const todayStr = format(today, "yyyy-MM-dd");
       const response = await fetch("/api/meetings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ meeting: formData.meetingType || "Draft Meeting", meetingType: formData.meetingType || "Open Enrollment", client: formData.client || "Draft", clientId: formData.clientId || selectedPlan, date: formData.date || todayStr, time: formData.time || "12:00", timezone: formData.timezone || "America/New_York", duration: formData.duration || "1 hour", format: formData.format || "Virtual", platform: formData.platform || "Zoom", meetingUrl: formData.meetingUrl || "", meetingLink: formData.meetingLink || "", maxAttendees: formData.maxAttendees || "", description: formData.description || "", address: formData.address || "", city: formData.city || "", state: formData.state || "", zip: formData.zip || "", language: formData.language || "English", benefitsCategory: formData.benefitsCategory || "", status: "Draft" }) });
       const result = await response.json();
-      if (response.ok) { toast.success("Draft meeting saved successfully!"); resetMeetingForm(); setMeetingModalOpen(false); await fetchMeetings(); }
+      if (response.ok) { toast.success("Draft meeting saved successfully!"); resetMeetingForm(); setMeetingModalOpen(false); notifyPortalMeetingsChanged(); await fetchMeetings(); }
       else {
         const message = result.error || "Failed to save draft meeting";
         toast.error(message);
@@ -1323,6 +1328,8 @@ export default function MeetingsPage() {
         setPostSaveView("created");
         resetDuplicateChanges();
         createdMeetingData.current = null;
+        // A duplicate is a new meeting, so the Preview's cards re-read too.
+        notifyPortalMeetingsChanged();
         await fetchMeetings();
       } else {
         toast.error(result.error || "Failed to duplicate meeting");
@@ -1337,7 +1344,7 @@ export default function MeetingsPage() {
   const handleConfirmDelete = async () => {
     if (!meetingToDelete) return;
     setDeletingMeetingId(meetingToDelete.id);
-    try { const response = await fetch(`/api/meetings/${meetingToDelete.id}`, { method: "DELETE" }); if (response.ok) { toast.success("Meeting deleted successfully!"); fetchMeetings(); } else toast.error("Failed to delete meeting"); }
+    try { const response = await fetch(`/api/meetings/${meetingToDelete.id}`, { method: "DELETE" }); if (response.ok) { toast.success("Meeting deleted successfully!"); notifyPortalMeetingsChanged(); fetchMeetings(); } else toast.error("Failed to delete meeting"); }
     catch (error) { toast.error("An error occurred while deleting the meeting"); }
     finally { setDeletingMeetingId(null); setMeetingToDelete(null); }
   };
