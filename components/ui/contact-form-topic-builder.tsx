@@ -93,6 +93,14 @@ export function ContactFormTopicBuilder({
     [safeTopics],
   );
 
+  // The suggestions this contact does NOT carry yet. Everything already in the
+  // list is drawn once, in the ordered list below, so the suggestion block holds
+  // only the ones the advisor can still tick on — no second copy of the list.
+  const availableSuggestions = useMemo(
+    () => suggestions.filter((label) => !activeLabels.has(label.toLowerCase())),
+    [suggestions, activeLabels],
+  );
+
   const activeCount = safeTopics.filter(
     (t) => t.enabled && t.label.trim(),
   ).length;
@@ -152,73 +160,22 @@ export function ContactFormTopicBuilder({
         <AccordionContent className="space-y-3">
           <p className="text-[10px] text-gray-400 dark:text-gray-500 leading-relaxed">
             Participants pick from these choices on the contact form (each
-            choice is optional). Activate the suggestions you want, add your
-            own, and drag or use the arrows to set the order. Only active topics
-            are shown — &ldquo;Other&rdquo; stays available by default.
+            choice is optional). Untick a topic to stop showing it, add your
+            own, and drag or use the arrows to set the order. &ldquo;Other&rdquo;
+            stays available by default.
           </p>
 
-          {/* Suggested defaults — checkbox to activate */}
-          {suggestions.length > 0 && (
-            <div className="rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50/60 dark:bg-gray-800/40 p-2.5 space-y-1.5">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                Suggested for {category || "this category"}
-              </p>
-              <div className="space-y-1">
-                {suggestions.map((label) => {
-                  const isActive = activeLabels.has(label.toLowerCase());
-                  return (
-                    <div
-                      key={label}
-                      className="flex items-start gap-2 px-1 py-0.5"
-                    >
-                      <Checkbox
-                        id={`suggested-topic-${label
-                          .toLowerCase()
-                          .replace(/[^a-z0-9]+/g, "-")}`}
-                        checked={isActive}
-                        onCheckedChange={(checked) => {
-                          if (checked === true) {
-                            handleAdd(label);
-                          } else {
-                            const match = safeTopics.find(
-                              (t) =>
-                                t.label.toLowerCase() === label.toLowerCase(),
-                            );
-                            if (match) handleRemove(match.id);
-                          }
-                        }}
-                        className="mt-0.5"
-                      />
-                      <Label
-                        htmlFor={`suggested-topic-${label
-                          .toLowerCase()
-                          .replace(/[^a-z0-9]+/g, "-")}`}
-                        className="text-[11px] leading-snug cursor-pointer dark:text-gray-300"
-                      >
-                        {resolveContactTopicLabel(label, labelContext)}
-                      </Label>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Active topics — ordered list shown to participants */}
+          {/* ONE list — every topic this contact carries, in the order the
+              participant sees. Suggestions already in it are not repeated in a
+              second block below. */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                Active topics
-              </p>
-              <span className="text-[10px] text-gray-400 dark:text-gray-500 tabular-nums">
-                {activeCount} shown
-              </span>
-            </div>
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+              Topics shown to participants
+            </p>
 
             {safeTopics.length === 0 ? (
               <p className="text-[11px] text-gray-400 dark:text-gray-500 px-1 py-2">
-                No topics yet. Activate a suggestion above or add a custom
-                topic.
+                No topics yet. Tick a suggestion below or add a custom topic.
               </p>
             ) : (
               <div className="space-y-1">
@@ -323,6 +280,44 @@ export function ContactFormTopicBuilder({
               </div>
             )}
           </div>
+
+          {/* Suggested for this category — only the topics the contact is not
+              carrying yet, as chips to tick on. */}
+          {availableSuggestions.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                Suggested for {category || "this category"}
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {availableSuggestions.map((label) => {
+                  const id = `suggested-topic-${label
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]+/g, "-")}`;
+                  return (
+                    <div
+                      key={label}
+                      className="flex items-center gap-1.5 rounded-md border border-dashed border-gray-200 dark:border-gray-700 px-2 py-1 transition-colors hover:border-accent-blue"
+                    >
+                      <Checkbox
+                        id={id}
+                        checked={false}
+                        onCheckedChange={(checked) => {
+                          if (checked === true) handleAdd(label);
+                        }}
+                        className="h-3.5 w-3.5"
+                      />
+                      <Label
+                        htmlFor={id}
+                        className="text-[11px] leading-snug cursor-pointer dark:text-gray-300"
+                      >
+                        {resolveContactTopicLabel(label, labelContext)}
+                      </Label>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* + Add Topic */}
           <div className="flex items-center gap-2">

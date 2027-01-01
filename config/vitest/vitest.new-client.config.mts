@@ -44,6 +44,9 @@ const newClientTests = [
   // A contact editor starts with NO call-to-action selected — ticking the box must
   // not pre-pick "Schedule Appt." on a card nobody gave a button to
   "lib/__tests__/contact-cta.test.ts",
+  // The shared contact form (Step 3 Edit Panel + portal team panel) — its Contact
+  // Form CTA carries the participant "Topic of Interest" builder, not a URL box
+  "components/contacts/__tests__/key-contacts-editor.test.tsx",
   // Step 4 — compliance documents
   "components/wizard/new-client-steps/__tests__/step-4-compliance-documents.test.tsx",
   // Step 5 — footer disclosure
