@@ -69,6 +69,9 @@ const portalHubTests = [
   // The admin preview clears the dashboard Header's title/subtitle — the panel
   // header carries the identity instead
   "components/pages/employee-resources/__tests__/employee-resources-preview.test.tsx",
+  // The plans table's Actions column: Open Portal on a hidden hub too, whether it
+  // was switched off after being set up or never set up at all
+  "components/pages/employee-resources/__tests__/employee-resources-plans-list.test.tsx",
   // The same switch as Section 1 of a benefit hub's panel: the category map write
   "components/portal-editing/__tests__/portal-benefit-visibility-toggle.test.tsx",
   // The panels' shared autosave toast: quiet on arrival, Saving automatically… →

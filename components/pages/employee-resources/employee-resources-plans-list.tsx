@@ -52,7 +52,8 @@ import { cn } from "@/lib/utils";
  *
  *   Show Page           Published / Hidden + the publish switch
  *   Actions             Create Page until the hub exists, then Edit Page (the
- *                       plan-scoped editor) and Open Portal (the live page)
+ *                       plan-scoped editor), plus Open Portal on EVERY row — a
+ *                       hidden hub included
  *
  * Publishing is the plan's own `employeeResourcesEnabled` flag, written through
  * `/api/clients/{id}/employee-resources` — the hub has no `Benefit` row, so there is
@@ -522,11 +523,14 @@ export function EmployeeResourcesListPage() {
                               )}
                             </TableCell>
                             <TableCell className="py-4">
-                              {!pageCreated ? (
-                                /* Nothing exists yet: one action, and it is the one
-                                   that creates the page (the editor seeds the location
-                                   when it mounts). Offering "Open Portal" here would
-                                   only lead to a hub that has no content. */
+                              <div className="flex items-center gap-2">
+                                {/* No placement yet means the page has never been set
+                                    up, so the first action is the one that CREATES it
+                                    (the editor seeds the location when it mounts);
+                                    otherwise it opens the plan-scoped editor.
+                                    `/edit-benefit/…` is the benefit editor and has no
+                                    category to open here — this hub has no Benefit
+                                    row. */}
                                 <Button
                                   variant="outline"
                                   size="sm"
@@ -539,50 +543,30 @@ export function EmployeeResourcesListPage() {
                                     )
                                   }
                                 >
-                                  <Plus className="h-4 w-4" />
-                                  Create Page
-                                </Button>
-                              ) : (
-                                <div className="flex items-center gap-2">
-                                  {/* The plan-scoped editor. `/edit-benefit/…` is the
-                                      benefit editor and has no category to open here —
-                                      this hub has no Benefit row. */}
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
-                                    className="gap-1.5"
-                                    onClick={() =>
-                                      router.push(
-                                        `/employee-resources/${encodeURIComponent(
-                                          plan.id,
-                                        )}`,
-                                      )
-                                    }
-                                  >
+                                  {pageCreated ? (
                                     <Pencil className="h-4 w-4" />
-                                    Edit Page
-                                  </Button>
+                                  ) : (
+                                    <Plus className="h-4 w-4" />
+                                  )}
+                                  {pageCreated ? "Edit Page" : "Create Page"}
+                                </Button>
 
-                                  {/* Only a PUBLISHED hub has a portal page worth
-                                      opening; a hidden one answers "not available
-                                      yet". */}
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
-                                    className="gap-1.5"
-                                    disabled={!published}
-                                    title={
-                                      published
-                                        ? "Open Portal"
-                                        : "Publish the hub first"
-                                    }
-                                    onClick={() => openPortal(plan)}
-                                  >
-                                    <ExternalLink className="h-4 w-4" />
-                                    Open Portal
-                                  </Button>
-                                </div>
-                              )}
+                                {/* Offered on EVERY row, a hidden hub included. A
+                                    hidden hub answers "not available yet", which is
+                                    exactly what the advisor needs to see — and
+                                    withholding the button left a row with no way to
+                                    look at what participants get. */}
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="gap-1.5"
+                                  title="Open Portal"
+                                  onClick={() => openPortal(plan)}
+                                >
+                                  <ExternalLink className="h-4 w-4" />
+                                  Open Portal
+                                </Button>
+                              </div>
                             </TableCell>
                           </TableRow>
                         );
